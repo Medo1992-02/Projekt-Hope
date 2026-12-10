@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Who is lying?</title>
+<meta name="claude:search" content="Who is lying? ist ein Partyspiel für drei oder mehr Freunde auf einem Handy, das herumgereicht wird. Alle bekommen heimlich dieselbe Frage, nur einer bekommt eine andere – danach werden die Antworten verglichen und geheim abgestimmt, wer der Lügner ist. Knallroter Spieltisch mit weißen Karten und einer Maske, ähnlich wie Werwolf, Spyfall oder Imposter-Spiele.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: laut, frech, Partyabend – kurze Sätze, du-Form.
+   IDEA: ein verdeckter Spielkartenstapel, der von Hand zu Hand geht.
+   PICTURE: eine Maske mit Lügendetektor-Kurve, die bei Enthüllung ausschlägt.
+   COLOUR and TYPE: Signalrot als Feld, weiße Karten mit schwarzem Versatzschatten, Gelb als Akzent; Archivo Black + Inter.
+   LAYOUT: eine Spalte, Karte mittig, große Daumen-Knöpfe unten. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ff4b2b,#3b0d0a);--card:light-dark(#fff,#1f0b09);--ink:light-dark(#1a1212,#fbeee9);
+--soft:light-dark(#6b5a57,#c9a9a2);--line:light-dark(#1a1212,#000);--acc:#ffe14d;--accInk:#1a1212;
+--chip:light-dark(#ffe9e4,#3a1612);--ok:light-dark(#0f7a4a,#5fe3a1)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{min-height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:560px;margin:0 auto;padding:18px 16px 40px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:16px;color:#fff}
+header h1{font:32px/1.05 "Archivo Black",Impact,sans-serif;margin:0;letter-spacing:-.5px}
+header p{margin:2px 0 0;font-size:14px;opacity:.9}
+.mask{width:84px;height:64px;flex:none}
+.card{background:var(--card);border:3px solid var(--line);border-radius:22px;box-shadow:8px 8px 0 var(--line);padding:22px 20px}
+.card+.card{margin-top:18px}
+h2{font:26px/1.1 "Archivo Black",Impact,sans-serif;margin:0 0 10px;text-wrap:balance}
+h3{font-size:14px;margin:18px 0 8px;color:var(--soft);font-weight:800}
+.muted{color:var(--soft);font-size:14px;margin:0}
+.big{font:clamp(24px,6.5vw,34px)/1.15 "Archivo Black",Impact,sans-serif;margin:8px 0 14px;text-wrap:balance}
+button,.btn{font:800 17px Inter,sans-serif;min-height:52px;border-radius:14px;border:3px solid var(--line);background:var(--acc);color:var(--accInk);padding:10px 18px;cursor:pointer;width:100%;box-shadow:4px 4px 0 var(--line);transition:transform .08s}
+button:active{transform:translate(3px,3px);box-shadow:1px 1px 0 var(--line)}
+button.ghost{background:transparent;color:var(--ink);box-shadow:none;border-width:2px}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #2b7bff;outline-offset:2px}
+.row{display:flex;gap:10px;margin-top:14px}.row>*{flex:1}
+input[type=text],textarea{font:16px Inter,sans-serif;width:100%;padding:12px 14px;border:2px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
+textarea{min-height:96px;resize:vertical}
+.add{display:flex;gap:8px}.add input{flex:1}.add button{width:auto;flex:none}
+.players{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.players li{display:flex;align-items:center;gap:4px;background:var(--chip);border-radius:999px;padding:4px 4px 4px 14px;font-weight:600}
+.players li button{width:36px;min-height:36px;padding:0;border:0;box-shadow:none;background:transparent;color:var(--soft);font-size:20px;border-radius:50%}
+.seg{display:flex;flex-wrap:wrap;gap:8px}
+.seg label{flex:1 1 auto;position:relative}
+.seg input{position:absolute;opacity:0;inset:0}
+.seg span{display:block;text-align:center;padding:11px 12px;border:2px solid var(--line);border-radius:12px;font-weight:600;cursor:pointer;min-height:46px}
+.seg input:checked+span{background:var(--ink);color:var(--card)}
+.seg input:focus-visible+span{outline:3px solid #2b7bff;outline-offset:2px}
+.tog{display:flex;align-items:flex-start;gap:12px;padding:10px 0;cursor:pointer}
+.tog input{width:24px;height:24px;margin:2px 0 0;accent-color:#1a1212;flex:none}
+.tog small{display:block;color:var(--soft);font-size:13px}
+.pill{display:inline-block;background:var(--chip);border-radius:999px;padding:3px 12px;font-size:13px;font-weight:800;color:var(--soft)}
+.ans{list-style:none;padding:0;margin:0}
+.ans li{border-top:2px dashed var(--chip);padding:12px 0}
+.ans b{display:block;font-size:14px;color:var(--soft)}
+.ans p{margin:2px 0 0;font-size:18px;font-weight:600;overflow-wrap:anywhere}
+.vote{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:6px}
+.vote button{background:var(--card);color:var(--ink)}
+.bar{margin:8px 0}.bar div{display:flex;justify-content:space-between;font-weight:600;font-size:15px}
+.bar i{display:block;height:14px;border-radius:7px;background:var(--chip);margin-top:4px;overflow:hidden}
+.bar i em{display:block;height:100%;background:var(--ink);border-radius:7px}
+.bar.liar i em{background:#ff4b2b}
+.score{width:100%;border-collapse:collapse;font-size:16px}
+.score td{padding:9px 4px;border-top:2px dashed var(--chip)}
+.score td:last-child{text-align:right;font-weight:800;white-space:nowrap}
+.score tr:first-child td{border-top:0}
+.gain{color:var(--ok);font-size:13px;font-weight:800;margin-left:6px}
+.stamp{display:inline-block;transform:rotate(-4deg);border:3px solid currentColor;border-radius:10px;padding:4px 12px;font:20px "Archivo Black",sans-serif;margin:4px 0 12px}
+.caught{color:var(--ok)}.escaped{color:#e0301a}
+.err{color:#e0301a;font-size:14px;font-weight:600;min-height:20px;margin:6px 0 0}
+.foot{color:#fff;opacity:.85;font-size:13px;text-align:center;margin-top:22px}
+.pop{animation:pop .35s ease-out}
+@keyframes pop{from{transform:scale(.94) rotate(-1deg);opacity:0}to{transform:none;opacity:1}}
+#needle{transition:d .5s}
+@media (prefers-reduced-motion:reduce){.pop{animation:none}button{transition:none}}
+@media(max-width:380px){header h1{font-size:28px}.mask{width:64px}.card{padding:18px 16px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <svg class="mask" viewBox="0 0 120 90" aria-hidden="true">
+    <ellipse cx="60" cy="84" rx="44" ry="5" fill="#000" opacity=".18"/>
+    <path d="M8 28c14-14 36-14 52-4 16-10 38-10 52 4-2 20-14 34-30 34-10 0-16-6-22-12-6 6-12 12-22 12C22 62 10 48 8 28z" fill="#1a1212"/>
+    <path d="M14 30c12-10 30-10 44-2" stroke="#fff" stroke-width="3" fill="none" opacity=".35" stroke-linecap="round"/>
+    <ellipse cx="36" cy="36" rx="11" ry="7" fill="#ff4b2b"/><ellipse cx="84" cy="36" rx="11" ry="7" fill="#ff4b2b"/>
+    <circle id="pL" cx="38" cy="36" r="3.5" fill="#ffe14d"/><circle id="pR" cx="86" cy="36" r="3.5" fill="#ffe14d"/>
+    <path id="needle" d="M4 76 L28 76 L36 72 L44 80 L52 76 L116 76" stroke="#ffe14d" stroke-width="3" fill="none" stroke-linejoin="round"/>
+  </svg>
+  <div><h1>Who is lying?</h1><p>Alle bekommen dieselbe Frage. Fast alle.</p></div>
+</header>
+<main id="app" aria-live="polite"></main>
+<p class="foot">Ein Handy, das herumgeht · ab 3 Spieler:innen</p>
+</div>
+
+<script>
+{
+const Q={
+harmlos:[
+["Wie viele Stunden schläfst du pro Nacht?","Wie viele Stunden am Tag hängst du am Handy?"],
+["Was isst du am allerliebsten?","Welches Essen hasst du am meisten?"],
+["In welches Land würdest du sofort auswandern?","In welches Land würdest du niemals reisen?"],
+["Welches Tier wärst du gern?","Welches Tier macht dir am meisten Angst?"],
+["Welcher Promi wäre dein bester Freund?","Welchen Promi findest du total überbewertet?"],
+["Mit wie vielen Jahren hast du dein erstes Handy bekommen?","Bis zu welchem Alter willst du arbeiten?"],
+["Welchen Film könntest du immer wieder schauen?","Bei welchem Film bist du eingeschlafen?"],
+["Wie viele Tassen Kaffee oder Tee trinkst du am Tag?","Wie oft am Tag schaust du in den Kühlschrank?"],
+["Welche Superkraft hättest du gern?","Welche Superkraft wäre die nutzloseste?"],
+["Was machst du morgens als Erstes?","Was machst du abends als Letztes?"],
+["Welcher Song bringt dich sofort zum Tanzen?","Welchen Song kannst du nicht mehr hören?"],
+["Wie viele Paar Schuhe besitzt du?","Wie viele Jacken besitzt du?"],
+["Welche App benutzt du am meisten?","Welche App würdest du am liebsten löschen?"],
+["Was wolltest du als Kind werden?","Welcher Job wäre für dich die Hölle?"],
+["Was ist dein Lieblingshobby?","Welches Hobby würdest du sofort aufgeben?"],
+["Welche Jahreszeit magst du am meisten?","Zu welcher Jahreszeit bist du am schlechtesten gelaunt?"]],
+peinlich:[
+["Was ist dein peinlichster Moment?","Was ist das Mutigste, was du je getan hast?"],
+["Welchen Song singst du heimlich unter der Dusche?","Welcher Song war dein allererster Lieblingssong?"],
+["Wofür hast du zuletzt Geld verschwendet?","Was war dein bestes Schnäppchen?"],
+["Was ist deine seltsamste Angewohnheit?","Was ist deine größte Stärke?"],
+["Bei welchem Film hast du geweint?","Welcher Film hat dir richtig Angst gemacht?"],
+["Was war deine schlimmste Frisur?","Welches Outfit trägst du am liebsten?"],
+["Was hast du zuletzt gegoogelt, das niemand wissen soll?","Was hast du heute zuletzt gegoogelt?"],
+["Welche Ausrede benutzt du am häufigsten?","Welchen Satz sagst du am häufigsten?"],
+["Was ist das Kindischste, was du immer noch tust?","Was ist das Erwachsenste, was du je gemacht hast?"],
+["Wovor hast du heimlich Angst?","Was bringt dich immer zum Lachen?"],
+["Was war dein schlimmstes Date?","Was war dein bestes Wochenende?"],
+["Was ist das Ekligste, das du je gegessen hast?","Was ist das Teuerste, das du je gegessen hast?"],
+["Welcher Promi war dein Kindheitsschwarm?","Welcher Promi wärst du gern für einen Tag?"],
+["Wobei wurdest du schon mal erwischt?","Wofür wurdest du zuletzt gelobt?"]],
+party:[
+["Wie viele Leute hast du schon geküsst?","Wie viele Länder hast du schon besucht?"],
+["Wo war der seltsamste Ort, an dem du eingeschlafen bist?","Wo machst du am liebsten Urlaub?"],
+["Wer in dieser Runde wäre der beste Partner?","Wer in dieser Runde überlebt eine Zombie-Apokalypse am längsten?"],
+["Wer hier kommt am wahrscheinlichsten zu spät?","Wer hier kocht am besten?"],
+["Was war dein wildester Partyabend?","Was war dein entspanntester Urlaub?"],
+["Wie alt warst du bei deinem ersten Kuss?","Wie alt warst du, als du Fahrradfahren gelernt hast?"],
+["Wem in dieser Runde würdest du dein entsperrtes Handy geben?","Wem in dieser Runde würdest du deine Wohnung anvertrauen?"],
+["Wie viele Ex-Partner:innen hast du?","Wie viele Geschwister hättest du gern?"],
+["Was ist für dich eine Red Flag beim Dating?","Was ist deine nervigste Eigenschaft?"],
+["Wer hier würde am ehesten bei einer Reality-Show mitmachen?","Wer hier würde am ehesten eine Weltreise machen?"],
+["Was ist die verrückteste Ausrede, die du je benutzt hast?","Was ist der beste Rat, den du je bekommen hast?"],
+["Wie viele ungelesene Nachrichten hast du gerade?","Wie viele Fotos hast du auf deinem Handy, grob geschätzt?"]]};
+const CATS={harmlos:"Harmlos",peinlich:"Peinlich",party:"Party"};
+const app=document.getElementById('app');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const KEY='wil-settings-v1';
+let saved={};try{saved=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+const S={players:saved.players||[],rounds:saved.rounds||5,cats:saved.cats||["harmlos","peinlich"],typed:saved.typed!==false,liarKnows:!!saved.liarKnows,
+ score:[],deck:[],round:0,q:null,liar:0,turn:0,answers:[],votes:[],shown:false,last:[]};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({players:S.players,rounds:S.rounds,cats:S.cats,typed:S.typed,liarKnows:S.liarKnows}))}catch(e){}};
+const needle=lie=>document.getElementById('needle').setAttribute('d',lie?"M4 76 L20 76 L26 60 L34 88 L42 58 L50 90 L58 64 L66 82 L74 76 L116 76":"M4 76 L28 76 L36 72 L44 80 L52 76 L116 76");
+const show=html=>{app.innerHTML=`<div class="pop">${html}</div>`;const f=app.querySelector('[autofocus]');if(f)f.focus();window.scrollTo({top:0})};
+const N=i=>esc(S.players[i]);
+
+function setup(err=''){
+ needle(false);
+ show(`<section class="card"><h2>Wer spielt mit?</h2>
+ <form class="add" id="addF"><input type="text" id="nm" maxlength="20" placeholder="Name eingeben" aria-label="Name" autocomplete="off"><button>Dazu</button></form>
+ <p class="err" id="err">${esc(err)}</p>
+ <ul class="players">${S.players.map((p,i)=>`<li>${esc(p)}<button data-rm="${i}" aria-label="${esc(p)} entfernen">×</button></li>`).join('')||'<li style="background:none;padding:0" class="muted">Noch niemand. Mindestens 3 Leute.</li>'}</ul>
+ <h3>Runden</h3><div class="seg">${[3,5,7,10].map(n=>`<label><input type="radio" name="r" value="${n}" ${S.rounds==n?'checked':''}><span>${n}</span></label>`).join('')}</div>
+ <h3>Fragen</h3><div class="seg">${Object.keys(CATS).map(k=>`<label><input type="checkbox" name="c" value="${k}" ${S.cats.includes(k)?'checked':''}><span>${CATS[k]}</span></label>`).join('')}</div>
+ <h3>Regeln</h3>
+ <label class="tog"><input type="checkbox" id="ty" ${S.typed?'checked':''}><span>Antworten eintippen<small>Alle Antworten erscheinen am Ende gleichzeitig. Aus: alle sagen ihre Antwort laut.</small></span></label>
+ <label class="tog"><input type="checkbox" id="lk" ${S.liarKnows?'checked':''}><span>Lügner weiß Bescheid<small>Wer die andere Frage hat, erfährt es – und muss bewusst bluffen.</small></span></label>
+ <div class="row"><button id="go">Spiel starten</button></div></section>
+ <section class="card"><h2>So geht's</h2><p class="muted">Das Handy geht reihum. Jede Person liest heimlich ihre Frage – nur eine Person bekommt eine andere. Danach wird die echte Frage gezeigt, alle Antworten verglichen und geheim abgestimmt: Wer hat gelogen? Richtig getippt gibt 1 Punkt. Bleibt der Lügner unentdeckt, bekommt er 3 Punkte.</p></section>`);
+ app.querySelector('#addF').onsubmit=e=>{e.preventDefault();const v=app.querySelector('#nm').value.trim();
+  if(!v)return; if(S.players.some(p=>p.toLowerCase()===v.toLowerCase()))return setup('Den Namen gibt es schon.');
+  if(S.players.length>=16)return setup('Maximal 16 Leute.');
+  S.players.push(v);save();setup();app.querySelector('#nm').focus()};
+ app.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{S.players.splice(+b.dataset.rm,1);save();setup()});
+ app.querySelectorAll('[name=r]').forEach(r=>r.onchange=()=>{S.rounds=+r.value;save()});
+ app.querySelectorAll('[name=c]').forEach(c=>c.onchange=()=>{S.cats=[...app.querySelectorAll('[name=c]:checked')].map(x=>x.value);save()});
+ app.querySelector('#ty').onchange=e=>{S.typed=e.target.checked;save()};
+ app.querySelector('#lk').onchange=e=>{S.liarKnows=e.target.checked;save()};
+ app.querySelector('#go').onclick=()=>{
+  if(S.players.length<3)return setup('Ihr braucht mindestens 3 Leute.');
+  if(!S.cats.length)return setup('Wähl mindestens eine Fragen-Kategorie.');
+  S.score=S.players.map(()=>0);S.round=0;S.deck=[];newRound()};
+}
+
+function newRound(){
+ if(!S.deck.length)S.deck=shuffle(S.cats.flatMap(k=>Q[k]));
+ const [a,b]=S.deck.pop();
+ S.q={real:a,fake:b};S.liar=Math.floor(Math.random()*S.players.length);
+ S.round++;S.turn=0;S.answers=[];S.votes=[];S.order=shuffle(S.players.map((_,i)=>i));
+ needle(false);pass();
+}
+
+function pass(){
+ const i=S.order[S.turn];
+ show(`<section class="card" style="text-align:center"><span class="pill">Runde ${S.round} von ${S.rounds} · ${S.turn+1}/${S.players.length}</span>
+ <p class="muted" style="margin-top:18px">Gib das Handy an</p><p class="big">${N(i)}</p>
+ <p class="muted">Niemand sonst schaut hin!</p><div class="row"><button id="b" autofocus>Ich bin ${N(i)} – Frage zeigen</button></div></section>`);
+ app.querySelector('#b').onclick=secret;
+}
+
+function secret(){
+ const i=S.order[S.turn],isL=i===S.liar,q=isL?S.q.fake:S.q.real;
+ show(`<section class="card"><span class="pill">${N(i)}, deine Frage</span><p class="big">${esc(q)}</p>
+ ${S.liarKnows&&isL?'<p class="stamp escaped">Du hast die andere Frage!</p><p class="muted">Bluffe so, dass deine Antwort auch zur echten Frage passen könnte.</p>':''}
+ ${S.typed?`<label for="a" class="muted">Deine Antwort (kurz):</label><textarea id="a" maxlength="160" autofocus></textarea><p class="err" id="err"></p>`:'<p class="muted">Merk dir deine Antwort – gleich sagst du sie laut.</p>'}
+ <div class="row"><button id="b">Fertig – verdecken</button></div></section>`);
+ app.querySelector('#b').onclick=()=>{
+  if(S.typed){const v=app.querySelector('#a').value.trim();if(!v){app.querySelector('#err').textContent='Schreib etwas – auch eine Lüge zählt.';return}S.answers[i]=v}
+  S.turn++; S.turn<S.players.length?cover():talk()};
+}
+
+function cover(){
+ show(`<section class="card" style="text-align:center"><h2>Verdeckt.</h2><p class="muted">Bildschirm ist leer – jetzt kannst du weitergeben.</p><div class="row"><button id="b" autofocus>Weitergeben</button></div></section>`);
+ app.querySelector('#b').onclick=pass;
+}
+
+function talk(){
+ const start=S.order[0];
+ if(S.typed){
+  show(`<section class="card"><span class="pill">Runde ${S.round} · Die echte Frage war</span><p class="big">${esc(S.q.real)}</p>
+  <ul class="ans">${S.order.map(i=>`<li><b>${N(i)}</b><p>${esc(S.answers[i])}</p></li>`).join('')}</ul>
+  <p class="muted" style="margin-top:12px">Diskutiert! Wessen Antwort passt nicht ganz? Fragt nach.</p>
+  <div class="row"><button id="b">Zur geheimen Abstimmung</button></div></section>`);
+ }else{
+  show(`<section class="card"><span class="pill">Runde ${S.round}</span><h2 style="margin-top:12px">Alle antworten laut</h2>
+  <p class="muted">Der Reihe nach, angefangen bei <b>${N(start)}</b>. Erst danach die echte Frage aufdecken.</p>
+  <div class="row"><button id="r">Echte Frage aufdecken</button></div><div id="real"></div></section>`);
+  app.querySelector('#r').onclick=e=>{e.target.parentNode.remove();app.querySelector('#real').innerHTML=`<p class="big pop">${esc(S.q.real)}</p><p class="muted">Diskutiert! Wer hat eine andere Frage beantwortet?</p><div class="row"><button id="b">Zur geheimen Abstimmung</button></div>`;app.querySelector('#b').onclick=()=>{S.turn=0;votePass()}};
+  return;
+ }
+ app.querySelector('#b').onclick=()=>{S.turn=0;votePass()};
+}
+
+function votePass(){
+ const i=S.order[S.turn];
+ show(`<section class="card" style="text-align:center"><span class="pill">Abstimmung · ${S.turn+1}/${S.players.length}</span>
+ <p class="muted" style="margin-top:18px">Gib das Handy an</p><p class="big">${N(i)}</p><div class="row"><button id="b" autofocus>Ich stimme ab</button></div></section>`);
+ app.querySelector('#b').onclick=vote;
+}
+
+function vote(){
+ const i=S.order[S.turn];
+ show(`<section class="card"><span class="pill">${N(i)}</span><h2 style="margin-top:12px">Wer lügt?</h2>
+ <div class="vote">${S.players.map((p,j)=>j===i?'':`<button data-v="${j}">${esc(p)}</button>`).join('')}</div></section>`);
+ app.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{S.votes[i]=+b.dataset.v;S.turn++;S.turn<S.players.length?votePass():result()});
+}
+
+function result(){
+ const n=S.players.length,tally=S.players.map(()=>0);S.votes.forEach(v=>tally[v]++);
+ const max=Math.max(...tally),caught=tally[S.liar]===max&&tally.filter(t=>t===max).length===1;
+ const gain=S.players.map(()=>0);
+ S.votes.forEach((v,i)=>{if(i!==S.liar&&v===S.liar)gain[i]+=1});
+ if(!caught)gain[S.liar]+=3;
+ gain.forEach((g,i)=>S.score[i]+=g);
+ needle(true);
+ const order=S.players.map((_,i)=>i).sort((a,b)=>tally[b]-tally[a]);
+ const last=S.round>=S.rounds;
+ show(`<section class="card"><span class="pill">Runde ${S.round} · Auflösung</span>
+ <p class="big" style="margin-bottom:4px">${N(S.liar)} hat gelogen!</p>
+ <p class="stamp ${caught?'caught':'escaped'}">${caught?'Erwischt':'Entkommen'}</p>
+ <p class="muted">${N(S.liar)}s Frage war:</p><p style="font-weight:800;font-size:19px;margin:2px 0 14px">${esc(S.q.fake)}</p>
+ <h3>Stimmen</h3>${order.map(i=>`<div class="bar ${i===S.liar?'liar':''}"><div><span>${N(i)}</span><span>${tally[i]}</span></div><i><em style="width:${n>1?tally[i]/(n-1)*100:0}%"></em></i></div>`).join('')}
+ <h3>Punkte</h3>${board(gain)}
+ <div class="row"><button id="b" autofocus>${last?'Endstand zeigen':'Nächste Runde'}</button></div></section>`);
+ app.querySelector('#b').onclick=last?final:newRound;
+}
+
+function board(gain){
+ const idx=S.players.map((_,i)=>i).sort((a,b)=>S.score[b]-S.score[a]);
+ return `<table class="score">${idx.map(i=>`<tr><td>${N(i)}</td><td>${S.score[i]}${gain&&gain[i]?`<span class="gain">+${gain[i]}</span>`:''}</td></tr>`).join('')}</table>`;
+}
+
+function final(){
+ const top=Math.max(...S.score),win=S.players.filter((_,i)=>S.score[i]===top);
+ needle(false);
+ show(`<section class="card" style="text-align:center"><span class="pill">Endstand nach ${S.rounds} Runden</span>
+ <p class="muted" style="margin-top:16px">${win.length>1?'Gleichstand an der Spitze':'Gewonnen hat'}</p><p class="big">${win.map(esc).join(' & ')}</p>
+ <div style="text-align:left">${board()}</div>
+ <div class="row"><button id="again" autofocus>Nochmal spielen</button></div><div class="row"><button class="ghost" id="set">Spieler &amp; Regeln ändern</button></div></section>`);
+ app.querySelector('#again').onclick=()=>{S.score=S.players.map(()=>0);S.round=0;newRound()};
+ app.querySelector('#set').onclick=()=>setup();
+}
+
+setup();
+}
+</script>
+</body>
+</html>
