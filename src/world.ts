@@ -1,0 +1,828 @@
+// Island generator: terrain, roads, villages (Dorf) and towns (Stadt) with a German–Slavic mix.
+
+import { Rng, fbm } from './rng';
+import { ContainerType, Item } from './items';
+
+export const T = {
+  DEEP: 0, SHALLOW: 1, SAND: 2, GRASS: 3, FOREST: 4, DIRT: 5, ROAD: 6, COBBLE: 7,
+  WOOD: 8, TILE: 9, FIELD: 10,
+} as const;
+
+export const O = {
+  NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3, WINDOW: 4, WINDOW_BROKEN: 5, TREE: 6, CONTAINER: 7,
+  BED: 8, BUSH: 9, FENCE: 10, CAR: 11, TABLE: 12, WELL: 13, CROSS: 14, WINDOW_OPEN: 15,
+} as const;
+
+export type Style = 'fachwerk' | 'holz' | 'putz' | 'ziegel';
+export type BuildingKind = 'haus' | 'laden' | 'apotheke' | 'polizei' | 'werkstatt' | 'kirche' | 'gasthaus' | 'scheune';
+
+export interface Building {
+  id: number;
+  x: number; y: number; w: number; h: number;
+  kind: BuildingKind;
+  style: Style;
+  roof: string;
+  label?: string;
+  dome?: 'zwiebel' | 'spitz';
+}
+
+export interface Settlement {
+  name: string;
+  kind: 'stadt' | 'dorf';
+  x: number; y: number;
+}
+
+export interface Container {
+  type: ContainerType;
+  items: Item[] | null; // null until first opened
+}
+
+export const DOOR_HP = 140;
+export const WINDOW_HP = 12;
+export const PLANK_HP = 70;
+export const MAX_PLANKS = 4;
+
+const ROOFS: Record<Style, string[]> = {
+  fachwerk: ['#9b3b2a', '#84321f', '#a8492f'],
+  holz: ['#4f6b3a', '#4c5d6e', '#5b4636', '#3f5f5a'],
+  putz: ['#6a6a6a', '#7a4a32', '#56606b'],
+  ziegel: ['#7d2f24', '#6b2a22', '#8c3a2b'],
+};
+
+const TOWN_NAMES = ['Weißgrad', 'Kaltenmost'];
+const VILLAGE_NAMES = ['Lipowitz', 'Dobrau', 'Birkenow', 'Zelenbach', 'Sosnitz', 'Hollerbrod', 'Wendisch-Rade'];
+
+const LABELS: Partial<Record<BuildingKind, string[]>> = {
+  laden: ['Lebensmittel · Sklep', 'Konsum · Potraviny', 'Dorfladen · Sklepik'],
+  apotheke: ['Apotheke · Apteka'],
+  polizei: ['Polizei · Milicja'],
+  werkstatt: ['Werkstatt · Dílna'],
+  gasthaus: ['Gasthaus · Krčma', 'Zum Bären · Gospoda'],
+  kirche: ['Kirche · Cerkiew'],
+};
+
+export class World {
+  readonly W: number;
+  readonly H: number;
+  readonly seed: number;
+  terrain: Uint8Array;
+  obj: Uint8Array;
+  bid: Int16Array;
+  hp = new Map<number, number>(); // door / window health
+  planks = new Map<number, number>(); // barricade planks per tile
+  containers = new Map<number, Container>();
+  buildings: Building[] = [];
+  settlements: Settlement[] = [];
+  zombieSpawns: { x: number; y: number }[] = [];
+  start = { x: 0, y: 0 };
+  /** tiles changed since generation (for saving) */
+  modified = new Set<number>();
+  onChange: (i: number) => void = () => {};
+
+  private rng: Rng;
+
+  constructor(seed: number, size = 256) {
+    this.seed = seed;
+    this.W = size;
+    this.H = size;
+    this.terrain = new Uint8Array(size * size);
+    this.obj = new Uint8Array(size * size);
+    this.bid = new Int16Array(size * size).fill(-1);
+    this.rng = new Rng(seed);
+    this.generate();
+  }
+
+  idx(x: number, y: number) {
+    return y * this.W + x;
+  }
+  inside(x: number, y: number) {
+    return x >= 0 && y >= 0 && x < this.W && y < this.H;
+  }
+  t(x: number, y: number) {
+    return this.inside(x, y) ? this.terrain[this.idx(x, y)] : T.DEEP;
+  }
+  o(x: number, y: number) {
+    return this.inside(x, y) ? this.obj[this.idx(x, y)] : O.NONE;
+  }
+  isLand(x: number, y: number) {
+    const t = this.t(x, y);
+    return t !== T.DEEP && t !== T.SHALLOW;
+  }
+
+  /** Blocks movement. */
+  solid(x: number, y: number): boolean {
+    if (!this.inside(x, y)) return true;
+    const i = this.idx(x, y);
+    if (this.terrain[i] === T.DEEP) return true;
+    if (this.planks.get(i)) return true;
+    const o = this.obj[i];
+    return !(o === O.NONE || o === O.DOOR_OPEN || o === O.WINDOW_BROKEN || o === O.WINDOW_OPEN || o === O.BUSH);
+  }
+
+  /** Blocks sight. */
+  opaque(x: number, y: number): boolean {
+    if (!this.inside(x, y)) return true;
+    const i = this.idx(x, y);
+    const o = this.obj[i];
+    if (this.planks.get(i)) return true;
+    return o === O.WALL || o === O.DOOR || o === O.TREE;
+  }
+
+  /** Zombies can break this to get through. */
+  breakable(i: number): boolean {
+    const o = this.obj[i];
+    return o === O.DOOR || o === O.WINDOW || (this.planks.get(i) ?? 0) > 0;
+  }
+
+  set(i: number, o: number) {
+    this.obj[i] = o;
+    this.modified.add(i);
+    this.onChange(i);
+  }
+
+  /** Damage a door/window/barricade. Returns true if it gave way. */
+  damage(i: number, dmg: number): boolean {
+    const p = this.planks.get(i) ?? 0;
+    if (p > 0) {
+      const key = -1 - i; // plank health stored under negative key
+      const h = (this.hp.get(key) ?? PLANK_HP) - dmg;
+      if (h <= 0) {
+        this.planks.set(i, p - 1);
+        this.hp.delete(key);
+        this.modified.add(i);
+        this.onChange(i);
+        return p - 1 === 0 && !this.solid(i % this.W, Math.floor(i / this.W));
+      }
+      this.hp.set(key, h);
+      return false;
+    }
+    const o = this.obj[i];
+    if (o !== O.DOOR && o !== O.WINDOW) return true;
+    const h = (this.hp.get(i) ?? (o === O.DOOR ? DOOR_HP : WINDOW_HP)) - dmg;
+    if (h <= 0) {
+      this.hp.set(i, 0);
+      this.set(i, o === O.DOOR ? O.DOOR_OPEN : O.WINDOW_BROKEN);
+      return true;
+    }
+    this.hp.set(i, h);
+    return false;
+  }
+
+  doorBroken(i: number) {
+    return this.hp.get(i) === 0;
+  }
+
+  // ---------------------------------------------------------------- generation
+
+  private generate() {
+    this.genTerrain();
+    this.placeSettlements();
+    this.genRoads();
+    for (const s of this.settlements) {
+      if (s.kind === 'stadt') this.buildTown(s);
+      else this.buildVillage(s);
+    }
+    this.scatterNature();
+    this.scatterCars();
+    this.placeZombies();
+  }
+
+  private genTerrain() {
+    const { W, H, seed } = this;
+    const cx = W / 2, cy = H / 2;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const dx = (x - cx) / (W * 0.46), dy = (y - cy) / (H * 0.42);
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const e = 1 - d * 1.05 + (fbm(x / 30, y / 30, seed) - 0.5) * 0.9;
+        const i = this.idx(x, y);
+        let t: number;
+        if (e < 0.06) t = T.DEEP;
+        else if (e < 0.13) t = T.SHALLOW;
+        else if (e < 0.18) t = T.SAND;
+        else t = fbm(x / 16 + 50, y / 16, seed + 7) > 0.55 ? T.FOREST : T.GRASS;
+        this.terrain[i] = t;
+      }
+    }
+  }
+
+  /** inland score: share of land tiles in a square */
+  private landShare(cx: number, cy: number, r: number) {
+    let land = 0, n = 0;
+    for (let y = cy - r; y <= cy + r; y += 2)
+      for (let x = cx - r; x <= cx + r; x += 2) {
+        n++;
+        if (this.isLand(x, y) && this.t(x, y) !== T.SAND) land++;
+      }
+    return land / n;
+  }
+
+  private placeSettlements() {
+    const r = this.rng;
+    const want: ('stadt' | 'dorf')[] = ['stadt', 'stadt', 'dorf', 'dorf', 'dorf', 'dorf', 'dorf'];
+    const villageNames = r.shuffle([...VILLAGE_NAMES]);
+    let ti = 0, vi = 0;
+    for (const kind of want) {
+      const rad = kind === 'stadt' ? 31 : 15;
+      let best: { x: number; y: number; s: number } | null = null;
+      for (let tries = 0; tries < 400; tries++) {
+        const x = r.int(rad + 4, this.W - rad - 5);
+        const y = r.int(rad + 4, this.H - rad - 5);
+        let ok = true;
+        for (const s of this.settlements) {
+          const need = (s.kind === 'stadt' ? 31 : 15) + rad + 8;
+          if (Math.hypot(s.x - x, s.y - y) < need) { ok = false; break; }
+        }
+        if (!ok) continue;
+        const share = this.landShare(x, y, rad);
+        if (share > 0.97) { best = { x, y, s: share }; break; }
+        if (!best || share > best.s) best = { x, y, s: share };
+      }
+      if (!best || best.s < 0.8) continue;
+      const name = kind === 'stadt' ? TOWN_NAMES[ti++] : villageNames[vi++];
+      this.settlements.push({ name, kind, x: best.x, y: best.y });
+      // clear the forest, make sure it is land
+      for (let y = best.y - rad; y <= best.y + rad; y++)
+        for (let x = best.x - rad; x <= best.x + rad; x++) {
+          if (!this.inside(x, y)) continue;
+          const i = this.idx(x, y);
+          const t = this.terrain[i];
+          if (t === T.FOREST || t === T.SAND || t === T.SHALLOW) this.terrain[i] = T.GRASS;
+        }
+    }
+  }
+
+  private genRoads() {
+    const s = this.settlements;
+    if (s.length < 2) return;
+    // minimum spanning tree (Prim) + one extra link for a loop
+    const inTree = [0];
+    const edges: [number, number][] = [];
+    while (inTree.length < s.length) {
+      let best: [number, number] | null = null, bd = Infinity;
+      for (const a of inTree)
+        for (let b = 0; b < s.length; b++) {
+          if (inTree.includes(b)) continue;
+          const d = Math.hypot(s[a].x - s[b].x, s[a].y - s[b].y);
+          if (d < bd) { bd = d; best = [a, b]; }
+        }
+      edges.push(best!);
+      inTree.push(best![1]);
+    }
+    const towns = s.map((v, i) => (v.kind === 'stadt' ? i : -1)).filter((i) => i >= 0);
+    if (towns.length === 2 && !edges.some((e) => towns.includes(e[0]) && towns.includes(e[1])))
+      edges.push([towns[0], towns[1]]);
+    for (const [a, b] of edges) {
+      const paved = s[a].kind === 'stadt' && s[b].kind === 'stadt';
+      const path = this.findPath(s[a].x, s[a].y, s[b].x, s[b].y);
+      if (path) this.paintRoad(path, paved ? T.ROAD : T.DIRT);
+    }
+  }
+
+  private findPath(sx: number, sy: number, tx: number, ty: number): number[] | null {
+    const { W, H } = this;
+    const N = W * H;
+    const g = new Float32Array(N).fill(Infinity);
+    const came = new Int32Array(N).fill(-1);
+    const closed = new Uint8Array(N);
+    const heap: [number, number][] = [];
+    const push = (f: number, i: number) => {
+      heap.push([f, i]);
+      let c = heap.length - 1;
+      while (c > 0) {
+        const p = (c - 1) >> 1;
+        if (heap[p][0] <= heap[c][0]) break;
+        [heap[p], heap[c]] = [heap[c], heap[p]];
+        c = p;
+      }
+    };
+    const pop = () => {
+      const top = heap[0];
+      const last = heap.pop()!;
+      if (heap.length) {
+        heap[0] = last;
+        let c = 0;
+        for (;;) {
+          const l = c * 2 + 1, r = l + 1;
+          let m = c;
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+          if (m === c) break;
+          [heap[m], heap[c]] = [heap[c], heap[m]];
+          c = m;
+        }
+      }
+      return top;
+    };
+    const s = this.idx(sx, sy), t = this.idx(tx, ty);
+    g[s] = 0;
+    push(0, s);
+    while (heap.length) {
+      const [, i] = pop();
+      if (i === t) break;
+      if (closed[i]) continue;
+      closed[i] = 1;
+      const x = i % W, y = (i / W) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 1 || ny < 1 || nx >= W - 1 || ny >= H - 1) continue;
+        const ni = this.idx(nx, ny);
+        const tt = this.terrain[ni];
+        let cost = 1;
+        if (tt === T.DEEP) cost = 60;
+        else if (tt === T.SHALLOW) cost = 25;
+        else if (tt === T.FOREST) cost = 2.2;
+        else if (tt === T.SAND) cost = 1.6;
+        else if (tt === T.ROAD || tt === T.DIRT) cost = 0.5;
+        const ng = g[i] + cost;
+        if (ng < g[ni]) {
+          g[ni] = ng;
+          came[ni] = i;
+          push(ng + Math.abs(nx - tx) + Math.abs(ny - ty), ni);
+        }
+      }
+    }
+    if (came[t] < 0) return null;
+    const path: number[] = [];
+    for (let c = t; c !== -1; c = came[c]) path.push(c);
+    return path.reverse();
+  }
+
+  private paintRoad(path: number[], type: number) {
+    for (const i of path) {
+      const x = i % this.W, y = (i / this.W) | 0;
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        if (!this.inside(x + dx, y + dy)) continue;
+        const j = this.idx(x + dx, y + dy);
+        const cur = this.terrain[j];
+        if (cur === T.ROAD || cur === T.COBBLE) continue;
+        // a bridge over water
+        this.terrain[j] = type;
+      }
+    }
+  }
+
+  private fillTerrain(x0: number, y0: number, w: number, h: number, t: number, overRoad = true) {
+    for (let y = y0; y < y0 + h; y++)
+      for (let x = x0; x < x0 + w; x++) {
+        if (!this.inside(x, y)) continue;
+        const i = this.idx(x, y);
+        if (!overRoad && (this.terrain[i] === T.ROAD || this.terrain[i] === T.DIRT || this.terrain[i] === T.COBBLE)) continue;
+        if (this.bid[i] >= 0) continue;
+        this.terrain[i] = t;
+        if (this.obj[i] === O.TREE || this.obj[i] === O.BUSH) this.obj[i] = O.NONE;
+      }
+  }
+
+  private buildTown(s: Settlement) {
+    const r = this.rng;
+    // 4x4 blocks of 11x11 between 2-wide streets
+    const lines = [-26, -13, 0, 13, 26];
+    const xs = lines.map((o) => s.x + o), ys = lines.map((o) => s.y + o);
+    const ext0 = -29, ext1 = 30;
+    for (const lx of xs) this.fillTerrain(lx, s.y + ext0, 2, ext1 - ext0, T.ROAD);
+    for (const ly of ys) this.fillTerrain(s.x + ext0, ly, ext1 - ext0, 2, T.ROAD);
+    const all: BuildingKind[] = ['apotheke', 'polizei', 'werkstatt', 'kirche', 'gasthaus', 'werkstatt'];
+    const specials: BuildingKind[] = ['laden', 'laden', ...r.shuffle(all).slice(0, 4)];
+    const blocks: [number, number][] = [];
+    for (let by = 0; by < 4; by++) for (let bx = 0; bx < 4; bx++) blocks.push([bx, by]);
+    r.shuffle(blocks);
+    const market = [r.int(1, 2), r.int(1, 2)];
+    const style = (): Style => r.pick(['fachwerk', 'fachwerk', 'putz', 'ziegel', 'ziegel', 'holz'] as Style[]);
+    const size = 11;
+    for (const [bx, by] of blocks) {
+      const x0 = xs[bx] + 2, y0 = ys[by] + 2;
+      if (bx === market[0] && by === market[1]) {
+        // Marktplatz with a well and four lime trees
+        this.fillTerrain(x0, y0, size, size, T.COBBLE);
+        this.obj[this.idx(x0 + 5, y0 + 5)] = O.WELL;
+        for (const [dx, dy] of [[1, 1], [9, 1], [1, 9], [9, 9]]) this.obj[this.idx(x0 + dx, y0 + dy)] = O.TREE;
+        continue;
+      }
+      const kind = specials.pop();
+      if (kind) {
+        const w = kind === 'kirche' ? 9 : r.int(9, 11), h = kind === 'kirche' ? 11 : r.int(8, 11);
+        const st: Style = kind === 'kirche' || kind === 'polizei' ? 'putz' : style();
+        this.placeBuilding(x0 + r.int(0, size - w), y0 + r.int(0, size - h), w, h, kind, st, r.pick(['n', 's', 'e', 'w']));
+      } else if (r.chance(0.55)) {
+        // four small houses, doors to the outside streets
+        this.placeBuilding(x0, y0, 5, 5, 'haus', style(), r.pick(['n', 'w']));
+        this.placeBuilding(x0 + 6, y0, 5, 5, 'haus', style(), r.pick(['n', 'e']));
+        this.placeBuilding(x0, y0 + 6, 5, 5, 'haus', style(), r.pick(['s', 'w']));
+        this.placeBuilding(x0 + 6, y0 + 6, 5, 5, 'haus', style(), r.pick(['s', 'e']));
+      } else if (r.chance(0.5)) {
+        // two long houses
+        this.placeBuilding(x0, y0, 11, 5, 'haus', style(), 'n');
+        this.placeBuilding(x0, y0 + 6, 11, 5, 'haus', style(), 's');
+      } else {
+        // a big house with a garden
+        const w = r.int(8, 10), h = r.int(7, 8);
+        this.placeBuilding(x0, y0, w, h, 'haus', style(), r.pick(['n', 'w']));
+      }
+      this.decorateYard(x0, y0, size, size);
+    }
+  }
+
+  private buildVillage(s: Settlement) {
+    const r = this.rng;
+    const horizontal = r.chance(0.5);
+    const len = 15;
+    // main street (dirt)
+    if (horizontal) this.fillTerrain(s.x - len, s.y, len * 2, 2, T.DIRT);
+    else this.fillTerrain(s.x, s.y - len, 2, len * 2, T.DIRT);
+    const kinds: BuildingKind[] = r.shuffle(['kirche', 'laden', 'scheune', 'haus', 'haus', 'haus', 'haus', 'haus', 'haus', 'haus']);
+    if (r.chance(0.4)) kinds.push('gasthaus');
+    let k = 0;
+    for (let off = -len + 1; off < len - 4; off += 8) {
+      for (const side of [-1, 1]) {
+        const kind = kinds[k++ % kinds.length];
+        const w = kind === 'kirche' ? 7 : kind === 'scheune' ? 8 : r.int(5, 7);
+        const h = kind === 'kirche' ? 9 : kind === 'scheune' ? 6 : r.int(5, 6);
+        const style: Style = kind === 'kirche' ? 'holz' : r.pick(['holz', 'holz', 'fachwerk', 'putz'] as Style[]);
+        let bx: number, by: number, door: 'n' | 's' | 'e' | 'w';
+        if (horizontal) {
+          bx = s.x + off + r.int(0, 1);
+          by = side < 0 ? s.y - 2 - h : s.y + 4;
+          door = side < 0 ? 's' : 'n';
+        } else {
+          by = s.y + off + r.int(0, 1);
+          bx = side < 0 ? s.x - 2 - w : s.x + 4;
+          door = side < 0 ? 'e' : 'w';
+        }
+        const ok = this.placeBuilding(bx, by, w, h, kind, style, door);
+        // a field or garden behind the house
+        if (ok && (kind === 'haus' || kind === 'scheune') && r.chance(0.6)) {
+          const fw = w, fh = r.int(3, 5);
+          if (horizontal) this.makeField(bx, side < 0 ? by - fh - 1 : by + h + 1, fw, fh);
+          else this.makeField(side < 0 ? bx - fh - 1 : bx + w + 1, by, fh, h);
+        }
+      }
+    }
+    this.placeWell(s.x, s.y);
+  }
+
+  /** a village well near the centre, on free grass next to the street */
+  private placeWell(cx: number, cy: number) {
+    for (let rad = 2; rad < 12; rad++)
+      for (let dy = -rad; dy <= rad; dy++)
+        for (let dx = -rad; dx <= rad; dx++) {
+          const x = cx + dx, y = cy + dy;
+          const i = this.idx(x, y);
+          if (this.terrain[i] !== T.GRASS || this.obj[i] !== O.NONE || this.bid[i] >= 0) continue;
+          if (this.nearDoor(x, y, 2)) continue;
+          let clear = true;
+          for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (this.bid[this.idx(x + ax, y + ay)] >= 0 || this.o(x + ax, y + ay) !== O.NONE) clear = false;
+          if (!clear) continue;
+          this.obj[i] = O.WELL;
+          return;
+        }
+  }
+
+  private makeField(x0: number, y0: number, w: number, h: number) {
+    for (let y = y0; y < y0 + h; y++)
+      for (let x = x0; x < x0 + w; x++) {
+        if (!this.inside(x, y)) continue;
+        const i = this.idx(x, y);
+        if (this.bid[i] >= 0 || this.obj[i] !== O.NONE || !this.isLand(x, y)) continue;
+        if (this.terrain[i] === T.DIRT || this.terrain[i] === T.ROAD) continue;
+        this.terrain[i] = T.FIELD;
+      }
+    // fence around
+    for (let x = x0 - 1; x <= x0 + w; x++)
+      for (const y of [y0 - 1, y0 + h]) this.tryFence(x, y);
+    for (let y = y0; y < y0 + h; y++)
+      for (const x of [x0 - 1, x0 + w]) if (y !== y0 + (h >> 1)) this.tryFence(x, y);
+  }
+
+  private tryFence(x: number, y: number) {
+    if (!this.inside(x, y)) return;
+    const i = this.idx(x, y);
+    const t = this.terrain[i];
+    if (this.bid[i] >= 0 || this.obj[i] !== O.NONE) return;
+    if (t !== T.GRASS && t !== T.FOREST) return;
+    // never block a door
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const o = this.o(x + dx, y + dy);
+      if (o === O.DOOR || o === O.DOOR_OPEN || o === O.WELL) return;
+    }
+    if (this.rng.chance(0.85)) this.obj[i] = O.FENCE;
+  }
+
+  private decorateYard(x0: number, y0: number, w: number, h: number) {
+    for (let y = y0; y < y0 + h; y++)
+      for (let x = x0; x < x0 + w; x++) {
+        const i = this.idx(x, y);
+        if (this.bid[i] >= 0 || this.obj[i] !== O.NONE) continue;
+        if (this.terrain[i] !== T.GRASS) continue;
+        if (this.nearDoor(x, y, 2)) continue;
+        const rr = this.rng.next();
+        if (rr < 0.04) this.obj[i] = O.TREE;
+        else if (rr < 0.1) this.obj[i] = O.BUSH;
+      }
+  }
+
+  private nearDoor(x: number, y: number, r: number) {
+    for (let dy = -r; dy <= r; dy++)
+      for (let dx = -r; dx <= r; dx++) {
+        const o = this.o(x + dx, y + dy);
+        if (o === O.DOOR || o === O.DOOR_OPEN) return true;
+      }
+    return false;
+  }
+
+  placeBuilding(x: number, y: number, w: number, h: number, kind: BuildingKind, style: Style, door: 'n' | 's' | 'e' | 'w'): boolean {
+    const r = this.rng;
+    // footprint check (+1 margin must not be another building)
+    for (let yy = y - 1; yy <= y + h; yy++)
+      for (let xx = x - 1; xx <= x + w; xx++) {
+        if (!this.inside(xx, yy)) return false;
+        const i = this.idx(xx, yy);
+        if (this.bid[i] >= 0) return false;
+        const inFoot = xx >= x && yy >= y && xx < x + w && yy < y + h;
+        if (inFoot) {
+          const t = this.terrain[i];
+          if (t === T.DEEP || t === T.SHALLOW || t === T.ROAD || t === T.DIRT || t === T.COBBLE) return false;
+          if (this.obj[i] === O.WELL) return false;
+        }
+      }
+    const id = this.buildings.length;
+    const b: Building = { id, x, y, w, h, kind, style, roof: r.pick(ROOFS[style]) };
+    if (kind === 'kirche') {
+      b.dome = style === 'holz' || r.chance(0.5) ? 'zwiebel' : 'spitz';
+      b.roof = b.dome === 'zwiebel' ? r.pick(['#3f6b55', '#4c5d6e']) : '#7d2f24';
+    }
+    const labels = LABELS[kind];
+    if (labels) b.label = r.pick(labels);
+    this.buildings.push(b);
+    const floor = kind === 'laden' || kind === 'apotheke' || kind === 'polizei' ? T.TILE : T.WOOD;
+    for (let yy = y; yy < y + h; yy++)
+      for (let xx = x; xx < x + w; xx++) {
+        const i = this.idx(xx, yy);
+        this.bid[i] = id;
+        this.terrain[i] = floor;
+        const edge = xx === x || yy === y || xx === x + w - 1 || yy === y + h - 1;
+        this.obj[i] = edge ? O.WALL : O.NONE;
+      }
+    // door
+    const doorPos = (side: 'n' | 's' | 'e' | 'w') => {
+      if (side === 'n' || side === 's') {
+        const dx = x + Math.max(1, Math.min(w - 2, Math.floor(w / 2) + r.int(-1, 1)));
+        return [dx, side === 'n' ? y : y + h - 1];
+      }
+      const dy = y + Math.max(1, Math.min(h - 2, Math.floor(h / 2) + r.int(-1, 1)));
+      return [side === 'w' ? x : x + w - 1, dy];
+    };
+    const reserved = new Set<number>();
+    const reserveAround = (cx: number, cy: number) => {
+      for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) reserved.add(this.idx(cx + dx, cy + dy));
+    };
+    const [ddx, ddy] = doorPos(door);
+    this.obj[this.idx(ddx, ddy)] = O.DOOR;
+    reserveAround(ddx, ddy);
+    if (w * h >= 70 || kind === 'scheune') {
+      const opposite = { n: 's', s: 'n', e: 'w', w: 'e' } as const;
+      const [bx2, by2] = doorPos(opposite[door]);
+      this.obj[this.idx(bx2, by2)] = O.DOOR;
+      reserveAround(bx2, by2);
+    }
+    // windows
+    if (kind !== 'scheune') {
+      for (let xx = x + 1; xx < x + w - 1; xx++)
+        for (const yy of [y, y + h - 1]) this.maybeWindow(xx, yy);
+      for (let yy = y + 1; yy < y + h - 1; yy++)
+        for (const xx of [x, x + w - 1]) this.maybeWindow(xx, yy);
+    }
+    // inner wall for bigger houses
+    if ((kind === 'haus' || kind === 'gasthaus') && w >= 8 && h >= 5) {
+      const wx = x + Math.floor(w / 2);
+      const gap = y + r.int(1, h - 2);
+      for (let yy = y + 1; yy < y + h - 1; yy++) {
+        const i = this.idx(wx, yy);
+        if (yy === gap) { this.obj[i] = O.DOOR_OPEN; reserveAround(wx, yy); }
+        else this.obj[i] = O.WALL;
+      }
+      // never put the inner wall in front of a door
+      for (const yy of [y, y + h - 1]) {
+        const o = this.obj[this.idx(wx, yy)];
+        if (o === O.DOOR || o === O.WINDOW) {
+          this.obj[this.idx(wx, yy)] = O.WALL;
+          if (o === O.DOOR) this.obj[this.idx(wx - 1, yy)] = O.DOOR;
+        }
+      }
+    } else if (kind === 'haus' && h >= 8 && w >= 5) {
+      const wy = y + Math.floor(h / 2);
+      const gap = x + r.int(1, w - 2);
+      for (let xx = x + 1; xx < x + w - 1; xx++) {
+        const i = this.idx(xx, wy);
+        if (xx === gap) { this.obj[i] = O.DOOR_OPEN; reserveAround(xx, wy); }
+        else this.obj[i] = O.WALL;
+      }
+      for (const xx of [x, x + w - 1]) {
+        const o = this.obj[this.idx(xx, wy)];
+        if (o === O.DOOR || o === O.WINDOW) {
+          this.obj[this.idx(xx, wy)] = O.WALL;
+          if (o === O.DOOR) this.obj[this.idx(xx, wy - 1)] = O.DOOR;
+        }
+      }
+    }
+    // keep the tile in front of every door free inside and outside
+    for (let yy = y; yy < y + h; yy++)
+      for (let xx = x; xx < x + w; xx++) {
+        const o = this.obj[this.idx(xx, yy)];
+        if (o === O.DOOR || o === O.DOOR_OPEN) reserveAround(xx, yy);
+      }
+    this.furnish(b, reserved);
+    return true;
+  }
+
+  private maybeWindow(x: number, y: number) {
+    const i = this.idx(x, y);
+    if (this.obj[i] !== O.WALL) return;
+    // not next to a door
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (this.o(x + dx, y + dy) === O.DOOR) return;
+    if ((x + y) % 3 === 0 && this.rng.chance(0.75)) this.obj[i] = O.WINDOW;
+  }
+
+  private furnish(b: Building, reserved: Set<number>) {
+    const r = this.rng;
+    const free: [number, number][] = [];
+    const wallAdj: [number, number][] = [];
+    for (let y = b.y + 1; y < b.y + b.h - 1; y++)
+      for (let x = b.x + 1; x < b.x + b.w - 1; x++) {
+        const i = this.idx(x, y);
+        if (this.obj[i] !== O.NONE || reserved.has(i)) continue;
+        free.push([x, y]);
+        const adj = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+          const o = this.o(x + dx, y + dy);
+          return o === O.WALL || o === O.WINDOW;
+        });
+        if (adj) wallAdj.push([x, y]);
+      }
+    r.shuffle(wallAdj);
+    const used = new Set<number>();
+    const put = (o: number, ct?: ContainerType, list = wallAdj) => {
+      for (const [x, y] of list) {
+        const i = this.idx(x, y);
+        if (used.has(i) || this.obj[i] !== O.NONE) continue;
+        // keep corridors: no furniture with furniture on both sides in a line
+        if (this.blocksPath(x, y)) continue;
+        used.add(i);
+        this.obj[i] = o;
+        if (ct) this.containers.set(i, { type: ct, items: null });
+        return true;
+      }
+      return false;
+    };
+    const C = O.CONTAINER;
+    switch (b.kind) {
+      case 'haus':
+        put(C, 'kuehlschrank'); put(C, 'schrank'); put(C, 'kommode'); put(O.BED);
+        if (b.w * b.h > 40) { put(O.BED); put(C, 'kommode'); put(O.TABLE); }
+        if (r.chance(0.5)) put(C, 'schrank');
+        break;
+      case 'laden':
+        put(C, 'theke');
+        for (let y = b.y + 2; y < b.y + b.h - 2; y++)
+          for (let x = b.x + 2; x < b.x + b.w - 2; x += 2) {
+            if (y === b.y + Math.floor(b.h / 2)) continue;
+            const i = this.idx(x, y);
+            if (this.obj[i] === O.NONE && !reserved.has(i) && !this.blocksPath(x, y)) {
+              this.obj[i] = C;
+              this.containers.set(i, { type: 'regal_essen', items: null });
+            }
+          }
+        put(C, 'kuehlschrank'); put(C, 'kuehlschrank');
+        break;
+      case 'apotheke':
+        put(C, 'theke'); for (let k = 0; k < 6; k++) put(C, 'regal_medizin'); put(C, 'regal_essen');
+        break;
+      case 'polizei':
+        put(C, 'waffenschrank'); put(C, 'waffenschrank'); put(C, 'kommode'); put(C, 'schrank'); put(O.TABLE); put(O.TABLE); put(O.BED);
+        break;
+      case 'werkstatt':
+        put(C, 'werkbank'); put(C, 'werkbank'); put(C, 'werkbank'); put(C, 'kiste'); put(C, 'kiste');
+        break;
+      case 'kirche': {
+        const ax = b.x + Math.floor(b.w / 2);
+        const top = b.y + 1;
+        const ai = this.idx(ax, top);
+        if (this.obj[ai] === O.NONE && !reserved.has(ai)) { this.obj[ai] = C; this.containers.set(ai, { type: 'altar', items: null }); }
+        for (let y = top + 2; y < b.y + b.h - 2; y += 2)
+          for (let x = b.x + 1; x < b.x + b.w - 1; x++) {
+            if (Math.abs(x - ax) <= 0) continue;
+            const i = this.idx(x, y);
+            if (this.obj[i] === O.NONE && !reserved.has(i)) this.obj[i] = O.TABLE;
+          }
+        break;
+      }
+      case 'gasthaus':
+        put(C, 'theke'); put(C, 'theke'); put(C, 'kuehlschrank'); put(C, 'schrank'); put(O.BED);
+        for (let k = 0; k < 4; k++) put(O.TABLE, undefined, r.shuffle([...free]));
+        break;
+      case 'scheune':
+        put(C, 'kiste'); put(C, 'kiste'); put(C, 'werkbank');
+        break;
+    }
+  }
+
+  /** would putting something here cut the room in two? (simple local check) */
+  private blocksPath(x: number, y: number) {
+    const s = (dx: number, dy: number) => this.solid(x + dx, y + dy);
+    return (s(-1, 0) && s(1, 0) && !s(0, -1) && !s(0, 1)) || (s(0, -1) && s(0, 1) && !s(-1, 0) && !s(1, 0));
+  }
+
+  private scatterNature() {
+    const { W, H, seed } = this;
+    const r = this.rng;
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const i = this.idx(x, y);
+        if (this.obj[i] !== O.NONE || this.bid[i] >= 0) continue;
+        const t = this.terrain[i];
+        if (this.nearSettlement(x, y)) continue;
+        if (t === T.FOREST) {
+          const dense = fbm(x / 6, y / 6, seed + 33);
+          if (r.chance(0.25 + dense * 0.35)) this.obj[i] = O.TREE;
+          else if (r.chance(0.08)) this.obj[i] = O.BUSH;
+        } else if (t === T.GRASS) {
+          if (r.chance(0.025)) this.obj[i] = O.TREE;
+          else if (r.chance(0.03)) this.obj[i] = O.BUSH;
+        }
+      }
+    // trees must not sit on roads
+    for (let i = 0; i < W * H; i++) {
+      const t = this.terrain[i];
+      if ((t === T.ROAD || t === T.DIRT) && (this.obj[i] === O.TREE || this.obj[i] === O.BUSH)) this.obj[i] = O.NONE;
+    }
+    // wayside crosses (a common sight on Slavic and German country roads)
+    let crosses = 0;
+    for (let k = 0; k < 2000 && crosses < 6; k++) {
+      const x = r.int(2, W - 3), y = r.int(2, H - 3);
+      const i = this.idx(x, y);
+      if (this.terrain[i] !== T.GRASS || this.obj[i] !== O.NONE || this.nearSettlement(x, y)) continue;
+      const road = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.t(x + dx, y + dy) === T.DIRT);
+      if (road) { this.obj[i] = O.CROSS; crosses++; }
+    }
+  }
+
+  private nearSettlement(x: number, y: number) {
+    for (const s of this.settlements) {
+      const rad = s.kind === 'stadt' ? 32 : 17;
+      if (Math.abs(s.x - x) <= rad && Math.abs(s.y - y) <= rad) return true;
+    }
+    return false;
+  }
+
+  private scatterCars() {
+    const r = this.rng;
+    let n = 0;
+    for (let k = 0; k < 6000 && n < 28; k++) {
+      const x = r.int(2, this.W - 3), y = r.int(2, this.H - 3);
+      const i = this.idx(x, y);
+      const t = this.terrain[i];
+      if ((t !== T.ROAD && t !== T.DIRT) || this.obj[i] !== O.NONE) continue;
+      // keep at least one lane free
+      const neighbours = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => {
+        const tt = this.t(x + dx, y + dy);
+        return (tt === T.ROAD || tt === T.DIRT) && this.o(x + dx, y + dy) === O.NONE;
+      }).length;
+      if (neighbours < 3) continue;
+      if (this.nearDoor(x, y, 2)) continue;
+      this.obj[i] = O.CAR;
+      this.containers.set(i, { type: 'auto', items: null });
+      n++;
+    }
+  }
+
+  private placeZombies() {
+    const r = this.rng;
+    // start: inside a house in a village
+    const villages = this.settlements.filter((s) => s.kind === 'dorf');
+    const home = r.pick(villages.length ? villages : this.settlements);
+    const houses = this.buildings.filter((b) => b.kind === 'haus' && Math.hypot(b.x - home.x, b.y - home.y) < 22);
+    const hb = houses.length ? r.pick(houses) : this.buildings[0];
+    if (hb) {
+      outer: for (let y = hb.y + 1; y < hb.y + hb.h - 1; y++)
+        for (let x = hb.x + 1; x < hb.x + hb.w - 1; x++)
+          if (!this.solid(x, y)) { this.start = { x: x + 0.5, y: y + 0.5 }; break outer; }
+    } else {
+      this.start = { x: home.x + 0.5, y: home.y + 2.5 };
+    }
+    const add = (x: number, y: number) => {
+      if (this.solid(x, y) || !this.isLand(x, y)) return false;
+      if (Math.hypot(x - this.start.x, y - this.start.y) < 16) return false;
+      this.zombieSpawns.push({ x: x + 0.5, y: y + 0.5 });
+      return true;
+    };
+    for (const s of this.settlements) {
+      const n = s.kind === 'stadt' ? 70 : home === s ? 8 : 14;
+      const rad = s.kind === 'stadt' ? 30 : 15;
+      let placed = 0;
+      for (let k = 0; k < n * 20 && placed < n; k++)
+        if (add(s.x + r.int(-rad, rad), s.y + r.int(-rad, rad))) placed++;
+    }
+    let placed = 0;
+    for (let k = 0; k < 4000 && placed < 50; k++)
+      if (add(r.int(2, this.W - 3), r.int(2, this.H - 3))) placed++;
+  }
+}
