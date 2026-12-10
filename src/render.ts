@@ -72,7 +72,7 @@ export class Renderer {
     this.light.width = Math.ceil(w / 2);
     this.light.height = Math.ceil(h / 2);
     // about 13 tiles across the short side
-    this.scale = Math.max(26, Math.min(58, Math.min(w, h) / 13));
+    this.scale = Math.max(22, Math.min(58, Math.min(w, h) / (Math.min(w, h) < 430 ? 10 : 13)));
   }
 
   /** follow every size change (rotation, address bar, iframe resize) */
