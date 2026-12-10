@@ -16,6 +16,7 @@ function start(g: Game) {
   ui?.destroy();
   game = g;
   (window as unknown as { __game: Game }).__game = g; // handy for debugging in the console
+  renderer?.stopWatching();
   renderer = new Renderer(canvas, g);
   ui = new UI(g, input, renderer);
   ui.onQuit = showTitle;
@@ -36,6 +37,7 @@ function showTitle() {
   ui?.destroy();
   ui = null;
   game = null;
+  renderer?.stopWatching();
   renderer = new Renderer(canvas, backdrop);
   renderer.showPlayer = false;
   $('title').hidden = false;
@@ -79,7 +81,15 @@ const backdrop = new Game(20261210);
 renderer = new Renderer(canvas, backdrop);
 renderer.showPlayer = false;
 
-window.addEventListener('resize', () => renderer?.resize());
+// iPhones report the new size a moment after turning, so measure again a bit later
+const remeasure = () => {
+  renderer?.resize();
+  setTimeout(() => renderer?.resize(), 150);
+  setTimeout(() => renderer?.resize(), 500);
+};
+window.addEventListener('resize', remeasure);
+window.addEventListener('orientationchange', remeasure);
+window.visualViewport?.addEventListener('resize', remeasure);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) game?.save();
 });

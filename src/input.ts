@@ -9,7 +9,8 @@ export class Input {
   attack = false;
   run = false;
   autoAim = false;
-  touchMode = false;
+  // phones and tablets start with the touch buttons visible
+  touchMode = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
   runToggle = false;
   attackHeld = false; // on-screen button
   joy: { id: number; ox: number; oy: number; x: number; y: number } | null = null;
@@ -41,7 +42,7 @@ export class Input {
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch' || e.pointerType === 'pen') {
         this.touchMode = true;
-        if (!this.joy && e.clientX < window.innerWidth * 0.55) {
+        if (!this.joy && e.clientX < canvas.getBoundingClientRect().width * 0.55) {
           this.joy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
           canvas.setPointerCapture(e.pointerId);
         }

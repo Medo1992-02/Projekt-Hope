@@ -49,26 +49,47 @@ export class Renderer {
     this.camX = game.player.x;
     this.camY = game.player.y;
     this.resize();
+    this.watchSize();
   }
+
+  /** size of the canvas on screen in CSS px */
+  cssW = 0;
+  cssH = 0;
+  private ro: ResizeObserver | null = null;
 
   resize() {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = window.innerWidth, h = window.innerHeight;
-    this.canvas.width = Math.round(w * this.dpr);
-    this.canvas.height = Math.round(h * this.dpr);
-    this.canvas.style.width = w + 'px';
-    this.canvas.style.height = h + 'px';
+    // the canvas fills the screen through CSS; measure what the browser really gives it
+    const r = this.canvas.getBoundingClientRect();
+    const w = Math.round(r.width) || window.innerWidth, h = Math.round(r.height) || window.innerHeight;
+    this.cssW = w;
+    this.cssH = h;
+    const bw = Math.round(w * this.dpr), bh = Math.round(h * this.dpr);
+    if (this.canvas.width !== bw || this.canvas.height !== bh) {
+      this.canvas.width = bw;
+      this.canvas.height = bh;
+    }
     this.light.width = Math.ceil(w / 2);
     this.light.height = Math.ceil(h / 2);
-    // about 15 tiles across the short side
+    // about 13 tiles across the short side
     this.scale = Math.max(26, Math.min(58, Math.min(w, h) / 13));
   }
 
+  /** follow every size change (rotation, address bar, iframe resize) */
+  watchSize() {
+    this.ro?.disconnect();
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(this.canvas);
+  }
+  stopWatching() {
+    this.ro?.disconnect();
+    this.ro = null;
+  }
   /** player position on screen (CSS px) */
   playerScreen() {
     return {
-      x: (this.game.player.x - this.camX) * this.scale + window.innerWidth / 2,
-      y: (this.game.player.y - this.camY) * this.scale + window.innerHeight / 2,
+      x: (this.game.player.x - this.camX) * this.scale + this.cssW / 2,
+      y: (this.game.player.y - this.camY) * this.scale + this.cssH / 2,
     };
   }
 
@@ -188,11 +209,12 @@ export class Renderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (p.hurtT > 0 || p.hp < 30) {
       const a = Math.max(p.hurtT * 1.4, p.hp < 30 ? 0.25 + Math.sin(this.frame * 0.1) * 0.1 : 0);
-      const g = ctx.createRadialGradient(innerWidth / 2, innerHeight / 2, Math.min(innerWidth, innerHeight) * 0.3, innerWidth / 2, innerHeight / 2, Math.max(innerWidth, innerHeight) * 0.7);
+      const cw = this.cssW, chh = this.cssH;
+      const g = ctx.createRadialGradient(cw / 2, chh / 2, Math.min(cw, chh) * 0.3, cw / 2, chh / 2, Math.max(cw, chh) * 0.7);
       g.addColorStop(0, 'rgba(120,0,0,0)');
       g.addColorStop(1, `rgba(140,0,0,${Math.min(0.7, a)})`);
       ctx.fillStyle = g;
-      ctx.fillRect(0, 0, innerWidth, innerHeight);
+      ctx.fillRect(0, 0, cw, chh);
     }
     if (input.joy) {
       const j = input.joy;
@@ -221,8 +243,8 @@ export class Renderer {
     lctx.fillStyle = `rgba(4,6,18,${0.9 * dark})`;
     lctx.fillRect(0, 0, lw, lh);
     lctx.globalCompositeOperation = 'destination-out';
-    const px = ((p.x - camX) * this.scale + innerWidth / 2) * s;
-    const py = ((p.y - camY) * this.scale + innerHeight / 2) * s;
+    const px = ((p.x - camX) * this.scale + this.cssW / 2) * s;
+    const py = ((p.y - camY) * this.scale + this.cssH / 2) * s;
     const tile = this.scale * s;
     const r = 4.5 * tile;
     let g = lctx.createRadialGradient(px, py, r * 0.2, px, py, r);
