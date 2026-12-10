@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>The Last Floor</title>
+<meta name="claude:search" content="The Last Floor ist ein Aufzug-Rogue-like im Browser: 100 Stockwerke, und auf jedem warten ein Monster, ein Rätsel, eine Falle und eine Überraschung. Man kämpft rundenbasiert, löst Rätsel gegen die Zeit, weicht Fallen per Reaktion aus und steigt Stufe für Stufe auf. Düstere Hotel-Horror-Optik mit Messing-Etagenanzeige und Aufzugtüren, spielbar mit Touch oder Tastatur.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: creepy hotel at night, dry humour, short lines
+   IDEA: the inside of an old brass elevator: floor indicator, sliding doors, button panel
+   PICTURE: steel doors that slide open onto each floor; drawn monsters with shadow and light edge
+   COLOUR and TYPE: soot-brown walls, brass #d4a64a, alarm red; Bungee for signage, Rubik for text
+   LAYOUT: one column: status bar, floor display, elevator cabin, button panel at thumb height */
+:root{color-scheme:dark;--bg:#0f0b0a;--wall:#1d1512;--wall2:#2a1f1a;--brass:#d4a64a;--brass2:#7d5c22;--ink:#f3e9d8;--dim:#ab9a82;--red:#e3412f;--green:#7fd36f;--blue:#4fa3d8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(120% 70% at 50% 0%,#2b1d16 0%,var(--bg) 60%) fixed,var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+#app{max-width:780px;margin:0 auto;min-height:100dvh;display:flex;flex-direction:column;gap:10px;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+h2,h3{font-family:Bungee,Rubik,sans-serif;font-weight:400;line-height:1.05;margin:0 0 8px;text-wrap:balance}
+h2{font-size:clamp(26px,6vw,40px);color:var(--brass)}h3{font-size:clamp(20px,4.6vw,26px);color:var(--brass)}
+p{margin:0 0 8px}
+.top{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;background:linear-gradient(#2a1f1a,#1a1310);border:2px solid var(--brass2);border-radius:14px;padding:8px 10px}
+.display{background:#070505;border:2px solid var(--brass2);border-radius:10px;padding:2px 12px;text-align:center;box-shadow:inset 0 0 16px #000}
+.display b{display:block;font:400 clamp(30px,8vw,44px)/1 Bungee,monospace;color:#ff6b3d;text-shadow:0 0 12px #ff3d1f99;letter-spacing:2px}
+.display small{font-size:12px;color:var(--dim)}
+.info{display:flex;flex-direction:column;gap:6px}
+.bar{position:relative;height:22px;border-radius:11px;background:#0a0706;border:1px solid #000;overflow:hidden}
+.bar i{position:absolute;inset:0 auto 0 0;background:linear-gradient(#9be08f,#4e9a43);transition:width .35s}
+.bar.red i{background:linear-gradient(#ff7a62,#b82a1c)}
+.bar.low i{background:linear-gradient(#ff7a62,#b82a1c);animation:pulse 1s infinite}
+.bar span{position:relative;display:block;text-align:center;font:600 13px/22px Rubik;text-shadow:0 1px 2px #000}
+.stats{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--dim)}.stats b{color:var(--ink)}
+.icons{display:flex;gap:6px}
+.icons button{min-height:44px;min-width:44px;padding:0 8px;font-size:13px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;min-height:28px}
+.chips span{font-size:13px;padding:3px 10px;border-radius:99px;border:1px solid var(--brass2);color:var(--dim)}
+.chips .now{background:var(--brass);color:#1a1310;border-color:var(--brass);font-weight:600}
+.chips .done{opacity:.45;text-decoration:line-through}
+.stage{position:relative;flex:1;min-height:clamp(340px,52dvh,560px);border-radius:16px;border:3px solid var(--brass2);background:repeating-linear-gradient(90deg,#00000022 0 2px,transparent 2px 64px),linear-gradient(#2a1f1a,#140e0c);overflow:hidden;box-shadow:inset 0 0 60px #000,0 10px 30px #0008}
+.scene{position:absolute;inset:0;overflow:auto;display:flex;padding:clamp(14px,3vw,26px)}
+.scene>div{margin:auto;width:100%}
+.door{position:absolute;top:0;bottom:0;width:50.5%;z-index:2;transition:transform .8s cubic-bezier(.6,0,.3,1);background:repeating-linear-gradient(90deg,#ffffff08 0 1px,transparent 1px 7px),linear-gradient(90deg,#2d2a28,#77706a 38%,#9a938c 50%,#5a5450 70%,#2b2826)}
+.door.l{left:0;border-right:2px solid var(--brass2)}.door.r{right:0;border-left:2px solid var(--brass2)}
+.door::after{content:"";position:absolute;inset:18% 14%;border:2px solid #0004;border-radius:6px;box-shadow:inset 0 1px #fff2}
+.stage.open .door.l{transform:translateX(-102%)}.stage.open .door.r{transform:translateX(102%)}
+.plate{position:absolute;z-index:3;inset:0;display:grid;place-items:center;padding:16px;text-align:center;pointer-events:none}
+.plate div{background:linear-gradient(#e6c472,#a47c2e);color:#241809;border-radius:12px;padding:18px 22px;box-shadow:0 8px 24px #000a,inset 0 2px #fff6;max-width:440px}
+.plate h1{font:400 clamp(32px,8vw,52px)/1 Bungee,sans-serif;margin:0 0 8px}
+.plate p{margin:0;font-weight:600}
+.stage.open .plate{display:none}
+.acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;min-height:56px}
+button{font:600 16px/1.2 Rubik,sans-serif;color:var(--ink);background:linear-gradient(#33261f,#221914);border:2px solid var(--brass2);border-radius:12px;min-height:56px;padding:8px 12px;cursor:pointer;position:relative;touch-action:manipulation}
+button small{display:block;font-weight:400;font-size:13px;color:var(--dim)}
+button kbd{position:absolute;top:4px;right:7px;font:12px Rubik;color:var(--brass2)}
+button:hover:not(:disabled){border-color:var(--brass)}
+button:focus-visible{outline:3px solid var(--brass);outline-offset:2px}
+button:active:not(:disabled){transform:translateY(1px)}
+button:disabled{opacity:.4;cursor:default}
+button.pri{background:linear-gradient(#e6c472,#b48a37);color:#1d1309;border-color:#e6c472}button.pri small,button.pri kbd{color:#4a3512}
+button.spc{border-color:var(--red)}
+button.right{background:var(--green);color:#0d1a0b;opacity:1}button.wrong{background:var(--red);opacity:1}
+@media(hover:none){button kbd{display:none}}
+.eyebrow{font-size:13px;color:var(--brass);font-weight:600;margin-bottom:4px}
+.center{text-align:center;max-width:560px;margin:auto}
+.card{max-width:560px;margin:auto;text-align:center}
+.card.ok h3{color:var(--green)}.card.no h3{color:var(--red)}
+.card p,.center p{font-size:17px}
+.q{font-size:clamp(18px,4.4vw,22px);font-weight:600;text-align:center;margin:10px 0 16px}
+.timer{height:8px;border-radius:4px;background:#0006;overflow:hidden}.timer i{display:block;height:100%;width:100%;background:var(--brass)}
+.meter{position:relative;height:56px;border-radius:10px;background:repeating-linear-gradient(45deg,#3a1410 0 10px,#2a0f0c 10px 20px);border:2px solid #000;margin-top:16px}
+.meter .safe{position:absolute;top:0;bottom:0;background:#7fd36f55;border-inline:2px solid var(--green)}
+.meter b{position:absolute;top:-6px;bottom:-6px;width:4px;margin-left:-2px;background:#fff;box-shadow:0 0 10px #fff;border-radius:2px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px;perspective:400px}
+.tile{aspect-ratio:1;max-height:130px;border-radius:10px;cursor:pointer;display:grid;place-items:center;font:400 28px Bungee;color:#0008;background:linear-gradient(135deg,#8c847b,#5b544d);border:2px solid #2a2622;transition:transform .5s,background .3s}
+.tile.crack{background:linear-gradient(135deg,#8c847b,#5b544d) padding-box,#2a2622;background-image:linear-gradient(118deg,transparent 46%,#2a2420 47% 49%,transparent 50%),linear-gradient(135deg,#8c847b,#5b544d)}
+.tile.fall{transform:rotateX(70deg) translateY(30px);background:#190a08}.tile.safe{background:linear-gradient(135deg,#9ad58e,#4e8a44)}
+.signal{margin:18px auto 0;max-width:300px;padding:22px;border-radius:14px;text-align:center;font:400 30px Bungee;background:#0008;border:2px solid var(--brass2);color:var(--dim)}
+.signal.go{background:var(--red);color:#fff;border-color:#fff;animation:pulse .3s infinite alternate}
+.pads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-width:280px;margin:14px auto 0}
+.pad{aspect-ratio:1.4;border-radius:14px;background:var(--c);opacity:.35;cursor:pointer;border:2px solid #0008;transition:opacity .1s,box-shadow .1s}
+.pad.on{opacity:1;box-shadow:0 0 24px var(--c)}
+.fight{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;align-items:center}
+.mon svg{width:100%;max-width:260px;display:block;margin:auto;animation:bob 2.4s ease-in-out infinite}
+.mon.hit svg{animation:hit .35s}.mon.dead svg{transition:transform .6s,opacity .6s;transform:scale(.2) rotate(30deg);opacity:0}
+.intent{font-size:14px;padding:6px 10px;border-radius:8px;background:#0006;border-left:3px solid var(--red)}
+.msg{min-height:3em;color:var(--dim);font-size:15px}
+.boss{font:13px Rubik;font-style:normal;background:var(--red);color:#fff;padding:2px 8px;border-radius:6px;vertical-align:middle}
+.list{text-align:left;display:grid;gap:6px;margin:12px auto 0;max-width:420px;font-size:15px;color:var(--dim)}
+#flash{position:fixed;inset:0;pointer-events:none;background:#e3412f;opacity:0;z-index:9}
+#flash.on{animation:flash .4s}
+@keyframes bob{50%{transform:translateY(-8px)}}
+@keyframes hit{20%{transform:translateX(-12px);filter:brightness(2)}60%{transform:translateX(10px)}}
+@keyframes pulse{to{opacity:.6}}
+@keyframes flash{0%{opacity:.45}to{opacity:0}}
+@media(max-width:560px){.fight{grid-template-columns:1fr;gap:6px;text-align:center}.mon svg{max-width:150px}.top{grid-template-columns:auto minmax(0,1fr)}.icons{grid-column:1/-1;justify-content:flex-end}.acts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="display"><small>Stockwerk</small><b id="fl">000</b><small>von 100</small></div>
+    <div class="info"><div class="bar" id="hpb"><i></i><span>The Last Floor</span></div><div class="stats" id="stats"></div></div>
+    <div class="icons"><button id="snd" aria-label="Ton an oder aus">Ton an</button><button id="menu">Menü</button></div>
+  </header>
+  <div class="chips" id="chips"></div>
+  <main class="stage" id="stage">
+    <div class="scene" id="scene"></div>
+    <div class="door l"></div><div class="door r"></div>
+    <div class="plate"><div><h1>The Last Floor</h1><p>100 Stockwerke. Nur ein Weg: nach oben.</p></div></div>
+  </main>
+  <nav class="acts" id="acts"></nav>
+</div>
+<div id="flash"></div>
+<script>
+{
+const $=s=>document.querySelector(s);
+const scene=$('#scene'),stageEl=$('#stage'),acts=$('#acts');
+let S=null,tok=0,keymap=[],locked=false,mute=false;
+const KEY='lastfloor.run.v1',BEST='lastfloor.best.v1',SND='lastfloor.mute';
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
+mute=!!store.get(SND);
+const R=Math.random;
+function rngFrom(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const pick=(a,r=R)=>a[Math.floor(r()*a.length)];
+const ri=(lo,hi,r=R)=>lo+Math.floor(r()*(hi-lo+1));
+function shuffle(a,r=R){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function pickW(list,r){let t=list.reduce((s,x)=>s+x[1],0),x=r()*t;for(const [id,w] of list){if((x-=w)<0)return id}return list[0][0]}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const floorRng=(n,k=0)=>rngFrom(S.seed*31+n*977+k*7919);
+
+/* ---------- content ---------- */
+const PRE=['Rost','Schleim','Staub','Kabel','Knochen','Schatten','Glas','Moder','Funken','Nebel','Zahn','Spinnen','Rohr','Asche','Frost','Gift','Papier','Kerzen','Echo','Motten'];
+const SUF=['kriecher','fresser','wurm','schnapper','lauerer','gnom','bestie','golem','larve','schrat','kauer','flüsterer','beißer','geist','wanst'];
+const BOSSES=['Der Liftboy','Die Rohrpost-Hydra','Hausmeister Grimm','Die Spiegelkönigin','Das Wartende','Der Kabelwurm','Mutter der Motten','Der Fahrstuhlwärter','Echo ohne Stimme','Der Letzte Mieter'];
+const ROOMS=['Heizungskeller','Verlassenes Großraumbüro','Waschküche','Aktenarchiv','Leere Kantine','Summender Serverraum','Hotelflur mit Teppichmuster','Puppenwerkstatt','Überwuchertes Gewächshaus','Stille Bibliothek','Kühlraum','Staubiger Ballsaal','Krankenstation','Uhrenkammer','Trübes Aquarium','Dachboden ohne Dach','Kinosaal','Spiegelkabinett','Wartezimmer','Rohrleitungslabyrinth','Fundbüro','Schwimmbad ohne Wasser','Telefonzentrale','Schlafsaal','Kapelle','Planetarium','Schlüsselarchiv','Kostümfundus','Maschinenraum','Musikzimmer'];
+const FLAVOR=['Es riecht nach nassem Teppich.','Irgendwo tropft Wasser.','Das Licht flackert im Takt eines Herzschlags.','Die Fahrstuhlmusik läuft rückwärts.','Auf dem Boden: Fußspuren, die nur hineinführen.','Es ist viel zu still.','Ein Telefon klingelt. Niemand geht ran.','Die Wände sind warm.','Jemand hat „Kehr um“ an die Wand geschrieben. Mehrmals.','Ein Ventilator dreht sich, ohne Strom.'];
+const RIDDLES=[
+['Je mehr du davon wegnimmst, desto größer wird es. Was ist es?','Ein Loch','Ein Berg','Ein Schatten','Ein Fluss'],
+['Was hat Hände, kann aber nicht klatschen?','Eine Uhr','Ein Handschuh','Ein Baum','Ein Stuhl'],
+['Was gehört dir, wird aber von anderen öfter benutzt als von dir?','Dein Name','Dein Handy','Dein Bett','Dein Schirm'],
+['Was wird nass, während es trocknet?','Ein Handtuch','Die Sonne','Ein Föhn','Ein Fenster'],
+['Ich habe Städte, aber keine Häuser, Wälder, aber keine Bäume. Was bin ich?','Eine Landkarte','Ein Traum','Ein Buch','Ein Gemälde'],
+['Was kann man brechen, ohne es anzufassen?','Ein Versprechen','Ein Glas','Einen Ast','Ein Ei'],
+['Was hat einen Hals, aber keinen Kopf?','Eine Flasche','Eine Giraffe','Eine Schlange','Ein Turm'],
+['Was geht nach oben, kommt aber nie wieder herunter?','Dein Alter','Ein Aufzug','Ein Ballon','Ein Vogel'],
+['Was hat viele Zähne, beißt aber nie?','Ein Kamm','Ein Hai','Ein Drache','Ein Hund'],
+['Was hat ein Auge, kann aber nicht sehen?','Eine Nadel','Ein Pirat','Eine Eule','Ein Fernglas'],
+['Was ist schwerer: ein Kilo Federn oder ein Kilo Eisen?','Beide gleich','Eisen','Federn','Kommt aufs Wetter an'],
+['Vater und Sohn sind zusammen 36 Jahre alt. Der Vater ist 30 Jahre älter. Wie alt ist der Sohn?','3','6','4','2'],
+['Wie viele Monate haben 28 Tage?','Alle 12','1','2','Keiner'],
+['Was ist immer vor dir, aber du kannst es nie sehen?','Die Zukunft','Der Boden','Der Himmel','Dein Schatten'],
+['Was hat Tasten, aber öffnet keine Tür?','Ein Klavier','Ein Hausmeister','Ein Schloss','Ein Tresor'],
+['Was verschwindet, sobald du seinen Namen aussprichst?','Die Stille','Ein Geist','Ein Echo','Ein Traum'],
+['Ich spreche ohne Mund und höre ohne Ohren. Was bin ich?','Ein Echo','Ein Brief','Ein Spiegel','Eine Kerze'],
+['Was kann man fangen, aber nicht werfen?','Eine Erkältung','Einen Ball','Einen Fisch','Ein Frisbee'],
+['Wenn du mich hast, willst du mich teilen. Teilst du mich, hast du mich nicht mehr.','Ein Geheimnis','Ein Kuchen','Geld','Glück'],
+['Morgens auf vier Beinen, mittags auf zwei, abends auf drei. Wer ist das?','Der Mensch','Ein Hund','Ein Tisch','Eine Spinne'],
+['Was wird kürzer, je länger es brennt?','Eine Kerze','Ein Kamin','Ein Ofen','Die Sonne'],
+['Was ist voller Löcher und hält trotzdem Wasser?','Ein Schwamm','Ein Sieb','Ein Netz','Ein Eimer'],
+['Was geht auf, wenn der Regen herunterkommt?','Ein Regenschirm','Die Sonne','Ein Fenster','Ein Vorhang'],
+['Was hat einen Kopf und einen Fuß, aber keinen Körper?','Ein Bett','Ein Hut','Ein Schuh','Eine Lampe'],
+['Ein Hahn legt ein Ei auf die Spitze eines Daches. Wohin rollt es?','Hähne legen keine Eier','Nach links','Nach rechts','Es bleibt liegen'],
+['Wie viele Tiere jeder Art nahm Mose mit auf die Arche?','Keine, das war Noah','Zwei','Sieben','Eins'],
+['Ein Aufzug hält in Stock 1, 2, 3 … Auf welchem Knopf stehen meist die meisten Fingerabdrücke?','Erdgeschoss','Stock 13','Notruf','Tür zu'],
+['Was läuft, hat aber keine Beine?','Wasser','Ein Tisch','Ein Stein','Ein Bild']];
+const TRAPS=['blade','tiles','dart','code'];
+const SURPRISES=[['chest',14],['fountain',10],['ghost',8],['wheel',8],['stranger',10],['jump',5],['mirror',7],['altar',7],['shop',10],['cat',8],['radio',7]];
+const LABEL={trap:'Falle',riddle:'Rätsel',monster:'Monster',surprise:'Überraschung'};
+
+/* ---------- sound ---------- */
+let AC=null;
+function tone(f,d=.12,type='square',v=.05,slide=0){if(mute)return;try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain(),t=AC.currentTime;o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+d);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(AC.destination);o.start();o.stop(t+d)}catch(e){}}
+const sfx={ding(){tone(1046,.6,'sine',.08);setTimeout(()=>tone(784,.8,'sine',.08),200)},hit(){tone(200,.15,'sawtooth',.06,-120)},hurt(){tone(110,.25,'square',.07,-60)},good(){tone(660,.1,'triangle',.06);setTimeout(()=>tone(990,.15,'triangle',.06),90)},bad(){tone(220,.3,'sawtooth',.05,-150)},tick(){tone(1400,.03,'square',.02)}};
+
+/* ---------- view helpers ---------- */
+function later(fn,ms){const t=tok;setTimeout(()=>{if(t===tok)fn()},ms)}
+function frame(fn){const t=tok;const loop=ts=>{if(t!==tok)return;if(fn(ts)!==false)requestAnimationFrame(loop)};requestAnimationFrame(loop)}
+function lock(){locked=true;acts.querySelectorAll('button').forEach(b=>b.disabled=true)}
+function unlock(){locked=false;acts.querySelectorAll('button').forEach((b,i)=>b.disabled=!!keymap[i].off)}
+function view(html,list){tok++;locked=false;scene.innerHTML='<div>'+html+'</div>';scene.scrollTop=0;keymap=list;
+  acts.innerHTML=list.map((a,i)=>`<button class="${a.cls||''}" data-i="${i}"${a.off?' disabled':''}>${esc(a.label)}${a.sub?`<small>${esc(a.sub)}</small>`:''}<kbd>${i+1}</kbd></button>`).join('');hud()}
+function run(a){if(!a||a.off||locked)return;a.fn()}
+acts.addEventListener('click',e=>{const b=e.target.closest('button');if(b)run(keymap[+b.dataset.i])});
+scene.addEventListener('click',e=>{const t=e.target.closest('[data-k]');if(t)run(keymap[+t.dataset.k])});
+addEventListener('keydown',e=>{if(e.repeat||e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key;
+  if(/^[1-9]$/.test(k))return run(keymap[+k-1]);
+  if(k===' '||k==='Enter'){if(document.activeElement&&document.activeElement.tagName==='BUTTON')return;e.preventDefault();run(keymap.find(a=>(a.cls||'').includes('pri'))||keymap[0])}});
+function anim(sel,c){const el=$(sel);if(!el)return;el.classList.remove(c);void el.offsetWidth;el.classList.add(c)}
+const card=(t,p,c='')=>`<div class="card ${c}"><h3>${t}</h3><p>${p}</p></div>`;
+const need=()=>20+S.lvl*12;
+
+function hud(){const hb=$('#hpb');
+  if(!S){hb.querySelector('i').style.width='100%';hb.querySelector('span').textContent='The Last Floor';hb.className='bar';$('#stats').innerHTML='';$('#chips').innerHTML='';return}
+  hb.querySelector('i').style.width=Math.max(0,S.hp/S.max*100)+'%';hb.querySelector('span').textContent=`${Math.max(0,S.hp)} / ${S.max} LP`;hb.className='bar'+(S.hp<S.max*.3?' low':'');
+  $('#stats').innerHTML=`<span>Stufe <b>${S.lvl}</b> (${S.xp}/${need()} EP)</span><span>Angriff <b>${S.atk}</b></span><span>Verteidigung <b>${S.def}</b></span><span>Gold <b>${S.gold}</b></span><span>Tränke <b>${S.pot}</b></span><span>Energie <b>${S.charge}/3</b></span>`;
+  $('#chips').innerHTML=S.F?S.F.phases.map((p,i)=>`<span class="${i<S.pi?'done':i===S.pi&&S.inFloor?'now':''}">${LABEL[p]}</span>`).join(''):''}
+function setFloor(x){$('#fl').textContent=String(x).padStart(3,'0')}
+function flash(){anim('#flash','on')}
+function mitig(raw){return Math.max(raw*.3,raw-S.def)}
+function hurt(d){S.hp-=d;flash();sfx.hurt();hud();return S.hp<=0}
+
+/* ---------- monster drawing ---------- */
+let gid=0;
+function monsterSVG(L){const h=L.hue,c1=`hsl(${h} 58% 55%)`,c2=`hsl(${h} 60% 22%)`,id='mg'+(gid++);
+  const top=[64,40,62][L.shape],ey=[108,100,104][L.shape];
+  const body=L.shape===0?`<ellipse cx="100" cy="120" rx="62" ry="56"/>`:L.shape===1?`<path d="M44 172Q38 58 100 40Q162 58 156 172Z"/>`:`<rect x="42" y="62" width="116" height="110" rx="34"/>`;
+  let s=`<svg viewBox="0 0 200 200" role="img" aria-label="Monster"><defs><radialGradient id="${id}" cx=".38" cy=".3" r=".8"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></radialGradient></defs>`;
+  s+=`<ellipse cx="100" cy="188" rx="62" ry="8" fill="#000" opacity=".45"/><rect x="66" y="166" width="20" height="22" rx="8" fill="${c2}"/><rect x="114" y="166" width="20" height="22" rx="8" fill="${c2}"/>`;
+  if(L.arms)s+=`<path d="M46 128Q18 132 16 156M154 128Q182 132 184 156" stroke="${c2}" stroke-width="10" stroke-linecap="round" fill="none"/>`;
+  if(L.horns)s+=`<path d="M70 ${top+14}L54 ${top-26}L88 ${top+4}ZM130 ${top+14}L146 ${top-26}L112 ${top+4}Z" fill="#eadcc0" stroke="${c2}" stroke-width="2"/>`;
+  s+=`<g fill="url(#${id})" stroke="${c2}" stroke-width="3">${body}</g>`;
+  s+=`<ellipse cx="78" cy="${top+22}" rx="20" ry="9" fill="#fff" opacity=".14" transform="rotate(-20 78 ${top+22})"/>`;
+  if(L.spots)for(let i=0;i<5;i++)s+=`<circle cx="${60+((h*(i+3))%80)}" cy="${130+((h*(i+7))%34)}" r="${4+i%3*2}" fill="${c2}" opacity=".35"/>`;
+  const e=L.eyes,er=e>2?11:15;for(let i=0;i<e;i++){const x=100+(i-(e-1)/2)*(e>3?24:30),y=ey+(e===3&&i===1?-12:0);s+=`<circle cx="${x}" cy="${y}" r="${er}" fill="#f6eedd" stroke="${c2}" stroke-width="2"/><circle cx="${x+2}" cy="${y+2}" r="${er*.45}" fill="${L.boss?'#e3412f':'#140b09'}"/><circle cx="${x-er*.3}" cy="${y-er*.35}" r="2.5" fill="#fff"/>`}
+  s+=`<path d="M70 140Q100 166 130 140Q100 152 70 140Z" fill="#1a0d0b"/>`;
+  if(L.teeth)for(let x=76;x<124;x+=12)s+=`<path d="M${x} 142l5 9l5-9Z" fill="#f6eedd"/>`;
+  if(L.boss)s+=`<path d="M68 ${top+6}L76 ${top-22}L89 ${top-4}L100 ${top-30}L111 ${top-4}L124 ${top-22}L132 ${top+6}Z" fill="#d4a64a" stroke="#7d5c22" stroke-width="2"/>`;
+  return s+'</svg>'}
+
+/* ---------- run & floors ---------- */
+function monsterName(n){if(!S.names){const all=[];PRE.forEach(p=>SUF.forEach(x=>all.push(p+x)));S.names=shuffle(all,rngFrom(S.seed)).slice(0,100)}return S.names[n-1]}
+function makeFloor(n){const r=floorRng(n),boss=n%10===0;
+  const look={hue:ri(0,359,r),shape:ri(0,2,r),eyes:ri(1,4,r),horns:r()<.5,teeth:r()<.7,arms:r()<.6,spots:r()<.4,boss};
+  const k=boss?(n===100?2.6:2.1):1;
+  const m={name:boss?BOSSES[n/10-1]:monsterName(n),boss,look,max:Math.round((16+n*2.7)*k),atk:Math.round((4+n*.6)*(boss?1.2:1)),def:Math.floor(n*.25),gold:Math.round((5+n*.8)*(boss?3:1)),xp:Math.round((8+n*1.2)*(boss?2.5:1))};m.hp=m.max;
+  let phases=shuffle(['trap','riddle','monster'],r);phases.splice(ri(0,3,r),0,'surprise');
+  if(boss){phases=phases.filter(p=>p!=='monster');phases.push('monster')}
+  return{n,room:ROOMS[(n*7+S.seed)%ROOMS.length],flavor:pick(FLAVOR,r),m,phases,trap:pick(TRAPS,r),surprise:n%5===0&&!boss?'shop':pickW(SURPRISES,r)}}
+function newRun(){S={seed:ri(1,999999),floor:1,hp:60,max:60,atk:9,def:2,gold:10,pot:2,lvl:1,xp:0,charge:0,kills:0,rid:0};S.rorder=shuffle([...RIDDLES.keys()]);enterFloor(1,0)}
+function enterFloor(n,from){S.floor=n;S.F=makeFloor(n);S.pi=0;S.inFloor=false;S.skip=false;store.set(KEY,S);
+  if(n>(store.get(BEST)||0))store.set(BEST,n);
+  view('',[]);lock();stageEl.classList.remove('open');setFloor(from);
+  let cur=from;const t=tok,gap=Math.max(70,600/Math.max(1,n-from));
+  const step=()=>{if(t!==tok)return;if(cur<n){cur++;setFloor(cur);sfx.tick();setTimeout(step,gap)}else{sfx.ding();setTimeout(()=>{if(t===tok){intro();stageEl.classList.add('open')}},350)}};
+  setTimeout(step,900)}
+function intro(){const F=S.F;
+  view(`<div class="center"><p class="eyebrow">Stockwerk ${F.n}${F.m.boss?' · Boss-Etage':''}</p><h2>${esc(F.room)}</h2><p>${F.m.boss?'Die Luft wird schwer. Hier wohnt etwas Großes.':esc(F.flavor)}</p><p style="color:var(--dim)">Reihenfolge auf dieser Etage: ${F.phases.map(p=>LABEL[p]).join(' → ')}</p></div>`,[{label:'Aussteigen',cls:'pri',fn:()=>{S.inFloor=true;nextPhase()}}])}
+function nextPhase(){const F=S.F;if(S.pi>=F.phases.length)return floorDone();({trap:doTrap,riddle:doRiddle,monster:doFight,surprise:doSurprise})[F.phases[S.pi]]()}
+function done(){if(S.xp>=need())return levelUp(done);S.pi++;nextPhase()}
+function result(t,p,good){if(good)sfx.good();else sfx.bad();view(card(t,p,good?'ok':'no'),[{label:'Weiter',cls:'pri',fn:done}])}
+function floorDone(){const n=S.floor;S.inFloor=false;
+  if(n>=100)return victory();
+  const next=Math.min(100,n+(S.skip?2:1));
+  view(`<div class="center"><p class="eyebrow">Stockwerk ${n} geschafft</p><h2>Zurück in den Aufzug</h2><p>Die Türen warten. Noch ${100-n} Stockwerke bis ganz oben.</p></div>`,[{label:next===n+2?'Weiter ▲▲ (Sprung)':'Nach oben ▲',sub:'Stockwerk '+next,cls:'pri',fn:()=>enterFloor(next,n)}])}
+function levelUp(then){S.xp-=need();S.lvl++;S.hp=Math.min(S.max,S.hp+Math.round(S.max*.3));sfx.ding();
+  view(`<div class="center"><p class="eyebrow">Stufe ${S.lvl}</p><h2>Du wirst stärker</h2><p>Wähle eine Verbesserung. Dazu bekommst du 30 % deiner Lebenspunkte zurück.</p></div>`,[
+    {label:'+20 max LP',sub:'Zähigkeit',fn:()=>{S.max+=20;S.hp+=20;then()}},
+    {label:'+4 Angriff',sub:'Kraft',fn:()=>{S.atk+=4;then()}},
+    {label:'+2 Verteidigung',sub:'Rüstung',fn:()=>{S.def+=2;then()}}])}
+function die(cause){store.del(KEY);sfx.bad();const n=S.floor,best=store.get(BEST)||n;
+  view(`<div class="center"><p class="eyebrow">Ende der Fahrt</p><h2 style="color:var(--red)">Stockwerk ${n}</h2><p>${esc(cause)}</p><p style="color:var(--dim)">Stufe ${S.lvl} · ${S.kills} Monster besiegt · Rekord: Stockwerk ${best}</p></div>`,[{label:'Neue Fahrt',cls:'pri',fn:newRun},{label:'Hauptmenü',fn:menu}])}
+function victory(){store.del(KEY);store.set(BEST,100);sfx.ding();
+  view(`<div class="center"><p class="eyebrow">Stockwerk 100</p><h2>Das letzte Stockwerk</h2><p>Die Türen öffnen sich auf ein Dach. Es dämmert. Unter dir summt der Aufzug, leer, und fährt langsam wieder nach unten.</p><p style="color:var(--dim)">Stufe ${S.lvl} · ${S.kills} Monster besiegt · ${S.gold} Gold</p></div>`,[{label:'Noch einmal von vorn',cls:'pri',fn:newRun},{label:'Hauptmenü',fn:menu}])}
+
+/* ---------- traps ---------- */
+function doTrap(){const n=S.floor,d=Math.round(mitig(7+n*.55));({blade:trapBlade,tiles:trapTiles,dart:trapDart,code:trapCode})[S.F.trap](n,d)}
+function trapOut(ok,d,okText,badText){if(ok){const g=ri(2,4+Math.floor(S.floor/5));S.gold+=g;result('Entkommen!',`${okText} +${g} Gold.`,true)}
+  else{if(hurt(d))return die(badText);result('Erwischt!',`${badText} −${d} LP.`,false)}}
+function trapBlade(n,d){const w=Math.max(12,30-n*.18),x=ri(5,95-Math.round(w)),speed=Math.min(.14,.06+n*.0011);let pos=0,dir=1,last=0,stopped=false;
+  view(`<div><h3>Falle: Pendelklinge</h3><p>Eine Klinge schwingt durch den Gang. Drück <b>Stopp</b>, wenn die Nadel im grünen Feld ist.</p><div class="meter"><i class="safe" style="left:${x}%;width:${w}%"></i><b id="nd"></b></div></div>`,[{label:'Stopp',cls:'pri',fn:stop}]);
+  const nd=$('#nd');
+  frame(ts=>{if(stopped)return false;if(!last)last=ts;const dt=Math.min(50,ts-last);last=ts;pos+=dir*speed*dt;if(pos>=100){pos=100;dir=-1}if(pos<=0){pos=0;dir=1}nd.style.left=pos+'%'});
+  function stop(){if(stopped)return;stopped=true;lock();later(()=>trapOut(pos>=x&&pos<=x+w,d,'Die Klinge zischt knapp an dir vorbei.','Die Klinge streift dich.'),500)}}
+function trapTiles(n,d){const r=floorRng(n,2),bad=ri(0,2,r),hint=r()<Math.max(.25,.85-n*.006);
+  view(`<div><h3>Falle: Falltür-Boden</h3><p>Drei Bodenplatten. Eine davon gibt nach. ${hint?'Schau genau hin.':'Diesmal kein Hinweis. Vertrau deinem Bauch.'}</p><div class="tiles">${[0,1,2].map(i=>`<div class="tile${hint&&i===bad?' crack':''}" id="t${i}" data-k="${i}">${i+1}</div>`).join('')}</div></div>`,
+  [0,1,2].map(i=>({label:'Platte '+(i+1),fn:()=>{lock();$('#t'+i).classList.add(i===bad?'fall':'safe');later(()=>trapOut(i!==bad,d,'Die Platte hält.','Der Boden kippt weg, du landest auf Stacheln.'),750)}})))}
+function trapDart(n,d){const win=Math.max(380,950-n*5);let state='wait',t0=0;
+  view(`<div><h3>Falle: Giftpfeile</h3><p>In den Wänden klickt es. Drück <b>Ducken</b>, sobald das Signal kommt. Nicht zu früh!</p><div class="signal" id="sig">Warte …</div></div>`,[{label:'Ducken',cls:'pri',fn:duck}]);
+  later(()=>{state='go';t0=performance.now();const s=$('#sig');s.textContent='Jetzt!';s.classList.add('go');sfx.tick();
+    later(()=>{if(state==='go'){state='end';lock();trapOut(false,d,'','Zu langsam. Ein Pfeil trifft dich.')}},win)},ri(1200,3400));
+  function duck(){if(state==='end')return;const early=state==='wait';state='end';lock();$('#sig').textContent=early?'Zu früh!':Math.round(performance.now()-t0)+' ms';
+    later(()=>trapOut(!early,d,'Die Pfeile fliegen über deinen Kopf.','Zu früh geduckt. Der zweite Pfeil trifft.'),650)}}
+function trapCode(n,d){const len=3+Math.floor(n/20),seq=Array.from({length:len},()=>ri(0,3)),cols=['#e3412f','#d4a64a','#4fa3d8','#7fd36f'],names=['Rot','Gold','Blau','Grün'];let inp=[],showing=true,k=0;const sp=Math.max(320,650-n*3);
+  view(`<div><h3>Falle: Code-Schloss</h3><p>Die Tür verriegelt sich, Gas strömt ein. Merk dir die Reihenfolge (${len} Farben) und gib sie ein.</p><div class="pads">${cols.map((c,i)=>`<div class="pad" id="p${i}" data-k="${i}" style="--c:${c}"></div>`).join('')}</div></div>`,cols.map((c,i)=>({label:names[i],fn:()=>press(i)})));
+  lock();
+  const show=()=>{if(k>=len){showing=false;unlock();return}const p=$('#p'+seq[k]);p.classList.add('on');tone(300+seq[k]*120,.2,'sine',.05);later(()=>{p.classList.remove('on');k++;later(show,sp*.4)},sp)};
+  later(show,800);
+  function press(i){if(showing)return;const p=$('#p'+i);p.classList.add('on');tone(300+i*120,.15,'sine',.05);setTimeout(()=>p.classList.remove('on'),180);inp.push(i);
+    if(seq[inp.length-1]!==i){lock();return later(()=>trapOut(false,d,'','Falscher Code. Das Gas brennt in der Lunge.'),450)}
+    if(inp.length===len){lock();later(()=>trapOut(true,d,'Klick. Die Tür springt auf.',''),450)}}}
+
+/* ---------- riddles ---------- */
+function genPuzzle(n,r){const D=1+n/20;let q,a;const t=ri(0,4,r),nx='Welche Zahl kommt als Nächstes?  ';
+  if(t===0){const x=ri(3,Math.round(9*D),r),y=ri(2,Math.round(9*D),r);q=`${x} + ${y} × 2 = ?`;a=x+y*2}
+  else if(t===1){const x=ri(2,Math.round(5+D*2),r),y=ri(2,Math.round(5+D*2),r),z=ri(1,x*y-1,r);q=`${x} × ${y} − ${z} = ?`;a=x*y-z}
+  else if(t===2){const s=ri(1,9,r),k=ri(2,Math.round(3+D*2),r);q=nx+[0,1,2,3].map(i=>s+i*k).join(', ')+', …';a=s+4*k}
+  else if(t===3){const s=ri(1,4,r),m=ri(2,3,r);q=nx+[0,1,2,3].map(i=>s*m**i).join(', ')+', …';a=s*m**4}
+  else{const L=[ri(1,5,r),ri(1,5,r)];while(L.length<7)L.push(L[L.length-1]+L[L.length-2]);a=L.pop();q=nx+L.join(', ')+', …'}
+  const set=new Set([a]);let g=0;while(set.size<4&&g++<60){const v=a+(r()<.5?-1:1)*ri(1,Math.max(3,Math.round(a*.15)),r);if(v>=0)set.add(v)}
+  while(set.size<4)set.add(a+set.size*7);
+  return{q,ok:String(a),opts:shuffle([...set].map(String),r)}}
+function doRiddle(){const n=S.floor,r=floorRng(n,3);let q;
+  if(r()<.5&&S.rid<RIDDLES.length){const x=RIDDLES[S.rorder[S.rid++]];q={q:x[0],ok:x[1],opts:shuffle(x.slice(1),r)}}else q=genPuzzle(n,r);
+  const time=Math.max(12,25-n*.12)*1000;let over=false,t0=0;
+  view(`<div><h3>Rätsel</h3><p class="q">${esc(q.q)}</p><div class="timer"><i id="tb"></i></div></div>`,q.opts.map((o,i)=>({label:o,fn:()=>answer(i)})));
+  const tb=$('#tb');
+  frame(ts=>{if(over)return false;if(!t0)t0=ts;const left=1-(ts-t0)/time;tb.style.width=Math.max(0,left*100)+'%';if(left<=0){answer(-1);return false}});
+  function answer(i){if(over)return;over=true;lock();const ok=i>=0&&q.opts[i]===q.ok,bs=acts.querySelectorAll('button');
+    bs[q.opts.indexOf(q.ok)].classList.add('right');if(i>=0&&!ok)bs[i].classList.add('wrong');
+    later(()=>{if(ok){const g=Math.round(4+n*.5),x=Math.round(4+n*.4);S.gold+=g;S.xp+=x;result('Richtig!',`Der Rätselwächter nickt. +${g} Gold, +${x} EP.`,true)}
+      else{const dm=Math.round(mitig(5+n*.4));if(hurt(dm))return die('Am falschen Rätsel gescheitert.');result(i<0?'Zeit abgelaufen!':'Falsch!',`Richtig wäre gewesen: ${esc(q.ok)}. Der Boden verpasst dir einen Stromschlag. −${dm} LP.`,false)}},900)}}
+
+/* ---------- combat ---------- */
+function pickIntent(m){const x=R();if(m.hp<m.max*.4&&x<.18)return'heal';if(x<(m.boss?.3:.2)&&S.floor>2)return'heavy';if(x<.38)return'guard';return'atk'}
+function intentText(m){return{atk:`Greift an (ca. ${m.atk} Schaden)`,heavy:`Holt weit aus! Wucht-Angriff (ca. ${Math.round(m.atk*1.8)}). Blocken!`,guard:'Geht in Deckung (dein normaler Angriff wirkt schwächer)',heal:'Will sich heilen'}[m.intent]}
+function doFight(){const m=S.F.m;m.intent=pickIntent(m);S.block=false;drawFight(`${esc(m.name)} versperrt dir den Weg!`)}
+function drawFight(msg){const m=S.F.m;
+  view(`<div class="fight"><div class="mon" id="mon">${monsterSVG(m.look)}</div><div><h3>${esc(m.name)}${m.boss?' <em class="boss">Boss</em>':''}</h3><div class="bar red"><i style="width:${m.hp/m.max*100}%"></i><span>${m.hp} / ${m.max}</span></div><p class="intent" style="margin-top:10px">${intentText(m)}</p><p class="msg">${msg}</p></div></div>`,[
+    {label:'Angriff',sub:`ca. ${S.atk} Schaden`,cls:'pri',fn:()=>act('atk')},
+    {label:'Blocken',sub:'−75 % Schaden',fn:()=>act('block')},
+    {label:'Trank',sub:`${S.pot} übrig`,off:!S.pot||S.hp>=S.max,fn:()=>act('pot')},
+    {label:'Spezial',sub:`Energie ${S.charge}/3`,off:S.charge<3,cls:'spc',fn:()=>act('spc')}])}
+function act(a){lock();const m=S.F.m;let txt='';
+  if(a==='atk'||a==='spc'){let b=a==='spc'?S.atk*2.6:S.atk*(.85+R()*.3);const crit=a==='atk'&&R()<.12;if(crit)b*=1.8;
+    const dmg=Math.round(a==='spc'?b:Math.max(b*.3,b-m.def*(m.intent==='guard'?2.5:1)));m.hp=Math.max(0,m.hp-dmg);S.charge=a==='spc'?0:Math.min(3,S.charge+1);
+    txt=(a==='spc'?'Spezialangriff! ':crit?'Kritisch! ':'')+`Du triffst für ${dmg}.`;anim('#mon','hit');sfx.hit();
+    const bar=$('.fight .bar i');if(bar)bar.style.width=m.hp/m.max*100+'%';const sp=$('.fight .bar span');if(sp)sp.textContent=`${m.hp} / ${m.max}`}
+  else if(a==='block'){S.block=true;S.charge=Math.min(3,S.charge+1);txt='Du gehst in Deckung.'}
+  else{const h=Math.round(S.max*.35+10);S.hp=Math.min(S.max,S.hp+h);S.pot--;txt=`Trank getrunken: +${h} LP.`;sfx.good()}
+  const ms=$('.fight .msg');if(ms)ms.textContent=txt;hud();
+  if(m.hp<=0)return later(slain,500);
+  later(()=>{let t2='';const i=m.intent;
+    if(i==='atk'||i==='heavy'){let d=mitig(m.atk*(.9+R()*.2)*(i==='heavy'?1.8:1));if(S.block)d*=.25;d=Math.max(1,Math.round(d));t2=`${m.name} trifft dich für ${d}.`;if(hurt(d))return die(`${m.name} hat dich erwischt.`)}
+    else if(i==='guard')t2=`${m.name} verschanzt sich.`;
+    else{const h=Math.round(m.max*.18);m.hp=Math.min(m.max,m.hp+h);t2=`${m.name} heilt sich um ${h}.`}
+    S.block=false;m.intent=pickIntent(m);drawFight(esc(txt+' '+t2))},750)}
+function slain(){const m=S.F.m;S.gold+=m.gold;S.xp+=m.xp;S.kills++;$('#mon').classList.add('dead');let extra='';if(m.boss||R()<.25){S.pot++;extra=' Es hat einen Heiltrank fallen lassen.'}
+  later(()=>result(`${esc(m.name)} besiegt!`,`+${m.gold} Gold, +${m.xp} EP.${extra}`,true),700)}
+
+/* ---------- surprises ---------- */
+function doSurprise(){const n=S.floor,r=floorRng(n,5);let id=S.F.surprise;if(id==='jump'&&(n>=98||(n+1)%10===0))id='stranger';SUR[id](n,r)}
+function shop(){const n=S.floor,items=[['Heiltrank',Math.round(12+n*.5),()=>S.pot++],['+3 Angriff',Math.round(30+n*1.4),()=>S.atk+=3],['+2 Verteidigung',Math.round(28+n*1.3),()=>S.def+=2],['+20 max LP',Math.round(25+n*1.2),()=>{S.max+=20;S.hp+=20}]];
+  view(card('Der Händler im Wartungsschacht',`„Alles hat seinen Preis, Fahrgast.“ Du hast <b>${S.gold} Gold</b>.`),[...items.map(([l,c,f])=>({label:l,sub:c+' Gold',off:S.gold<c,fn:()=>{S.gold-=c;f();sfx.good();shop()}})),{label:'Weitergehen',cls:'pri',fn:done}])}
+const SUR={
+ shop,
+ chest(n,r){const mimic=r()<.3;view(card('Eine Truhe','Mitten im Gang steht eine alte Holztruhe. Das Schloss ist offen. Zu einfach?'),[
+  {label:'Öffnen',cls:'pri',fn:()=>{if(mimic){const d=Math.round(mitig(8+n*.6));if(hurt(d))return die('Gefressen von einer Truhe mit Zähnen.');result('Ein Mimic!',`Die Truhe hat Zähne und beißt zu. −${d} LP.`,false)}else{const g=ri(10,20,r)+n;S.gold+=g;result('Schatz!',`In der Truhe liegen ${g} Gold.`,true)}}},
+  {label:'Liegen lassen',fn:()=>result('Vorsicht siegt',mimic?'Hinter dir klappert die Truhe enttäuscht mit den Zähnen.':'Du wirst nie erfahren, was drin war.',true)}])},
+ fountain(){view(card('Leuchtende Quelle','Aus einem Rohr plätschert grün schimmerndes Wasser. Es riecht nach Minze.'),[
+  {label:'Trinken',sub:'+50 % LP',cls:'pri',fn:()=>{const h=Math.round(S.max*.5);S.hp=Math.min(S.max,S.hp+h);result('Erfrischt',`+${h} LP.`,true)}},
+  {label:'Flasche füllen',sub:'+1 Heiltrank',fn:()=>{S.pot++;result('Abgefüllt','Ein Heiltrank für später.',true)}}])},
+ ghost(){const loss=Math.round(S.max*.15);view(card('Ein Geist','Ein durchsichtiger Herr im Anzug hält dir die Hand hin. „Ein kleines Stück von dir … für etwas Kraft.“'),[
+  {label:'Handel annehmen',sub:`−${loss} max LP, +5 Angriff`,cls:'pri',fn:()=>{S.max-=loss;S.hp=Math.min(S.hp,S.max);S.atk+=5;result('Abgemacht','Dir wird kalt, aber deine Fäuste fühlen sich schwer an. +5 Angriff.',true)}},
+  {label:'Ablehnen',fn:()=>result('Nein danke','Der Geist zuckt mit den Schultern und löst sich auf.',true)}])},
+ wheel(n){const c=Math.round(10+n*.5);view(card('Glücksrad',`Ein Rad aus alten Etagenknöpfen. Auf dem Schild: „Dreh mich. ${c} Gold.“`),[
+  {label:'Drehen',sub:c+' Gold',cls:'pri',off:S.gold<c,fn:()=>{S.gold-=c;lock();hud();const o=pick([0,0,1,1,2,3]),nm=['Niete','Doppelt','Trank','Kraft'],el=$('.card p');let i=0;
+    const spin=()=>{el.textContent='… '+nm[i++%4]+' …';sfx.tick();if(i<14)later(spin,60+i*14);else later(()=>{if(o===0)result('Niete','Das Rad lacht dich aus.',false);else if(o===1){S.gold+=c*2;result('Doppelt!',`+${c*2} Gold.`,true)}else if(o===2){S.pot++;result('Ein Trank!','Das Rad spuckt einen Heiltrank aus.',true)}else{S.atk+=2;result('Kraft!','+2 Angriff.',true)}},350)};spin()}},
+  {label:'Weitergehen',fn:()=>result('Kein Glücksspieler','Hinter dir dreht sich das Rad von allein weiter.',true)}])},
+ stranger(n,r){const o=ri(0,2,r),t=['einen Heiltrank',`einen Beutel mit ${10+n} Gold`,'ein Stück Rüstung (+1 Verteidigung)'][o];if(o===0)S.pot++;else if(o===1)S.gold+=10+n;else S.def++;
+  result('Ein Fahrgast',`Eine Frau mit Hut steigt zu, nickt und drückt dir ${t} in die Hand. Beim nächsten Blinzeln ist sie weg.`,true)},
+ jump(n){S.skip=true;result('Der Aufzug spinnt!',`Ein Ruck, ein Knall, ein Funkenregen. Wenn du hier fertig bist, rast der Aufzug zwei Stockwerke hoch. Stockwerk ${n+1} überspringst du.`,true)},
+ mirror(n,r){const good=r()<.55;view(card('Verfluchter Spiegel','Dein Spiegelbild bewegt sich eine halbe Sekunde zu spät. Es grinst.'),[
+  {label:'Hineinsehen',cls:'pri',fn:()=>{if(good){S.atk+=2;S.def+=2;result('Es zwinkert','Dein Spiegelbild leiht dir seine Stärke. +2 Angriff, +2 Verteidigung.',true)}else{const l=Math.round(S.max*.1);S.max-=l;S.hp=Math.min(S.hp,S.max);result('Es nimmt etwas mit',`Du fühlst dich dünner. −${l} max LP.`,false)}}},
+  {label:'Zerschlagen',fn:()=>{const d=Math.round(mitig(4+n*.3)),g=ri(5,12,r)+Math.round(n/2);if(hurt(d))return die('Scherben. Überall Scherben.');S.gold+=g;result('Scherben bringen Glück',`Du schneidest dich (−${d} LP), findest hinter dem Glas aber ${g} Gold.`,true)}}])},
+ altar(n){const c=Math.round(15+n*.6);view(card('Opferaltar','Kerzen, eine Schale und eine Inschrift: „Gib, und du wirst mehr sein.“'),[
+  {label:'Opfern',sub:c+' Gold',cls:'pri',off:S.gold<c,fn:()=>{S.gold-=c;S.max+=15;S.hp=Math.min(S.max,S.hp+30);result('Angenommen','+15 max LP und 30 LP geheilt.',true)}},
+  {label:'Weitergehen',fn:()=>result('Nicht heute','Die Kerzen flackern beleidigt.',true)}])},
+ cat(n,r){const nice=r()<.65;view(card('Eine schwarze Katze','Sie sitzt mitten im Gang und starrt dich an. Wie ist sie bloß hier hochgekommen?'),[
+  {label:'Streicheln',cls:'pri',fn:()=>{if(nice){const x=6+Math.round(n*.5);S.xp+=x;result('Schnurr','Die Katze schnurrt. Du fühlst dich seltsam weise. +'+x+' EP.',true)}else{if(hurt(3))return die('Eine Katze. Wirklich?');result('Kratz!','Sie wollte nicht gestreichelt werden. −3 LP.',false)}}},
+  {label:'Füttern',sub:'5 Gold',off:S.gold<5,fn:()=>{S.gold-=5;S.pot++;result('Ein Geschenk','Die Katze verschwindet und kommt mit einem Heiltrank im Maul zurück.',true)}}])},
+ radio(){S.charge=3;result('Altes Radio','Zwischen dem Rauschen spielt dein Lieblingslied. Energie voll: Spezialangriff bereit.',true)}
+};
+
+/* ---------- menu ---------- */
+function menu(){tok++;const saved=store.get(KEY),best=store.get(BEST)||0;S=null;stageEl.classList.remove('open');setFloor(saved?saved.floor:0);
+  view('',[{label:'Neue Fahrt',sub:'Stockwerk 1',cls:saved?'':'pri',fn:newRun},{label:'Fortsetzen',sub:saved?'Stockwerk '+saved.floor:'Kein Spielstand',cls:saved?'pri':'',off:!saved,fn:()=>{S=saved;enterFloor(S.floor,Math.max(0,S.floor-1))}},{label:'So wird gespielt',sub:best?'Rekord: Stockwerk '+best:'Regeln',fn:rules}])}
+function rules(){stageEl.classList.add('open');
+  view(`<div class="center"><h2>So wird gespielt</h2><p>Du steckst in einem Aufzug mit 100 Stockwerken. Auf jeder Etage wartet:</p><div class="list"><span><b>Eine Falle:</b> Pendelklinge, Falltür, Giftpfeile oder Code-Schloss. Reaktion und Gedächtnis zählen.</span><span><b>Ein Rätsel:</b> gegen die Zeit. Richtig bringt Gold und EP, falsch einen Stromschlag.</span><span><b>Ein Monster:</b> rundenbasiert. Lies seine Absicht, blocke Wucht-Angriffe, spar Energie für den Spezialangriff.</span><span><b>Eine Überraschung:</b> Händler, Truhen, Geister, Katzen … und Dinge, die du nicht erwartest.</span><span>Alle 10 Stockwerke wartet ein Boss. Die Reihenfolge auf jeder Etage ist zufällig.</span><span>Steuerung: tippen, oder Tasten 1–4 und Leertaste.</span></div></div>`,[{label:'Zurück',cls:'pri',fn:menu}])}
+$('#menu').addEventListener('click',()=>{if(S&&!locked)menu()});
+const sndBtn=$('#snd');const sndTxt=()=>sndBtn.textContent=mute?'Ton aus':'Ton an';sndTxt();
+sndBtn.addEventListener('click',()=>{mute=!mute;store.set(SND,mute);sndTxt()});
+menu();
+}
+</script>
+</body>
+</html>
