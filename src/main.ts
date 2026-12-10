@@ -52,8 +52,17 @@ function tryFullscreen() {
   } catch { /* not allowed here */ }
 }
 
+let confirmNew = false;
 $('btn-new').onclick = () => {
-  if (hasSave() && !confirm('Neues Spiel starten? Dein gespeichertes Spiel geht verloren.')) return;
+  // ask once inside the page (browser dialogs are blocked in some embeds)
+  if (hasSave() && !confirmNew) {
+    confirmNew = true;
+    $('btn-new').textContent = 'Wirklich? Dein Spielstand wird gelöscht';
+    setTimeout(() => { confirmNew = false; $('btn-new').textContent = 'Neues Spiel'; }, 4000);
+    return;
+  }
+  confirmNew = false;
+  $('btn-new').textContent = 'Neues Spiel';
   clearSave();
   start(new Game((Math.random() * 1e9) | 0));
 };
