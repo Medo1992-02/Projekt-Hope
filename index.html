@@ -11,6 +11,9 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="./icon-180.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&display=swap" rel="stylesheet" />
   <title>Projekt Hope</title>
   <meta name="claude:search" content="Projekt Hope ist ein Zombie-Survival-Spiel im Browser, von oben gesehen, auf einer zufällig erzeugten Insel mit deutsch-slawischen Dörfern und Städten. Du durchsuchst Häuser nach Essen, Wasser und Waffen, verbarrikadierst Türen und überlebst Tag und Nacht gegen Zombies. Spielbar mit Tastatur und Maus oder auf dem Handy mit Joystick und Buttons." />
 </head>
@@ -64,7 +67,71 @@
   <div id="title" class="screen">
     <div class="menu">
       <div class="logo">
-        <h1>PROJEKT <span>HOPE</span></h1>
+        <h1 class="sr-only">Projekt Hope</h1>
+        <svg class="logo-svg" viewBox="0 0 600 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Projekt Hope">
+          <defs>
+            <radialGradient id="moon" cx="50%" cy="42%" r="60%">
+              <stop offset="0" stop-color="#ff8a4a"/>
+              <stop offset="0.55" stop-color="#c2381f"/>
+              <stop offset="1" stop-color="#5a0f0c"/>
+            </radialGradient>
+            <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#ffe08a"/>
+              <stop offset="0.55" stop-color="#e0a43a"/>
+              <stop offset="1" stop-color="#a8621c"/>
+            </linearGradient>
+            <linearGradient id="blood" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#9a1010"/>
+              <stop offset="1" stop-color="#5e0606"/>
+            </linearGradient>
+            <filter id="grit" x="-5%" y="-5%" width="110%" height="110%">
+              <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="4" result="n"/>
+              <feDisplacementMap in="SourceGraphic" in2="n" scale="3"/>
+            </filter>
+            <clipPath id="moonClip"><circle cx="300" cy="118" r="104"/></clipPath>
+          </defs>
+          <!-- blood moon with the island's silhouette -->
+          <circle cx="300" cy="118" r="104" fill="url(#moon)"/>
+          <circle cx="300" cy="118" r="104" fill="none" stroke="#ff9a5a" stroke-opacity="0.35" stroke-width="2"/>
+          <g clip-path="url(#moonClip)" fill="#0d1014"><g transform="translate(0,-4)">
+            <path d="M190 190 C230 160 270 168 300 172 C340 176 380 160 420 170 L420 230 L190 230 Z"/>
+            <!-- pines -->
+            <path d="M214 178 l9 -34 l9 34 z M226 176 l7 -26 l7 26 z M236 180 l10 -40 l10 40 z"/>
+            <!-- half-timbered house -->
+            <path d="M262 172 v-22 h30 v22 z M258 152 l19 -16 l19 16 z"/>
+            <rect x="286" y="132" width="5" height="10"/>
+            <!-- church with onion dome -->
+            <path d="M330 174 v-34 h26 v34 z M336 140 v-16 h14 v16 z"/>
+            <path d="M343 124 c-10 -2 -11 -12 0 -22 c11 10 10 20 0 22 z"/>
+            <rect x="342" y="90" width="2" height="13"/>
+            <rect x="338.5" y="94" width="9" height="2"/>
+            <!-- a lone survivor with an axe -->
+            <path d="M300 172 v-12 h-3 l1 -10 h5 l1 10 h-3 v12 z"/>
+            <circle cx="300.5" cy="146" r="3.4"/>
+            <path d="M304 152 l9 -12 l1.5 1 l-9 12 z M311 138 l6 -2 l-1 6 z"/>
+            <!-- birches and a dead tree -->
+            <path d="M380 176 v-30 h2 v30 z M372 150 c0 -14 18 -14 18 0 c0 6 -18 6 -18 0 z"/>
+            <path d="M404 178 v-36 M404 152 l-8 -10 M404 160 l9 -9" stroke="#0d1014" stroke-width="3" fill="none" stroke-linecap="round"/>
+          </g></g>
+          <!-- PROJEKT -->
+          <text x="300" y="44" text-anchor="middle" textLength="250" lengthAdjust="spacingAndGlyphs"
+            font-family="'Bebas Neue', Impact, 'Arial Black', sans-serif" font-size="46" font-weight="700"
+            fill="#f3eee4" stroke="#0d1014" stroke-width="5" paint-order="stroke" filter="url(#grit)">PROJEKT</text>
+          <!-- blood running from the letters -->
+          <g fill="url(#blood)" transform="translate(0,62)">
+            <path d="M118 196 h14 v10 c0 8 -3 14 -7 22 c-4 -8 -7 -14 -7 -22 z"/>
+            <path d="M176 196 h8 v4 c0 4 -2 8 -4 12 c-2 -4 -4 -8 -4 -12 z"/>
+            <path d="M246 196 h12 v18 c0 9 -3 16 -6 26 c-3 -10 -6 -17 -6 -26 z"/>
+            <path d="M330 196 h10 v6 c0 5 -2 9 -5 14 c-3 -5 -5 -9 -5 -14 z"/>
+            <path d="M430 196 h12 v14 c0 7 -3 12 -6 20 c-3 -8 -6 -13 -6 -20 z"/>
+            <path d="M478 196 h8 v3 c0 4 -2 6 -4 10 c-2 -4 -4 -6 -4 -10 z"/>
+            <circle cx="125" cy="238" r="3"/><circle cx="252" cy="246" r="3.5"/><circle cx="436" cy="238" r="2.8"/>
+          </g>
+          <!-- HOPE -->
+          <text x="300" y="262" text-anchor="middle" textLength="410" lengthAdjust="spacingAndGlyphs"
+            font-family="'Bebas Neue', Impact, 'Arial Black', sans-serif" font-size="128" font-weight="700"
+            fill="url(#gold)" stroke="#0d1014" stroke-width="8" paint-order="stroke" filter="url(#grit)">HOPE</text>
+        </svg>
         <p class="sub">Insel Nadeschda · Zombie-Survival</p>
       </div>
       <div id="menu-body"></div>

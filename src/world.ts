@@ -5,12 +5,21 @@ import { ContainerType, Item } from './items';
 
 export const T = {
   DEEP: 0, SHALLOW: 1, SAND: 2, GRASS: 3, FOREST: 4, DIRT: 5, ROAD: 6, COBBLE: 7,
-  WOOD: 8, TILE: 9, FIELD: 10,
+  WOOD: 8, TILE: 9, FIELD: 10, SWAMP: 11, ROCK: 12,
 } as const;
+
+/** natural regions of the island */
+export const B = {
+  WIESE: 0, MISCHWALD: 1, BIRKENWALD: 2, TAIGA: 3, MOOR: 4, HEIDE: 5, STEPPE: 6, FELSEN: 7, STRAND: 8,
+} as const;
+
+export const BIOME_NAMES = [
+  'Wiesen', 'Mischwald', 'Birkenhain', 'Nordwald (Taiga)', 'Schwarzes Moor', 'Heide', 'Sonnenblumensteppe', 'Felsklippen', 'Strand',
+];
 
 export const O = {
   NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3, WINDOW: 4, WINDOW_BROKEN: 5, TREE: 6, CONTAINER: 7,
-  BED: 8, BUSH: 9, FENCE: 10, CAR: 11, TABLE: 12, WELL: 13, CROSS: 14, WINDOW_OPEN: 15,
+  BED: 8, BUSH: 9, FENCE: 10, CAR: 11, TABLE: 12, WELL: 13, CROSS: 14, WINDOW_OPEN: 15, ROCK: 16, REEDS: 17, FLOWERS: 18, LOG: 19,
 } as const;
 
 export type Style = 'fachwerk' | 'holz' | 'putz' | 'ziegel';
@@ -66,6 +75,7 @@ export class World {
   readonly H: number;
   readonly seed: number;
   terrain: Uint8Array;
+  biome: Uint8Array;
   obj: Uint8Array;
   bid: Int16Array;
   hp = new Map<number, number>(); // door / window health
@@ -86,6 +96,7 @@ export class World {
     this.W = size;
     this.H = size;
     this.terrain = new Uint8Array(size * size);
+    this.biome = new Uint8Array(size * size);
     this.obj = new Uint8Array(size * size);
     this.bid = new Int16Array(size * size).fill(-1);
     this.rng = new Rng(seed);
@@ -116,7 +127,7 @@ export class World {
     if (this.terrain[i] === T.DEEP) return true;
     if (this.planks.get(i)) return true;
     const o = this.obj[i];
-    return !(o === O.NONE || o === O.DOOR_OPEN || o === O.WINDOW_BROKEN || o === O.WINDOW_OPEN || o === O.BUSH);
+    return !(o === O.NONE || o === O.DOOR_OPEN || o === O.WINDOW_BROKEN || o === O.WINDOW_OPEN || o === O.BUSH || o === O.REEDS || o === O.FLOWERS);
   }
 
   /** Blocks sight. */
@@ -196,11 +207,39 @@ export class World {
         const d = Math.sqrt(dx * dx + dy * dy);
         const e = 1 - d * 1.05 + (fbm(x / 30, y / 30, seed) - 0.5) * 0.9;
         const i = this.idx(x, y);
+        // cold north, warm south; moisture from its own noise
+        const temp = y / H + (fbm(x / 45, y / 45, seed + 200) - 0.5) * 0.5;
+        const wet = fbm(x / 38, y / 38, seed + 300);
+        const rocky = fbm(x / 20, y / 20, seed + 400);
+        const lake = fbm(x / 18, y / 18, seed + 500);
+        let biome: number;
+        if (e < 0.18) biome = B.STRAND;
+        else if (e > 0.62 && rocky > 0.6) biome = B.FELSEN;
+        else if (temp < 0.34) biome = wet > 0.56 ? B.MOOR : B.TAIGA;
+        else if (temp > 0.7) biome = wet < 0.52 ? B.STEPPE : B.MISCHWALD;
+        else if (wet > 0.6) biome = B.BIRKENWALD;
+        else if (wet > 0.5) biome = B.MISCHWALD;
+        else if (wet < 0.36) biome = B.HEIDE;
+        else biome = B.WIESE;
+        this.biome[i] = biome;
         let t: number;
         if (e < 0.06) t = T.DEEP;
         else if (e < 0.13) t = T.SHALLOW;
         else if (e < 0.18) t = T.SAND;
-        else t = fbm(x / 16 + 50, y / 16, seed + 7) > 0.55 ? T.FOREST : T.GRASS;
+        else if (e > 0.3 && lake > 0.74) t = lake > 0.79 ? T.DEEP : T.SHALLOW; // inland lakes
+        else {
+          const woods = fbm(x / 16 + 50, y / 16, seed + 7);
+          switch (biome) {
+            case B.TAIGA: t = woods > 0.4 ? T.FOREST : T.GRASS; break;
+            case B.MISCHWALD: t = woods > 0.45 ? T.FOREST : T.GRASS; break;
+            case B.BIRKENWALD: t = woods > 0.47 ? T.FOREST : T.GRASS; break;
+            case B.MOOR: t = woods > 0.62 ? T.SHALLOW : woods > 0.42 ? T.SWAMP : T.GRASS; break;
+            case B.FELSEN: t = rocky > 0.66 ? T.ROCK : T.GRASS; break;
+            case B.STEPPE: t = woods > 0.7 ? T.FOREST : T.GRASS; break;
+            case B.HEIDE: t = woods > 0.66 ? T.FOREST : T.GRASS; break;
+            default: t = woods > 0.58 ? T.FOREST : T.GRASS;
+          }
+        }
         this.terrain[i] = t;
       }
     }
@@ -247,7 +286,7 @@ export class World {
           if (!this.inside(x, y)) continue;
           const i = this.idx(x, y);
           const t = this.terrain[i];
-          if (t === T.FOREST || t === T.SAND || t === T.SHALLOW) this.terrain[i] = T.GRASS;
+          if (t === T.FOREST || t === T.SAND || t === T.SHALLOW || t === T.DEEP || t === T.SWAMP || t === T.ROCK) this.terrain[i] = T.GRASS;
         }
     }
   }
@@ -332,6 +371,8 @@ export class World {
         if (tt === T.DEEP) cost = 60;
         else if (tt === T.SHALLOW) cost = 25;
         else if (tt === T.FOREST) cost = 2.2;
+        else if (tt === T.SWAMP) cost = 3;
+        else if (tt === T.ROCK) cost = 1.8;
         else if (tt === T.SAND) cost = 1.6;
         else if (tt === T.ROAD || tt === T.DIRT) cost = 0.5;
         const ng = g[i] + cost;
@@ -804,21 +845,64 @@ export class World {
       for (let x = 0; x < W; x++) {
         const i = this.idx(x, y);
         if (this.obj[i] !== O.NONE || this.bid[i] >= 0) continue;
-        const t = this.terrain[i];
         if (this.nearSettlement(x, y)) continue;
+        const t = this.terrain[i];
+        const bio = this.biome[i];
+        const dense = fbm(x / 6, y / 6, seed + 33);
+        const patch = fbm(x / 7, y / 7, seed + 44);
         if (t === T.FOREST) {
-          const dense = fbm(x / 6, y / 6, seed + 33);
-          if (r.chance(0.25 + dense * 0.35)) this.obj[i] = O.TREE;
-          else if (r.chance(0.08)) this.obj[i] = O.BUSH;
+          const base = bio === B.TAIGA ? 0.35 : bio === B.BIRKENWALD ? 0.28 : 0.25;
+          if (r.chance(base + dense * 0.35)) this.obj[i] = O.TREE;
+          else if (r.chance(bio === B.TAIGA ? 0.03 : 0.08)) this.obj[i] = O.BUSH;
+          else if (r.chance(0.02)) this.obj[i] = bio === B.TAIGA ? O.ROCK : O.LOG;
+        } else if (t === T.SWAMP) {
+          if (r.chance(0.05)) this.obj[i] = O.TREE; // dead trees
+          else if (r.chance(0.22)) this.obj[i] = O.REEDS;
+          else if (r.chance(0.02)) this.obj[i] = O.LOG;
+        } else if (t === T.ROCK) {
+          if (r.chance(0.14)) this.obj[i] = O.ROCK;
+          else if (r.chance(0.03)) this.obj[i] = O.TREE;
+        } else if (t === T.SHALLOW) {
+          // reeds along lake and moor edges
+          const shore = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.isLand(x + dx, y + dy));
+          if (shore && bio !== B.STRAND && r.chance(0.3)) this.obj[i] = O.REEDS;
         } else if (t === T.GRASS) {
-          if (r.chance(0.025)) this.obj[i] = O.TREE;
-          else if (r.chance(0.03)) this.obj[i] = O.BUSH;
+          switch (bio) {
+            case B.STEPPE:
+              if (patch > 0.6 && r.chance(0.55)) this.obj[i] = O.FLOWERS; // sunflower fields
+              else if (r.chance(0.006)) this.obj[i] = O.TREE;
+              else if (r.chance(0.015)) this.obj[i] = O.BUSH;
+              break;
+            case B.HEIDE:
+              if (patch > 0.5 && r.chance(0.4)) this.obj[i] = O.FLOWERS; // heather
+              else if (r.chance(0.015)) this.obj[i] = O.TREE;
+              else if (r.chance(0.03)) this.obj[i] = O.BUSH;
+              break;
+            case B.FELSEN:
+              if (r.chance(0.05)) this.obj[i] = O.ROCK;
+              else if (r.chance(0.01)) this.obj[i] = O.TREE;
+              break;
+            case B.MOOR:
+              if (r.chance(0.08)) this.obj[i] = O.REEDS;
+              else if (r.chance(0.02)) this.obj[i] = O.TREE;
+              break;
+            case B.TAIGA:
+              if (r.chance(0.04)) this.obj[i] = O.TREE;
+              else if (r.chance(0.015)) this.obj[i] = O.ROCK;
+              break;
+            default:
+              if (r.chance(0.025)) this.obj[i] = O.TREE;
+              else if (r.chance(0.03)) this.obj[i] = O.BUSH;
+              else if (patch > 0.68 && r.chance(0.25)) this.obj[i] = O.FLOWERS;
+          }
+        } else if (t === T.SAND && r.chance(0.006)) {
+          this.obj[i] = O.LOG; // driftwood
         }
       }
     // trees must not sit on roads
     for (let i = 0; i < W * H; i++) {
       const t = this.terrain[i];
-      if ((t === T.ROAD || t === T.DIRT) && (this.obj[i] === O.TREE || this.obj[i] === O.BUSH)) this.obj[i] = O.NONE;
+      if ((t === T.ROAD || t === T.DIRT) && this.obj[i] !== O.NONE && this.obj[i] !== O.CAR && this.bid[i] < 0 && this.obj[i] !== O.WELL && this.obj[i] !== O.FENCE) this.obj[i] = O.NONE;
     }
     // wayside crosses (a common sight on Slavic and German country roads)
     let crosses = 0;

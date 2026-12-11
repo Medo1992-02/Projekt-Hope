@@ -4,7 +4,7 @@ import { World, O, T, MAX_PLANKS } from './world';
 import { Item, ITEMS, makeItem, addItem, itemWeight, rollLoot, CONTAINER_NAMES } from './items';
 import { Rng, hash2 } from './rng';
 import type { Input } from './input';
-import { GameOptions, DEFAULT_OPTIONS, DIFFICULTY, START_HOURS } from './settings';
+import { GameOptions, DEFAULT_OPTIONS, DIFFICULTY, START_HOURS, settings } from './settings';
 
 
 export interface Zombie {
@@ -22,7 +22,26 @@ export interface Zombie {
   dead: boolean;
   deadT: number;
   anim: number;
+  hitT: number; // flashes after a hit
+  lunge: number; // leans forward while biting
+  headless: boolean;
+  spurtT: number; // neck fountain after losing the head
+  bleed: boolean; // leaves a blood trail
+  dripT: number;
+  fallDir: number; // which way the body falls
 }
+
+export type ParticleKind = 'blood' | 'gib' | 'head' | 'bone' | 'splinter' | 'glass' | 'dust' | 'smoke';
+export interface Particle {
+  x: number; y: number; z: number; // z in world pixels above the ground
+  vx: number; vy: number; vz: number;
+  life: number; max: number;
+  kind: ParticleKind;
+  size: number; color: string; rot: number; vr: number;
+  look?: number;
+}
+/** body parts lying on the ground */
+export interface Prop { x: number; y: number; kind: 'head' | 'gib' | 'bone'; rot: number; size: number; color: string; look: number }
 
 export interface Player {
   x: number; y: number; angle: number;
@@ -38,6 +57,7 @@ export interface Player {
   hurtT: number;
   noiseT: number;
   anim: number;
+  dripT?: number;
 }
 
 export interface Target {
@@ -51,7 +71,7 @@ export interface Busy {
   t: number; total: number; label: string; done: () => void;
 }
 
-export interface Decal { x: number; y: number; r: number; a: number; kind: 'blood' | 'shell' }
+export interface Decal { x: number; y: number; r: number; a: number; kind: 'blood' | 'shell' | 'drip' | 'pool'; seed: number }
 
 export type MsgKind = 'info' | 'good' | 'bad' | 'warn';
 
@@ -70,6 +90,11 @@ export class Game {
   zombies: Zombie[] = [];
   time = 0; // game minutes since start
   decals: Decal[] = [];
+  particles: Particle[] = [];
+  props: Prop[] = [];
+  /** blood on the screen after you get hit: positions 0..1 */
+  screenBlood: { x: number; y: number; r: number; t: number; seed: number }[] = [];
+  onDecal: (d: Decal) => void = () => {};
   piles = new Set<number>(); // tiles with items on the ground
   busy: Busy | null = null;
   over = false;
@@ -140,6 +165,7 @@ export class Game {
       x, y, hp, maxHp: hp, angle: r.range(0, Math.PI * 2), state: 'idle', tx: x, ty: y,
       speed: r.range(0.75, 1.15) * this.diff.speed * (this.opts.difficulty === 'albtraum' && r.chance(0.15) ? 2 : 1), atkCd: 0, stagger: 0, thinkT: r.next(), lostT: 0,
       look: r.int(0, 1e6), dead: false, deadT: 0, anim: r.next() * 10,
+      hitT: 0, lunge: 0, headless: false, spurtT: 0, bleed: false, dripT: 0, fallDir: 1,
     });
   }
 
@@ -290,6 +316,7 @@ export class Game {
     if (p.hp < 25) speed *= 0.85;
     const tt = this.world.t(Math.floor(p.x), Math.floor(p.y));
     if (tt === T.SHALLOW) speed *= 0.5;
+    if (tt === T.SWAMP) speed *= 0.7;
     if (tt === T.FIELD || tt === T.FOREST) speed *= 0.9;
     if (moving) {
       this.move(p, mx * speed * dt, my * speed * dt, 0.3);
@@ -356,6 +383,7 @@ export class Game {
       this.save();
     }
     this.shake = Math.max(0, this.shake - dt * 3);
+    this.updateGore(dt);
   }
 
   hurt(amount: number, cause: string) {
@@ -404,7 +432,12 @@ export class Game {
       p.muzzle = 0.08;
       this.shake = 0.4;
       this.noise(p.x, p.y, w.noise!);
-      this.decals.push({ x: p.x + this.rng.range(-0.3, 0.3), y: p.y + this.rng.range(-0.3, 0.3), r: 0.05, a: this.rng.range(0, 6), kind: 'shell' });
+      this.addDecal({ x: p.x + this.rng.range(-0.3, 0.3), y: p.y + this.rng.range(-0.3, 0.3), r: 0.05, a: this.rng.range(0, 6), kind: 'shell', seed: 0 });
+      // gun smoke
+      for (let k = 0; k < 3; k++) this.particles.push({
+        x: p.x + Math.cos(p.angle) * 0.6, y: p.y + Math.sin(p.angle) * 0.6, z: 28, vx: Math.cos(p.angle) * 0.4 + this.rng.range(-0.2, 0.2), vy: Math.sin(p.angle) * 0.4 + this.rng.range(-0.2, 0.2),
+        vz: this.rng.range(4, 10), life: 0, max: this.rng.range(0.6, 1.1), kind: 'smoke', size: this.rng.range(4, 7), color: '#cccccc', rot: 0, vr: 0,
+      });
       this.onInvChange();
       return;
     }
@@ -430,7 +463,7 @@ export class Game {
       if (Math.abs(da) > 0.95) continue;
       if (!this.los(p.x, p.y, z.x, z.y)) continue;
       const fatigueMul = p.fatigue > 85 ? 0.7 : 1;
-      this.hitZombie(z, dmg * this.rng.range(0.8, 1.25) * fatigueMul, w ? 0.35 : 0.6);
+      this.hitZombie(z, dmg * this.rng.range(0.8, 1.25) * fatigueMul, w ? 0.35 : 0.6, p.weapon?.id ?? 'faust');
       hits++;
       if (hits >= (w ? 2 : 1)) break;
     }
@@ -464,25 +497,58 @@ export class Game {
         const perp = Math.abs(rx * dy - ry * dx);
         if (perp < 0.38) { best = z; bt = t; }
       }
-      if (best) this.hitZombie(best, dmg * this.rng.range(0.85, 1.2), 0.25);
+      if (best) this.hitZombie(best, dmg * this.rng.range(0.85, 1.2), 0.25, pellets > 1 && bt < 3 ? 'flinte-nah' : pellets > 1 ? 'flinte' : 'pistole');
       this.tracers.push({ x0: p.x + dx * 0.5, y0: p.y + dy * 0.5, x1: p.x + dx * bt, y1: p.y + dy * bt, t: 0.06 });
     }
   }
   tracers: { x0: number; y0: number; x1: number; y1: number; t: number }[] = [];
 
-  private hitZombie(z: Zombie, dmg: number, knock: number) {
+  private hitZombie(z: Zombie, dmg: number, knock: number, weapon: string) {
     const p = this.player;
     z.hp -= dmg;
     const a = Math.atan2(z.y - p.y, z.x - p.x);
     this.move(z, Math.cos(a) * knock, Math.sin(a) * knock, 0.28);
     z.stagger = 0.45;
     z.state = 'chase';
-    this.decals.push({ x: z.x + this.rng.range(-0.3, 0.3), y: z.y + this.rng.range(-0.3, 0.3), r: this.rng.range(0.12, 0.3), a: this.rng.range(0, 6), kind: 'blood' });
-    if (this.decals.length > 300) this.decals.splice(0, this.decals.length - 300);
+    z.hitT = 0.15;
+    const gore = settings.gore;
+    const heavy = ['axt', 'schaufel', 'schlaeger', 'brechstange', 'flinte-nah'].includes(weapon);
+    if (gore !== 'aus') {
+      this.bloodSpray(z.x, z.y, 30, a, gore === 'extrem' ? (heavy ? 16 : 10) : 6, heavy ? 1.4 : 1);
+      this.addDecal({ x: z.x + Math.cos(a) * 0.3, y: z.y + Math.sin(a) * 0.3, r: this.rng.range(0.15, 0.3), a, kind: 'blood', seed: this.rng.int(0, 1e6) });
+      if (z.hp < z.maxHp * 0.5) z.bleed = true;
+    }
     if (z.hp <= 0) {
       z.dead = true;
       z.deadT = 0;
+      z.fallDir = this.rng.chance(0.5) ? 1 : -1;
       p.kills++;
+      if (gore === 'extrem') {
+        // a heavy blow can take the head off, a close shotgun blast tears the body apart
+        const decap = { axt: 0.6, 'flinte-nah': 0.75, flinte: 0.3, schaufel: 0.35, schlaeger: 0.25, brechstange: 0.2, pistole: 0.12, messer: 0.05 }[weapon] ?? 0;
+        if (this.rng.chance(decap)) {
+          z.headless = true;
+          z.spurtT = 1.4;
+          this.particles.push({
+            x: z.x, y: z.y, z: 44, vx: Math.cos(a) * this.rng.range(1.5, 3), vy: Math.sin(a) * this.rng.range(1.5, 3), vz: this.rng.range(60, 110),
+            life: 0, max: 3, kind: 'head', size: 7, color: '#8fa07f', rot: 0, vr: this.rng.range(-12, 12), look: z.look,
+          });
+          this.msg('Kopf ab!', 'good');
+        }
+        if (weapon === 'flinte-nah' || (heavy && this.rng.chance(0.35))) {
+          const n = weapon === 'flinte-nah' ? this.rng.int(4, 7) : this.rng.int(2, 3);
+          for (let k = 0; k < n; k++) {
+            const ga = a + this.rng.range(-0.8, 0.8), sp = this.rng.range(1.5, 4);
+            const bone = this.rng.chance(0.3);
+            this.particles.push({
+              x: z.x, y: z.y, z: this.rng.range(15, 35), vx: Math.cos(ga) * sp, vy: Math.sin(ga) * sp, vz: this.rng.range(40, 90),
+              life: 0, max: 3, kind: bone ? 'bone' : 'gib', size: this.rng.range(3, 6), color: bone ? '#e8e0cc' : this.rng.pick(['#7a1010', '#9a2a2a', '#6b0d0d', '#b04a4a']),
+              rot: this.rng.range(0, 6), vr: this.rng.range(-10, 10),
+            });
+          }
+        }
+        this.bloodSpray(z.x, z.y, 25, a, 18, 1.6);
+      }
       // sometimes a zombie carries something
       if (this.rng.chance(0.18)) {
         const loot = this.rng.pick(['verband', 'wasser', 'chips', 'schokolade', 'naegel', 'mun9', 'apfel', 'messer']);
@@ -493,6 +559,107 @@ export class Game {
       const dead = this.zombies.filter((q) => q.dead);
       if (dead.length > 60) this.zombies.splice(this.zombies.indexOf(dead[0]), 1);
     }
+  }
+
+  addDecal(d: Decal) {
+    this.decals.push(d);
+    if (this.decals.length > 1500) this.decals.splice(0, this.decals.length - 1500);
+    this.onDecal(d);
+  }
+
+  /** a cone of blood drops flying away from a hit */
+  bloodSpray(x: number, y: number, z: number, angle: number, n: number, force = 1) {
+    if (settings.gore === 'aus') return;
+    for (let k = 0; k < n; k++) {
+      const a = angle + this.rng.range(-0.9, 0.9);
+      const sp = this.rng.range(0.6, 3) * force;
+      this.particles.push({
+        x, y, z: z + this.rng.range(-6, 8), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: this.rng.range(10, 70) * force,
+        life: 0, max: 2, kind: 'blood', size: this.rng.range(1.2, 3), color: this.rng.chance(0.5) ? '#8a0e0e' : '#a51818', rot: 0, vr: 0,
+      });
+    }
+  }
+
+  private puff(kind: 'splinter' | 'glass' | 'dust', x: number, y: number, n: number) {
+    const color = kind === 'splinter' ? '#a57d4d' : kind === 'glass' ? '#cfe8f2' : '#b8a888';
+    for (let k = 0; k < n; k++) {
+      const a = this.rng.range(0, Math.PI * 2), sp = this.rng.range(0.3, 1.6);
+      this.particles.push({
+        x, y, z: kind === 'dust' ? 2 : this.rng.range(15, 45), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: kind === 'dust' ? this.rng.range(5, 15) : this.rng.range(10, 50),
+        life: 0, max: kind === 'dust' ? 0.7 : 1.5, kind, size: kind === 'dust' ? this.rng.range(3, 6) : this.rng.range(1.5, 3.5), color, rot: this.rng.range(0, 6), vr: this.rng.range(-8, 8),
+      });
+    }
+  }
+
+  private updateGore(dt: number) {
+    const g = 260; // gravity, world px per second²
+    const keep: Particle[] = [];
+    for (const q of this.particles) {
+      q.life += dt;
+      if (q.kind === 'smoke') {
+        q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt; q.size += dt * 6;
+        if (q.life < q.max) keep.push(q);
+        continue;
+      }
+      if (q.kind === 'dust') {
+        q.x += q.vx * dt * 0.5; q.y += q.vy * dt * 0.5; q.z += q.vz * dt * 0.3; q.size += dt * 5;
+        if (q.life < q.max) keep.push(q);
+        continue;
+      }
+      q.vz -= g * dt;
+      q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+      q.rot += q.vr * dt;
+      // no flying through walls
+      if (this.world.solid(Math.floor(q.x), Math.floor(q.y)) && q.z < 60) { q.vx *= -0.3; q.vy *= -0.3; q.x += q.vx * dt * 2; q.y += q.vy * dt * 2; }
+      if (q.z <= 0) {
+        if (q.kind === 'blood') {
+          this.addDecal({ x: q.x, y: q.y, r: q.size * 0.018 + 0.02, a: Math.atan2(q.vy, q.vx), kind: 'drip', seed: (q.x * 1000) | 0 });
+          continue;
+        }
+        if (q.kind === 'head' || q.kind === 'gib' || q.kind === 'bone') {
+          if (Math.abs(q.vz) > 40) { q.vz = -q.vz * 0.3; q.z = 0; q.vx *= 0.5; q.vy *= 0.5; keep.push(q); continue; }
+          this.props.push({ x: q.x, y: q.y, kind: q.kind, rot: q.rot, size: q.size, color: q.color, look: q.look ?? 0 });
+          if (this.props.length > 80) this.props.shift();
+          if (q.kind !== 'bone') this.addDecal({ x: q.x, y: q.y, r: 0.18, a: q.rot, kind: 'blood', seed: (q.y * 1000) | 0 });
+          continue;
+        }
+        continue; // splinters and glass vanish
+      }
+      if (q.life < q.max) keep.push(q);
+    }
+    this.particles = keep.length > 400 ? keep.slice(keep.length - 400) : keep;
+    for (const sb of this.screenBlood) sb.t -= dt;
+    this.screenBlood = this.screenBlood.filter((sb) => sb.t > 0);
+
+    // zombies: flash, lunge, bleeding trails, neck fountains
+    for (const z of this.zombies) {
+      z.hitT = Math.max(0, z.hitT - dt);
+      z.lunge = Math.max(0, z.lunge - dt);
+      if (settings.gore === 'aus') continue;
+      if (z.dead) {
+        if (z.spurtT > 0) {
+          z.spurtT -= dt;
+          if (Math.random() < 0.6) this.bloodSpray(z.x + Math.cos(z.angle + z.fallDir) * 0.4, z.y + Math.sin(z.angle + z.fallDir) * 0.4, 6, z.angle + z.fallDir * 1.5, 1, 0.6);
+        }
+        continue;
+      }
+      if (z.bleed && z.state !== 'idle') {
+        z.dripT -= dt;
+        if (z.dripT <= 0) {
+          z.dripT = 0.5 + Math.random() * 0.5;
+          this.addDecal({ x: z.x + this.rng.range(-0.15, 0.15), y: z.y + this.rng.range(-0.15, 0.15), r: 0.05, a: 0, kind: 'drip', seed: this.rng.int(0, 1e6) });
+        }
+      }
+    }
+    const p = this.player;
+    if (p.bleeding && p.moving && settings.gore !== 'aus') {
+      p.dripT = (p.dripT ?? 0) - dt;
+      if (p.dripT <= 0) {
+        p.dripT = 0.4;
+        this.addDecal({ x: p.x + this.rng.range(-0.1, 0.1), y: p.y + this.rng.range(-0.1, 0.1), r: 0.05, a: 0, kind: 'drip', seed: this.rng.int(0, 1e6) });
+      }
+    }
+    if (p.running && p.moving && Math.random() < dt * 6) this.puff('dust', p.x, p.y, 1);
   }
 
   startReload(): boolean {
@@ -625,7 +792,10 @@ export class Game {
                 z.angle = Math.atan2(ny + 0.5 - z.y, nx + 0.5 - z.x);
                 if (z.atkCd <= 0) {
                   z.atkCd = 1.4;
+                  const wasWindow = w.obj[ni] === O.WINDOW && !w.planks.get(ni);
                   const broke = w.damage(ni, this.rng.range(4, 9));
+                  this.puff(w.planks.get(ni) || w.obj[ni] === O.DOOR ? 'splinter' : 'glass', nx + 0.5, ny + 0.5, broke ? 8 : 2);
+                  if (broke && wasWindow) this.puff('glass', nx + 0.5, ny + 0.5, 10);
                   this.noise(nx + 0.5, ny + 0.5, 6);
                   if (Math.hypot(nx - p.x, ny - p.y) < 14) this.shake = Math.max(this.shake, 0.15);
                   if (broke) this.msg(w.obj[ni] === O.WINDOW_BROKEN ? 'Ein Fenster ist zerbrochen!' : 'Etwas ist durchgebrochen!', 'bad');
@@ -685,9 +855,23 @@ export class Game {
       }
   }
 
-  private zombieHits(_z: Zombie) {
+  private zombieHits(z: Zombie) {
     const p = this.player;
     const r = this.rng.next();
+    z.lunge = 0.3;
+    if (settings.gore !== 'aus') {
+      this.bloodSpray(p.x, p.y, 30, Math.atan2(p.y - z.y, p.x - z.x), settings.gore === 'extrem' ? 8 : 4, 0.8);
+      const n = settings.gore === 'extrem' && this.screenBlood.length < 5 ? 1 + this.rng.int(0, 1) : this.screenBlood.length < 2 ? 1 : 0;
+      for (let k = 0; k < n; k++) {
+        const edge = this.rng.int(0, 3);
+        const t = this.rng.next();
+        this.screenBlood.push({
+          x: edge === 0 ? this.rng.range(0, 0.15) : edge === 1 ? this.rng.range(0.85, 1) : t,
+          y: edge === 2 ? this.rng.range(0, 0.15) : edge === 3 ? this.rng.range(0.85, 1) : t,
+          r: this.rng.range(0.025, 0.06), t: 2.5, seed: this.rng.int(0, 1e6),
+        });
+      }
+    }
     p.hurtT = 0.35;
     this.shake = Math.max(this.shake, 0.5);
     const dmg = this.diff.damage;
@@ -703,7 +887,7 @@ export class Game {
     } else {
       this.hurt(this.rng.range(3, 7) * dmg, 'Zombie');
     }
-    this.decals.push({ x: p.x, y: p.y, r: 0.15, a: 0, kind: 'blood' });
+    if (settings.gore !== 'aus') this.addDecal({ x: p.x, y: p.y, r: 0.15, a: 0, kind: 'blood', seed: this.rng.int(0, 1e6) });
   }
 
   // ------------------------------------------------------------------ interaction
@@ -776,6 +960,7 @@ export class Game {
         const o = w.obj[t.i];
         if (o === O.WINDOW) {
           w.set(t.i, O.WINDOW_OPEN);
+          this.puff('dust', t.x + 0.5, t.y + 0.5, 2);
           this.msg('Fenster geöffnet – du kannst hindurchklettern.');
         } else if (o === O.WINDOW_OPEN) {
           const blocked = [p, ...this.zombies.filter((z) => !z.dead)].some((e) => Math.floor(e.x) === t.x && Math.floor(e.y) === t.y);

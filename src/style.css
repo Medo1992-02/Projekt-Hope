@@ -290,3 +290,8 @@ body.no-hints #hint { display: none !important; }
   .opt.toggle { grid-template-columns: minmax(0, 1fr) auto; }
   .seg-btn { min-height: 36px; padding: 5px 8px; }
 }
+
+/* logo */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.logo-svg { display: block; width: min(100%, 500px); height: auto; margin: 0 auto -6px; filter: drop-shadow(0 8px 24px rgba(0,0,0,0.7)); }
+@media (max-height: 430px) { .logo-svg { width: auto; height: 118px; } }

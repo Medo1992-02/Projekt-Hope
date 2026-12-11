@@ -5,6 +5,7 @@ import { ITEMS, Item, CONTAINER_NAMES } from './items';
 import type { Input } from './input';
 import type { Renderer } from './render';
 import { buildSettings, buildHelp } from './menu';
+import { BIOME_NAMES } from './world';
 import { DIFFICULTY, settings } from './settings';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -78,8 +79,18 @@ export class UI {
 
   toast(text: string, kind: MsgKind = 'info') {
     const box = $('#toasts');
+    // the same message again: count it instead of stacking it
+    const same = [...box.children].find((c) => (c as HTMLElement).dataset.text === text) as HTMLElement | undefined;
+    if (same) {
+      const n = Number(same.dataset.n || 1) + 1;
+      same.dataset.n = String(n);
+      same.textContent = `${text} ×${n}`;
+      same.classList.remove('fade');
+      return;
+    }
     const t = el('div', `toast ${kind}`, '');
     t.textContent = text;
+    t.dataset.text = text;
     box.prepend(t);
     while (box.children.length > 4) box.lastChild!.remove();
     setTimeout(() => t.classList.add('fade'), 3200);
@@ -207,7 +218,10 @@ export class UI {
       const r = s.kind === 'stadt' ? 34 : 20;
       if (d < r && d < bd) { bd = d; best = s.name; }
     }
-    return best || 'Insel Nadeschda';
+    if (best) return best;
+    const w = g.world;
+    const i = w.idx(Math.floor(p.x), Math.floor(p.y));
+    return BIOME_NAMES[w.biome[i]] ?? 'Insel Nadeschda';
   }
 
   private cycleWeapon() {

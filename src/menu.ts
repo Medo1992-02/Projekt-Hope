@@ -56,7 +56,8 @@ export function buildSettings(): HTMLElement {
   box.append(segmented('Nächte', settings.nights, [['hell', 'Hell'], ['normal', 'Normal'], ['dunkel', 'Stockdunkel']], set('nights'),
     (v) => (v === 'dunkel' ? 'Ohne Taschenlampe siehst du fast nichts. Gruselig!' : v === 'hell' ? 'Nachts siehst du weiter.' : 'Nachts wird es dunkel, eine Taschenlampe hilft.')));
   box.append(toggle('Bildschirmwackeln', 'Bei Treffern und Schüssen wackelt das Bild.', settings.shake, set('shake')));
-  box.append(toggle('Blut', 'Blutflecken und Blut an Zombies anzeigen.', settings.blood, set('blood')));
+  box.append(segmented('Blut & Gore', settings.gore, [['aus', 'Aus'], ['normal', 'Normal'], ['extrem', 'Extrem']], set('gore'),
+    (v) => (v === 'extrem' ? 'Blutfontänen, abgetrennte Köpfe und Körperteile, Blut auf dem Bildschirm.' : v === 'normal' ? 'Blutspritzer und Blutlachen.' : 'Kein Blut.')));
   box.append(el('h3', '', 'Handy-Steuerung'));
   box.append(segmented('Buttons', settings.buttons, [['klein', 'Klein'], ['normal', 'Normal'], ['gross', 'Groß']], set('buttons')));
   box.append(toggle('Linkshänder', 'Buttons links, Joystick rechts.', settings.leftHanded, set('leftHanded')));

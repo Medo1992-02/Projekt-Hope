@@ -4,7 +4,7 @@ export interface Settings {
   zoom: 'nah' | 'normal' | 'weit';
   nights: 'hell' | 'normal' | 'dunkel';
   shake: boolean;
-  blood: boolean;
+  gore: 'aus' | 'normal' | 'extrem';
   buttons: 'klein' | 'normal' | 'gross';
   leftHanded: boolean;
   hints: boolean;
@@ -15,7 +15,7 @@ export const DEFAULT_SETTINGS: Settings = {
   zoom: 'normal',
   nights: 'normal',
   shake: true,
-  blood: true,
+  gore: 'extrem',
   buttons: 'normal',
   leftHanded: false,
   hints: true,
@@ -50,7 +50,13 @@ const KEY = 'projekt-hope-settings-v1';
 function load(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (raw) {
+      const saved = JSON.parse(raw);
+      // older versions had a simple blood switch
+      if (saved.blood === false && !saved.gore) saved.gore = 'aus';
+      delete saved.blood;
+      return { ...DEFAULT_SETTINGS, ...saved };
+    }
   } catch { /* storage blocked */ }
   return { ...DEFAULT_SETTINGS };
 }
