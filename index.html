@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#14181c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Projekt Hope" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon-180.png" />
+  <title>Projekt Hope</title>
+  <meta name="claude:search" content="Projekt Hope ist ein Zombie-Survival-Spiel im Browser, von oben gesehen, auf einer zufällig erzeugten Insel mit deutsch-slawischen Dörfern und Städten. Du durchsuchst Häuser nach Essen, Wasser und Waffen, verbarrikadierst Türen und überlebst Tag und Nacht gegen Zombies. Spielbar mit Tastatur und Maus oder auf dem Handy mit Joystick und Buttons." />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- HUD -->
+  <div id="hud" hidden>
+    <div class="stats">
+      <div class="stat"><span>❤️</span><div class="bar"><i id="bar-hp" class="hp"></i></div></div>
+      <div class="stat"><span>🍞</span><div class="bar"><i id="bar-hunger" class="food"></i></div></div>
+      <div class="stat"><span>💧</span><div class="bar"><i id="bar-thirst" class="water"></i></div></div>
+      <div class="stat"><span>⚡</span><div class="bar"><i id="bar-energy" class="energy"></i></div></div>
+      <div id="moodles"></div>
+    </div>
+    <div class="topright">
+      <div class="clockbox"><div id="clock">Tag 1 · 08:00</div><div id="place"></div><div id="kills"></div></div>
+      <canvas id="minimap" width="120" height="120"></canvas>
+    </div>
+    <div id="toasts"></div>
+    <div id="hint" hidden></div>
+    <button id="weapon" class="weapon"></button>
+  </div>
+
+  <!-- touch controls -->
+  <div id="touch" hidden>
+    <div class="tbtns-top">
+      <button id="b-pause" class="tb small">⏸</button>
+      <button id="b-map" class="tb small">🗺️</button>
+      <button id="b-inv" class="tb small">🎒</button>
+    </div>
+    <div class="tbtns">
+      <button id="b-barricade" class="tb mid" hidden>🔨</button>
+      <button id="b-reload" class="tb mid" hidden>⟳</button>
+      <button id="b-run" class="tb mid">🏃</button>
+      <button id="b-action" class="tb mid">✋</button>
+      <button id="b-attack" class="tb big">⚔️</button>
+    </div>
+  </div>
+
+  <!-- panel (inventory, loot, map, pause) -->
+  <div id="panel" class="panel" hidden>
+    <div class="panel-head"><h2 id="panel-title"></h2><button id="panel-close" class="btn close">✕</button></div>
+    <div id="panel-body"></div>
+  </div>
+
+  <!-- title screen -->
+  <div id="title" class="screen">
+    <div class="title-card">
+      <h1>PROJEKT <span>HOPE</span></h1>
+      <p class="sub">Insel Nadeschda · Zombie-Survival</p>
+      <p class="story">Vor drei Tagen erreichte die Seuche die Insel. Die Fähre aus Kaltenmost kommt nicht mehr, das Radio schweigt.
+        Zwischen Fachwerkhäusern, Holzhütten und Zwiebeltürmen wandern die Toten.<br><b>Nadeschda</b> heißt <i>Hoffnung</i>. Mehr hast du nicht.</p>
+      <div class="row col">
+        <button id="btn-continue" class="btn primary" hidden>Weiterspielen</button>
+        <button id="btn-new" class="btn primary">Neues Spiel</button>
+      </div>
+      <p class="help">PC: WASD · Maus · Klick · E · I · M &nbsp;|&nbsp; Handy: linke Seite ziehen, Buttons rechts.<br>
+        Tipp fürs iPhone: Teilen → „Zum Home-Bildschirm“ für Vollbild.</p>
+    </div>
+  </div>
+
+  <!-- death screen -->
+  <div id="death" class="screen" hidden>
+    <div class="title-card">
+      <h1 class="dead">DIE HOFFNUNG IST GESTORBEN</h1>
+      <p id="death-text" class="story"></p>
+      <div class="row col"><button id="btn-again" class="btn primary">Neues Spiel</button></div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
