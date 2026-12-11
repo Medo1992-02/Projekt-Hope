@@ -2259,6 +2259,20 @@ export class Renderer {
       weapon: p.weapon ? p.weapon.id : null, swing: p.swing, muzzle: p.muzzle > 0, hit: p.hurtT > 0.2 ? 0.1 : 0,
     });
     const cx = isoX(p.x, p.y), cy = isoY(p.x, p.y);
+    // wounds show on the body: blood patches, and white bandages once treated
+    const spots: [number, number][] = [[0, -26], [-8, -24], [8, -24], [-3, -8], [3, -8], [0, -38]];
+    let n = 0;
+    for (const w of p.wounds ?? []) {
+      const [ox, oy] = spots[w.part];
+      const k = n++;
+      ctx.fillStyle = w.bandaged ? '#e8e4d8' : '#8a0c0c';
+      ctx.beginPath(); ctx.ellipse(cx + ox + ((k * 3) % 5) - 2, cy + oy + (k % 3) * 2, w.bandaged ? 3.5 : 2.6, w.bandaged ? 1.6 : 2.2, 0, 0, Math.PI * 2); ctx.fill();
+      if (w.bandaged) { ctx.fillStyle = '#a01818'; ctx.fillRect(cx + ox + ((k * 3) % 5) - 3, cy + oy + (k % 3) * 2, 1.5, 1.5); }
+    }
+    if (p.hp < 60) {
+      ctx.fillStyle = `rgba(110, 6, 6, ${(60 - p.hp) / 100})`;
+      ctx.beginPath(); ctx.ellipse(cx, cy - 22, 7, 9, 0, 0, Math.PI * 2); ctx.fill();
+    }
     if (p.swing > 0 && !(p.weapon && ITEMS[p.weapon.id].kind === 'gun')) {
       // swing arc on the ground
       const r = ((p.weapon ? ITEMS[p.weapon.id].reach ?? 0.8 : 0.8) + 0.2);

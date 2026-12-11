@@ -25,16 +25,16 @@
   <div id="hud" hidden>
     <div class="status">
       <div class="vitals">
-        <div class="ring hp" id="r-hp" title="Gesundheit"><i>❤️</i></div>
-        <div class="ring food" id="r-food" title="Hunger"><i>🍞</i></div>
-        <div class="ring water" id="r-water" title="Durst"><i>💧</i></div>
-        <div class="ring energy" id="r-energy" title="Energie"><i>⚡</i></div>
+        <div class="ring hp" id="r-hp" title="Gesundheit"><i data-ic="herz"></i></div>
+        <div class="ring food" id="r-food" title="Hunger"><i data-ic="hunger"></i></div>
+        <div class="ring water" id="r-water" title="Durst"><i data-ic="durst"></i></div>
+        <div class="ring energy" id="r-energy" title="Energie"><i data-ic="energie"></i></div>
       </div>
       <div id="moodles"></div>
     </div>
     <div class="topright">
       <div class="clockbox">
-        <div class="clock-row"><span id="weather-ic">☀️</span><b id="clock-time">08:00</b></div>
+        <div class="clock-row"><span id="weather-ic"></span><b id="clock-time">08:00</b></div>
         <div class="clock-sub"><span id="clock-day">Tag 1</span> · <span id="place"></span></div>
       </div>
       <div class="mini-wrap">
@@ -55,17 +55,17 @@
   <!-- touch controls -->
   <div id="touch" hidden>
     <div class="tbtns-top">
-      <button id="b-pause" class="tb small" aria-label="Pause">⏸</button>
-      <button id="b-map" class="tb small" aria-label="Karte">🗺️</button>
-      <button id="b-inv" class="tb small" aria-label="Rucksack">🎒</button>
+      <button id="b-pause" class="tb small" aria-label="Pause"><i data-ic="pause"></i></button>
+      <button id="b-map" class="tb small" aria-label="Karte"><i data-ic="karte"></i></button>
+      <button id="b-inv" class="tb small" aria-label="Rucksack"><i data-ic="rucksack"></i></button>
     </div>
     <div class="tbtns">
       <div class="tscale">
-        <button id="b-barricade" class="tb mid" hidden><span>🔨</span><small>Bretter</small></button>
-        <button id="b-reload" class="tb mid" hidden><span>⟳</span><small>Laden</small></button>
-        <button id="b-run" class="tb mid"><span>🏃</span><small>Rennen</small></button>
-        <button id="b-action" class="tb mid"><span>✋</span><small>Benutzen</small></button>
-        <button id="b-attack" class="tb big"><span id="b-attack-ic">⚔️</span></button>
+        <button id="b-barricade" class="tb mid" hidden><i data-ic="hammer"></i><small>Bretter</small></button>
+        <button id="b-reload" class="tb mid" hidden><i data-ic="laden"></i><small>Laden</small></button>
+        <button id="b-run" class="tb mid"><i data-ic="rennen"></i><small>Rennen</small></button>
+        <button id="b-action" class="tb mid"><i data-ic="hand"></i><small>Benutzen</small></button>
+        <button id="b-attack" class="tb big"><span id="b-attack-ic"></span></button>
       </div>
     </div>
   </div>

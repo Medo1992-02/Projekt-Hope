@@ -59,6 +59,8 @@ export interface Player {
   noiseT: number;
   anim: number;
   dripT?: number;
+  /** where the body is hurt: 0 chest, 1 left arm, 2 right arm, 3 left leg, 4 right leg, 5 head */
+  wounds?: { part: number; bandaged: boolean; bite: boolean }[];
 }
 
 export interface Target {
@@ -75,7 +77,7 @@ export interface Busy {
 export interface Decal { x: number; y: number; r: number; a: number; kind: 'blood' | 'shell' | 'drip' | 'pool'; seed: number }
 
 export type Weather = 'klar' | 'wolkig' | 'regen' | 'nebel';
-export const WEATHER_ICON: Record<Weather, string> = { klar: '☀️', wolkig: '☁️', regen: '🌧️', nebel: '🌫️' };
+export const WEATHER_ICON: Record<Weather, string> = { klar: 'sonne', wolkig: 'wolke', regen: 'regen', nebel: 'nebel' };
 
 export type MsgKind = 'info' | 'good' | 'bad' | 'warn';
 
@@ -107,6 +109,7 @@ export class Game {
   onInvChange: () => void = () => {};
   /** a sound at a place in the world */
   onSound: (name: string, x: number, y: number) => void = () => {};
+  private screamAt = -999;
   private stepT = 0;
   shake = 0;
   /** weather: what it is now, and smooth amounts for drawing */
@@ -338,7 +341,7 @@ export class Game {
       this.move(p, mx * speed * dt, my * speed * dt, 0.3);
       p.anim += dt * speed * 2.2;
       this.stepT -= dt;
-      if (this.stepT <= 0) { this.stepT = p.running ? 0.28 : 0.42; this.onSound('step', p.x, p.y); }
+      if (this.stepT <= 0) { this.stepT = p.running ? 0.28 : 0.42; this.onSound(this.stepSound(p.x, p.y), p.x, p.y); }
       p.noiseT -= dt;
       if (p.noiseT <= 0) {
         p.noiseT = 0.5;
@@ -439,7 +442,7 @@ export class Game {
     if (w && w.kind === 'gun') {
       if (p.reloadT > 0) return;
       if (!p.weapon!.loaded) {
-        if (!this.startReload()) { this.msg('Keine Munition!', 'warn'); p.atkCd = 0.5; }
+        if (!this.startReload()) { this.msg('Keine Munition!', 'warn'); p.atkCd = 0.5; this.onSound('empty', p.x, p.y); }
         return;
       }
       if (autoAim) {
@@ -494,6 +497,7 @@ export class Game {
       p.weapon.dur -= 1;
       if (p.weapon.dur <= 0) {
         this.msg(`${ITEMS[p.weapon.id].name} ist zerbrochen!`, 'bad');
+        this.onSound('break', p.x, p.y);
         this.removeItem(p.weapon);
       }
       this.onInvChange();
@@ -533,7 +537,7 @@ export class Game {
     z.stagger = 0.45;
     z.state = 'chase';
     z.hitT = 0.15;
-    this.onSound('hit', z.x, z.y);
+    this.onSound(z.hp <= 0 ? 'hit' : 'zombiehit', z.x, z.y);
     const gore = settings.gore;
     if (gore !== 'aus') this.onSound('gore', z.x, z.y);
     const heavy = ['axt', 'schaufel', 'schlaeger', 'brechstange', 'flinte-nah'].includes(weapon);
@@ -547,6 +551,8 @@ export class Game {
       z.deadT = 0;
       z.fallDir = this.rng.chance(0.5) ? 1 : -1;
       p.kills++;
+      this.onSound('gurgle', z.x, z.y);
+      setTimeout(() => this.onSound('thud', z.x, z.y), 450);
       if (gore === 'extrem') {
         // a heavy blow can take the head off, a close shotgun blast tears the body apart
         const decap = { axt: 0.6, 'flinte-nah': 0.75, flinte: 0.3, schaufel: 0.35, schlaeger: 0.25, brechstange: 0.2, pistole: 0.12, messer: 0.05 }[weapon] ?? 0;
@@ -558,7 +564,7 @@ export class Game {
             life: 0, max: 3, kind: 'head', size: 7, color: '#8fa07f', rot: 0, vr: this.rng.range(-12, 12), look: z.look,
           });
           this.msg('Kopf ab!', 'good');
-          this.onSound('smash', z.x, z.y);
+          this.onSound('headpop', z.x, z.y);
         }
         if (weapon === 'flinte-nah' || (heavy && this.rng.chance(0.35))) {
           const n = weapon === 'flinte-nah' ? this.rng.int(4, 7) : this.rng.int(2, 3);
@@ -797,7 +803,10 @@ export class Game {
         z.thinkT = 0.25 + Math.random() * 0.15;
         const sees = dist < sight && (indoorsB < 0 || dist < 9) && this.los(z.x, z.y, p.x, p.y);
         if (sees) {
-          if (z.state !== 'chase' && dist < 9) this.msg('Ein Zombie hat dich gesehen!', 'warn');
+          if (z.state !== 'chase' && dist < 9) {
+            this.msg('Ein Zombie hat dich gesehen!', 'warn');
+            if (this.time - this.screamAt > 40) { this.screamAt = this.time; this.onSound('scream', z.x, z.y); }
+          }
           z.state = 'chase';
           z.lostT = 0;
           z.tx = p.x; z.ty = p.y;
@@ -931,14 +940,18 @@ export class Game {
     if (r < this.diff.bite) {
       this.hurt(this.rng.range(12, 18) * dmg, 'Zombiebiss');
       p.bleeding = true;
+      this.wound(true);
+      this.onSound('bite', p.x, p.y);
       if (!p.infected) { p.infected = true; p.infectedAt = this.time; }
       this.msg('Du wurdest gebissen!', 'bad');
     } else if (r < 0.3) {
       this.hurt(this.rng.range(6, 10) * dmg, 'Zombie');
       p.bleeding = true;
+      this.wound(false);
       this.msg('Kratzer! Du blutest.', 'bad');
     } else {
       this.hurt(this.rng.range(3, 7) * dmg, 'Zombie');
+      if (this.rng.chance(0.35)) this.wound(false);
     }
     if (settings.gore !== 'aus') this.addDecal({ x: p.x, y: p.y, r: 0.15, a: 0, kind: 'blood', seed: this.rng.int(0, 1e6) });
   }
@@ -1100,6 +1113,24 @@ export class Game {
     for (let k = 0; k < 4; k++) setTimeout(() => this.onSound('hammer', t.x + 0.5, t.y + 0.5), k * 500);
   }
 
+  private stepSound(x: number, y: number) {
+    const w = this.world;
+    const ix = Math.floor(x), iy = Math.floor(y);
+    if (!w.inside(ix, iy)) return 'step';
+    if (w.bid[w.idx(ix, iy)] >= 0) return 'step_holz';
+    const t = w.t(ix, iy);
+    if (t === T.SHALLOW || t === T.SWAMP) return 'step_wasser';
+    if (t === T.GRASS || t === T.FOREST || t === T.FIELD || t === T.SAND) return 'step_gras';
+    return 'step';
+  }
+
+  private wound(bite: boolean) {
+    const p = this.player;
+    const ws = (p.wounds ??= []);
+    ws.push({ part: bite ? this.rng.pick([1, 2, 0, 5]) : this.rng.int(0, 4), bandaged: false, bite });
+    if (ws.length > 8) ws.shift();
+  }
+
   sleep() {
     const p = this.player;
     if (p.fatigue < 30) { this.msg('Du bist nicht müde.', 'info'); return; }
@@ -1114,6 +1145,8 @@ export class Game {
     if (p.bleeding) this.hurt(hours * 4, 'Blutung im Schlaf');
     if (p.infected && (this.time - p.infectedAt) / 60 > 8) this.hurt(hours * 4.5, 'Infektion');
     this.msg(`Du hast ${hours.toFixed(1).replace('.', ',')} Stunden geschlafen.`, 'good');
+    this.onSound('sleep', p.x, p.y);
+    if (p.wounds) p.wounds = p.wounds.filter((wd) => wd.bite || Math.random() > hours / 8);
     this.save();
   }
 
@@ -1132,12 +1165,15 @@ export class Game {
       case 'med':
         if (d.stopsBleeding && p.bleeding) { p.bleeding = false; this.msg('Die Blutung ist gestoppt.', 'good'); }
         else if (d.stopsBleeding && !d.heal) { this.msg('Du blutest gerade nicht.'); return; }
+        if (d.stopsBleeding) for (const wd of p.wounds ?? []) wd.bandaged = true;
+        this.onSound(d.stopsBleeding ? 'bandage' : 'pills', p.x, p.y);
         if (d.heal) p.hp = Math.min(100, p.hp + d.heal);
         this.consumeOne(it);
         break;
       case 'melee':
       case 'gun':
         p.weapon = p.weapon === it ? null : it;
+        this.onSound('equip', p.x, p.y);
         this.msg(p.weapon ? `${d.name} ausgerüstet.` : 'Waffe weggesteckt.');
         break;
       case 'ammo':
@@ -1191,13 +1227,13 @@ export class Game {
     const p = this.player;
     const m: { icon: string; text: string; level: number }[] = [];
     const lvl = (v: number) => (v > 90 ? 3 : v > 75 ? 2 : 1);
-    if (p.hunger > 55) m.push({ icon: '🍽️', text: p.hunger > 90 ? 'Verhungernd' : p.hunger > 75 ? 'Sehr hungrig' : 'Hungrig', level: lvl(p.hunger) });
-    if (p.thirst > 55) m.push({ icon: '💧', text: p.thirst > 90 ? 'Verdurstend' : p.thirst > 75 ? 'Sehr durstig' : 'Durstig', level: lvl(p.thirst) });
-    if (p.fatigue > 60) m.push({ icon: '😴', text: p.fatigue > 85 ? 'Erschöpft' : 'Müde', level: lvl(p.fatigue) });
-    if (p.bleeding) m.push({ icon: '🩸', text: 'Blutung – Verband benutzen!', level: 3 });
-    if (p.infected && (this.time - p.infectedAt) / 60 > 4) m.push({ icon: '🤒', text: 'Fieber', level: 3 });
-    if (this.weight() > this.capacity()) m.push({ icon: '🏋️', text: 'Überladen', level: 2 });
-    if (p.hp < 30) m.push({ icon: '❤️', text: 'Schwer verletzt', level: 3 });
+    if (p.hunger > 55) m.push({ icon: 'hunger', text: p.hunger > 90 ? 'Verhungernd' : p.hunger > 75 ? 'Sehr hungrig' : 'Hungrig', level: lvl(p.hunger) });
+    if (p.thirst > 55) m.push({ icon: 'durst', text: p.thirst > 90 ? 'Verdurstend' : p.thirst > 75 ? 'Sehr durstig' : 'Durstig', level: lvl(p.thirst) });
+    if (p.fatigue > 60) m.push({ icon: 'schlaf', text: p.fatigue > 85 ? 'Erschöpft' : 'Müde', level: lvl(p.fatigue) });
+    if (p.bleeding) m.push({ icon: 'blut', text: 'Blutung – Verband benutzen!', level: 3 });
+    if (p.infected && (this.time - p.infectedAt) / 60 > 4) m.push({ icon: 'fieber', text: 'Fieber', level: 3 });
+    if (this.weight() > this.capacity()) m.push({ icon: 'gewicht', text: 'Überladen', level: 2 });
+    if (p.hp < 30) m.push({ icon: 'verletzt', text: 'Schwer verletzt', level: 3 });
     return m;
   }
 

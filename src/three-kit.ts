@@ -500,7 +500,7 @@ export function headTexture(zombie: boolean) {
       const ex = cx + s * 11, ey = 58;
       if (zombie) {
         g.fillStyle = 'rgba(30,22,20,0.85)'; g.beginPath(); g.ellipse(ex, ey, 7, 5, 0, 0, Math.PI * 2); g.fill();
-        g.fillStyle = '#e8e4b0'; g.beginPath(); g.ellipse(ex, ey, 4, 2.6, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#c81a10'; g.beginPath(); g.ellipse(ex, ey, 4, 2.6, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = '#ffb080'; g.fillRect(ex - 1, ey - 1, 2, 2);
         g.fillStyle = 'rgba(120,20,20,0.6)'; g.fillRect(ex - 4, ey, 8, 1);
       } else {
         g.fillStyle = 'rgba(80,50,40,0.35)'; g.beginPath(); g.ellipse(ex, ey + 1, 7, 4.5, 0, 0, Math.PI * 2); g.fill();

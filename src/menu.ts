@@ -6,7 +6,7 @@ import {
 import { LEVEL_NAMES, currentLevel } from './quality';
 
 /** shown in the menus, so you can tell which build you are playing */
-export const VERSION = '1.5 · PS2-Figuren';
+export const VERSION = '1.6 · Pixel-Intro & Verletzungen';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);

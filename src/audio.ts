@@ -5,7 +5,9 @@ import { settings } from './settings';
 
 type Sound =
   | 'step' | 'swing' | 'hit' | 'gore' | 'shot' | 'shotgun' | 'reload' | 'door' | 'glass' | 'hammer' | 'bang'
-  | 'groan' | 'growl' | 'hurt' | 'eat' | 'drink' | 'pickup' | 'click' | 'death' | 'smash';
+  | 'groan' | 'growl' | 'hurt' | 'eat' | 'drink' | 'pickup' | 'click' | 'death' | 'smash'
+  | 'step_gras' | 'step_holz' | 'step_wasser' | 'whoosh' | 'headpop' | 'thud' | 'boom' | 'scream' | 'gurgle'
+  | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
 
 const VOLUME = { aus: 0, leise: 0.35, normal: 0.7, laut: 1 };
 
@@ -13,6 +15,7 @@ let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 let ambience: { wind: GainNode; rain: GainNode; fire: GainNode; crickets: GainNode } | null = null;
+let nextBeat = 0;
 
 /** browsers only allow sound after a tap or key press */
 export function unlockAudio() {
@@ -141,6 +144,47 @@ export function play(name: Sound, dist = 0, pan = 0) {
     case 'pickup': tone('triangle', 600, 900, 0.08, 0.15, out); break;
     case 'click': tone('square', 900, 700, 0.03, 0.06, out); break;
     case 'death': tone('sawtooth', 120, 30, 2, 0.4, out); burst(2, 0.3, 'lowpass', 300, out, 1, 0.3); break;
+    // footsteps that match the ground
+    case 'step_gras': burst(0.09, 0.09 + r * 0.04, 'bandpass', 2200 + r * 800, out, 0.8); burst(0.05, 0.05, 'lowpass', 300, out); break;
+    case 'step_holz': tone('triangle', 180 + r * 40, 110, 0.06, 0.12, out); burst(0.05, 0.1, 'bandpass', 900, out, 3); break;
+    case 'step_wasser': burst(0.16, 0.14, 'bandpass', 1100 + r * 500, out, 2, 0.01); tone('sine', 500 + r * 200, 900, 0.07, 0.05, out); break;
+    // the intro and big hits
+    case 'whoosh': {
+      const s = noise(0.35); const f = filtered('bandpass', 400, 2); const g = ctx.createGain();
+      f.frequency.setValueAtTime(300, ctx.currentTime); f.frequency.exponentialRampToValueAtTime(2600, ctx.currentTime + 0.18); f.frequency.exponentialRampToValueAtTime(500, ctx.currentTime + 0.35);
+      env(g, 0.7, 0.12, 0.22); s.connect(f).connect(g).connect(out); break;
+    }
+    case 'headpop':
+      tone('sine', 160, 40, 0.3, 1.0, out); burst(0.08, 0.9, 'highpass', 1800, out); // the crack
+      burst(0.45, 0.7, 'bandpass', 500, out, 2.5, 0.02); burst(0.6, 0.4, 'lowpass', 250, out, 1, 0.05); // the wet part
+      setTimeout(() => { if (ctx) burst(0.3, 0.3, 'bandpass', 900, out, 4); }, 120);
+      break;
+    case 'thud': tone('sine', 85, 35, 0.4, 0.8, out); burst(0.25, 0.4, 'lowpass', 400, out); break;
+    case 'boom': {
+      tone('sine', 70, 28, 2.2, 1.0, out); tone('triangle', 140, 50, 1.2, 0.35, out);
+      burst(1.8, 0.45, 'lowpass', 600, out, 0.7, 0.01); burst(0.2, 0.5, 'highpass', 2000, out); break;
+    }
+    case 'scream': {
+      const o = ctx.createOscillator(); const g = ctx.createGain(); const f = filtered('bandpass', 1400, 1.5);
+      o.type = 'sawtooth'; const t = ctx.currentTime; const f0 = 380 + r * 160;
+      o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f0 * 1.9, t + 0.15); o.frequency.exponentialRampToValueAtTime(f0 * 0.7, t + 0.9);
+      const lfo = ctx.createOscillator(); const lg = ctx.createGain(); lfo.frequency.value = 23; lg.gain.value = 40; lfo.connect(lg).connect(o.frequency);
+      env(g, 0.3, 0.05, 0.85); o.connect(f).connect(g).connect(out); o.start(t); lfo.start(t); o.stop(t + 1); lfo.stop(t + 1);
+      burst(0.8, 0.15, 'bandpass', 2500, out, 2, 0.05); break;
+    }
+    case 'gurgle': for (let k = 0; k < 4; k++) setTimeout(() => { if (ctx) { tone('sine', 120 + Math.random() * 80, 60, 0.12, 0.25, out); burst(0.1, 0.15, 'bandpass', 400, out, 5); } }, k * 90); break;
+    case 'zombiehit': tone('sine', 120, 45, 0.15, 0.6, out); burst(0.15, 0.35, 'bandpass', 600 + r * 300, out, 2); break;
+    case 'bite': burst(0.08, 0.6, 'highpass', 2500, out); tone('sawtooth', 300, 120, 0.2, 0.25, out); burst(0.3, 0.4, 'bandpass', 700, out, 3, 0.02); break;
+    // the interface and items
+    case 'ui': tone('triangle', 1200, 1000, 0.04, 0.08, out); break;
+    case 'open': { const s = noise(0.22); const f = filtered('bandpass', 2000, 3); const g = ctx.createGain(); f.frequency.setValueAtTime(1500, ctx.currentTime); f.frequency.linearRampToValueAtTime(3500, ctx.currentTime + 0.2); env(g, 0.18, 0.02, 0.2); s.connect(f).connect(g).connect(out); break; }
+    case 'close': { const s = noise(0.18); const f = filtered('bandpass', 3000, 3); const g = ctx.createGain(); f.frequency.setValueAtTime(3200, ctx.currentTime); f.frequency.linearRampToValueAtTime(1400, ctx.currentTime + 0.16); env(g, 0.15, 0.02, 0.16); s.connect(f).connect(g).connect(out); break; }
+    case 'equip': tone('triangle', 1800, 1500, 0.12, 0.12, out); tone('triangle', 2700, 2300, 0.09, 0.07, out); burst(0.05, 0.15, 'highpass', 3000, out); break;
+    case 'bandage': for (let k = 0; k < 2; k++) setTimeout(() => { if (ctx) burst(0.18, 0.25, 'bandpass', 2600, out, 1.5, 0.03); }, k * 240); break;
+    case 'pills': for (let k = 0; k < 4; k++) setTimeout(() => { if (ctx) tone('triangle', 3000 + Math.random() * 1500, 2500, 0.03, 0.08, out); }, k * 55); break;
+    case 'empty': tone('square', 1500, 1300, 0.02, 0.12, out); burst(0.02, 0.2, 'highpass', 4000, out); break;
+    case 'break': tone('square', 400, 90, 0.2, 0.25, out); burst(0.25, 0.6, 'bandpass', 1500, out, 1.5); break;
+    case 'sleep': tone('sine', 330, 220, 1.2, 0.08, out); tone('sine', 247, 165, 1.6, 0.06, out); break;
   }
 }
 
@@ -183,7 +227,7 @@ function startAmbience() {
 }
 
 /** background sounds follow the weather, the time of day and nearby fires */
-export function updateAmbience(o: { rain: number; night: number; fire: number; indoors: boolean; menu: boolean }) {
+export function updateAmbience(o: { rain: number; night: number; fire: number; indoors: boolean; menu: boolean; heart?: number }) {
   if (!ctx || !ambience) return;
   const t = ctx.currentTime;
   const dampen = o.indoors ? 0.45 : 1;
@@ -191,4 +235,27 @@ export function updateAmbience(o: { rain: number; night: number; fire: number; i
   ambience.rain.gain.setTargetAtTime(o.rain * 0.12 * dampen, t, 0.5);
   ambience.fire.gain.setTargetAtTime(o.fire * 0.08 * (0.6 + Math.random() * 0.8), t, 0.05);
   ambience.crickets.gain.setTargetAtTime(o.night * (1 - o.rain) * 0.008 * dampen, t, 0.8);
+  // a heartbeat when badly hurt: faster and louder the closer to death
+  const h = o.heart ?? 0;
+  if (h > 0 && master && settings.sound !== 'aus') {
+    if (nextBeat < t) nextBeat = t + 0.05;
+    while (nextBeat < t + 0.3) {
+      beat(nextBeat, 0.25 + h * 0.45);
+      beat(nextBeat + 0.16, (0.25 + h * 0.45) * 0.6);
+      nextBeat += 1.05 - h * 0.45;
+    }
+  }
+}
+
+function beat(at: number, vol: number) {
+  const o = ctx!.createOscillator();
+  const g = ctx!.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(70, at);
+  o.frequency.exponentialRampToValueAtTime(38, at + 0.12);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(vol, at + 0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
+  o.connect(g).connect(master!);
+  o.start(at); o.stop(at + 0.2);
 }

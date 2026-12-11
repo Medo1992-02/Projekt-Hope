@@ -1,6 +1,8 @@
 // DOM user interface: HUD, touch buttons, inventory, loot window, map and menus.
 
 import { Game, MsgKind, Target, WEATHER_ICON } from './game';
+import { icon } from './icons';
+import { play } from './audio';
 import { ITEMS, Item, CONTAINER_NAMES } from './items';
 import type { Input } from './input';
 /** what the UI needs from a view, 2D or 3D */
@@ -21,6 +23,8 @@ function el(tag: string, cls = '', html = ''): HTMLElement {
 function fmtKg(v: number) {
   return v.toFixed(1).replace('.', ',');
 }
+
+const TOAST_IC: Record<MsgKind, string> = { info: 'info', good: 'ok', warn: 'warnung', bad: 'blut' };
 
 export class UI {
   panel: 'none' | 'inv' | 'loot' | 'map' | 'pause' = 'none';
@@ -43,7 +47,7 @@ export class UI {
     this.toast(game.opts.start === 'nacht' ? 'Du wachst auf. Es ist stockdunkel …' : 'Du wachst auf. Draußen ist es still … zu still.', 'info');
     if (settings.hints)
       setTimeout(() => this.toast(input.touchMode || 'ontouchstart' in window
-        ? 'Ziehen = laufen · ⚔️ = angreifen · ✋ = benutzen'
+        ? 'Joystick: laufen · Rot: angreifen · Hand: benutzen'
         : 'WASD laufen · Maus zielen · Klick angreifen · E benutzen · I Rucksack', 'info'), 2500);
   }
 
@@ -89,13 +93,15 @@ export class UI {
     if (same) {
       const n = Number(same.dataset.n || 1) + 1;
       same.dataset.n = String(n);
-      same.textContent = `${text} ×${n}`;
+      same.innerHTML = `${icon(TOAST_IC[same.dataset.kind as MsgKind])}<span>${text} ×${n}</span>`;
       same.classList.remove('fade');
       return;
     }
     const t = el('div', `toast ${kind}`, '');
-    t.textContent = text;
+    t.innerHTML = `${icon(TOAST_IC[kind])}<span></span>`;
+    t.lastElementChild!.textContent = text;
     t.dataset.text = text;
+    t.dataset.kind = kind;
     box.prepend(t);
     while (box.children.length > 4) box.lastChild!.remove();
     setTimeout(() => t.classList.add('fade'), 3200);
@@ -153,11 +159,11 @@ export class UI {
     ring('#r-food', 1 - p.hunger / 100);
     ring('#r-water', 1 - p.thirst / 100);
     ring('#r-energy', 1 - p.fatigue / 100);
-    $('#weather-ic').textContent = WEATHER_ICON[g.weather];
+    { const wi = $('#weather-ic'); if (wi.dataset.k !== g.weather) { wi.dataset.k = g.weather; wi.innerHTML = icon(WEATHER_ICON[g.weather]); } }
     $('#clock-time').textContent = g.clock();
     $('#clock-day').textContent = `Tag ${g.day}`;
     $('#place').textContent = this.placeName();
-    $('#kills').textContent = `☠ ${p.kills}`;
+    { const kb = $('#kills'); if (kb.dataset.k !== String(p.kills)) { kb.dataset.k = String(p.kills); kb.innerHTML = `${icon('schaedel')}${p.kills}`; } }
 
     const moods = g.moodles();
     const mkey = moods.map((m) => m.text).join('|');
@@ -167,7 +173,7 @@ export class UI {
       mbox.innerHTML = '';
       for (const m of moods) {
         const e = el('div', `moodle l${m.level}`);
-        e.textContent = `${m.icon} ${m.text}`;
+        e.innerHTML = `${icon(m.icon)}<span>${m.text}</span>`;
         mbox.append(e);
       }
     }
@@ -181,17 +187,17 @@ export class UI {
       if (d.kind === 'gun') {
         const pips = Array.from({ length: d.magazine! }, (_, k) => `<i class="${k < (w.loaded ?? 0) ? '' : 'off'}"></i>`).join('');
         wkey = `${w.id}|${w.loaded}|${g.count(d.ammo!)}|${p.reloadT > 0}`;
-        if (ws.dataset.key !== wkey) ws.innerHTML = `<span class="wi">${d.icon}</span><span class="wn"><b>${d.name}</b><small>${p.reloadT > 0 ? 'Lädt nach …' : `Reserve: ${g.count(d.ammo!)}`}</small><span class="ammo">${pips}</span></span>`;
+        if (ws.dataset.key !== wkey) ws.innerHTML = `<span class="wi">${icon(d.id)}</span><span class="wn"><b>${d.name}</b><small>${p.reloadT > 0 ? 'Lädt nach …' : `Reserve: ${g.count(d.ammo!)}`}</small><span class="ammo">${pips}</span></span>`;
       } else {
         const f = (w.dur ?? 1) / (d.durability ?? 1);
         wkey = `${w.id}|${Math.round(f * 100)}`;
-        if (ws.dataset.key !== wkey) ws.innerHTML = `<span class="wi">${d.icon}</span><span class="wn"><b>${d.name}</b><small>${Math.round(f * 100)} % Haltbarkeit</small><span class="dur"><i class="${f < 0.25 ? 'bad' : f < 0.5 ? 'mid' : ''}" style="width:${Math.round(f * 100)}%"></i></span></span>`;
+        if (ws.dataset.key !== wkey) ws.innerHTML = `<span class="wi">${icon(d.id)}</span><span class="wn"><b>${d.name}</b><small>${Math.round(f * 100)} % Haltbarkeit</small><span class="dur"><i class="${f < 0.25 ? 'bad' : f < 0.5 ? 'mid' : ''}" style="width:${Math.round(f * 100)}%"></i></span></span>`;
       }
     } else if (ws.dataset.key !== wkey) {
-      ws.innerHTML = `<span class="wi">✊</span><span class="wn"><b>Fäuste</b><small>${this.input.touchMode ? 'Antippen: Waffe wechseln' : 'Q: Waffe wechseln'}</small></span>`;
+      ws.innerHTML = `<span class="wi">${icon('faust')}</span><span class="wn"><b>Fäuste</b><small>${this.input.touchMode ? 'Antippen: Waffe wechseln' : 'Q: Waffe wechseln'}</small></span>`;
     }
     ws.dataset.key = wkey;
-    $('#b-attack-ic').textContent = w && ITEMS[w.id].kind === 'gun' ? '🔫' : '⚔️';
+    { const ai = $('#b-attack-ic'); const k = w && ITEMS[w.id].kind === 'gun' ? 'schuss' : 'angriff'; if (ai.dataset.k !== k) { ai.dataset.k = k; ai.innerHTML = icon(k, 'ico tb-ic'); } }
     $('#b-reload').hidden = !(w && ITEMS[w.id].kind === 'gun');
     const cdMax = w ? ITEMS[w.id].cooldown ?? 0.5 : 0.5;
     $('#b-attack').style.setProperty('--cd', Math.max(0, Math.min(1, p.atkCd / cdMax)).toFixed(2));
@@ -212,7 +218,7 @@ export class UI {
         hint.hidden = false;
         if (g.busy) hint.innerHTML = `🔨 ${g.busy.label}`;
         else hint.innerHTML = touch
-          ? `<span>✋</span> ${t!.label}${t!.barricade ? ` <span class="sep">|</span> 🔨 ${t!.barricade}` : ''}`
+          ? `${icon('hand')} ${t!.label}${t!.barricade ? ` <span class="sep">|</span> ${icon('hammer')} ${t!.barricade}` : ''}`
           : `<kbd>E</kbd> ${t!.label}${t!.barricade ? ` <span class="sep">|</span> <kbd>B</kbd> ${t!.barricade}` : ''}`;
       }
     }
@@ -267,7 +273,7 @@ export class UI {
       if (it) {
         const d = ITEMS[it.id];
         const n = g.count(it.id);
-        b.innerHTML = `<span class="k">${k + 1}</span>${d.icon}${n > 1 ? `<span class="q">${n}</span>` : ''}`;
+        b.innerHTML = `<span class="k">${k + 1}</span>${icon(d.id)}${n > 1 ? `<span class="q">${n}</span>` : ''}`;
         b.title = d.name;
       }
       b.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); this.useHot(k); };
@@ -280,7 +286,7 @@ export class UI {
     if (!it) return;
     const d = ITEMS[it.id];
     if (d.kind === 'melee' || d.kind === 'gun') {
-      if (this.game.player.weapon !== it) { this.game.player.weapon = it; this.toast(`${d.name} ausgerüstet.`, 'info'); }
+      if (this.game.player.weapon !== it) { this.game.player.weapon = it; play('equip'); this.toast(`${d.name} ausgerüstet.`, 'info'); }
     } else this.game.useItem(it);
     this.hotKey = '';
   }
@@ -307,6 +313,7 @@ export class UI {
     if (!weapons.length) { this.toast('Du hast keine Waffe.', 'warn'); return; }
     const k = p.weapon ? weapons.indexOf(p.weapon) : -1;
     p.weapon = k + 1 < weapons.length ? weapons[k + 1] : null;
+    play('equip');
     this.toast(p.weapon ? `${ITEMS[p.weapon.id].name} ausgerüstet.` : 'Fäuste.', 'info');
   }
 
@@ -376,6 +383,7 @@ export class UI {
     const b = $('#panel-body');
     b.innerHTML = '';
     b.append(body);
+    if ($('#panel').hidden) play('open');
     $('#panel').hidden = false;
   }
 
@@ -383,6 +391,7 @@ export class UI {
     if (this.loot) this.game.cleanPile(this.loot.i);
     this.panel = 'none';
     this.loot = null;
+    if (!$('#panel').hidden) play('close');
     $('#panel').hidden = true;
     $('#panel').className = 'panel';
   }
@@ -497,7 +506,7 @@ export class UI {
     if (it.qty > 1) extra += `<span class="q">${it.qty}</span>`;
     if (d.kind === 'gun') extra += `<span class="q">${it.loaded}/${d.magazine}</span>`;
     else if (it.dur !== undefined) extra += `<span class="d"><i style="width:${Math.round((it.dur / (d.durability ?? 1)) * 100)}%"></i></span>`;
-    t.innerHTML = `${d.icon}${extra}`;
+    t.innerHTML = `${icon(d.id)}${extra}`;
     t.onclick = onTap;
     return t;
   }
@@ -520,7 +529,7 @@ export class UI {
     const g = this.game;
     const f = g.weight() / g.capacity();
     const box = el('div', 'weight');
-    box.innerHTML = `<span>🎒 ${fmtKg(g.weight())} / ${fmtKg(g.capacity())} kg</span><span class="bar2"><i class="${f > 1 ? 'over' : ''}" style="width:${Math.min(100, f * 100)}%"></i></span>`;
+    box.innerHTML = `<span>${icon('rucksack')} ${fmtKg(g.weight())} / ${fmtKg(g.capacity())} kg</span><span class="bar2"><i class="${f > 1 ? 'over' : ''}" style="width:${Math.min(100, f * 100)}%"></i></span>`;
     return box;
   }
 
@@ -533,7 +542,7 @@ export class UI {
       const body = el('div', 'inv');
       body.append(this.weightBar());
       const cats = el('div', 'cats');
-      for (const [k, label] of [['alle', 'Alles'], ['essen', '🍞 Essen & Trinken'], ['medizin', '🩹 Medizin'], ['waffen', '🪓 Waffen'], ['sonst', '🔧 Sonstiges']] as const) {
+      for (const [k, label] of [['alle', 'Alles'], ['essen', 'Essen & Trinken'], ['medizin', 'Medizin'], ['waffen', 'Waffen'], ['sonst', 'Sonstiges']] as const) {
         const c = el('button', 'cat' + (this.invCat === k ? ' on' : ''), label);
         c.onclick = () => { this.invCat = k; this.refreshPanels(); };
         cats.append(c);
@@ -550,7 +559,7 @@ export class UI {
       if (!it) det.textContent = p.inv.length ? 'Tippe auf einen Gegenstand.' : 'Dein Rucksack ist leer. Durchsuche Schränke, Autos und Leichen.';
       else {
         const d = ITEMS[it.id];
-        det.innerHTML = `<span class="big-ic">${d.icon}</span><span class="txt"><b>${d.name}${it.qty > 1 ? ` ×${it.qty}` : ''}</b><small>${this.info(it)}</small></span>`;
+        det.innerHTML = `<span class="big-ic">${icon(d.id, 'ico big')}</span><span class="txt"><b>${d.name}${it.qty > 1 ? ` ×${it.qty}` : ''}</b><small>${this.info(it)}</small></span>`;
         const acts = el('span', 'acts');
         const u = this.useLabel(it);
         if (u) {

@@ -17,7 +17,8 @@ import {
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 type Rig = 'p' | 'z';
-const PART_NAMES = ['chest', 'pelvis', 'neck', 'head', 'hair', 'sleeve', 'upper', 'fore', 'hand', 'thigh', 'shin', 'foot'] as const;
+const PART_NAMES = ['chest', 'pelvis', 'neck', 'head', 'hair', 'sleeve', 'upper', 'fore', 'hand', 'thigh', 'shin', 'foot', 'eyes', 'wound', 'band'] as const;
+const PART_COUNT: Partial<Record<string, number>> = { sleeve: 2, upper: 2, fore: 2, hand: 2, thigh: 2, shin: 2, foot: 2, wound: 10, band: 6 };
 type PartName = typeof PART_NAMES[number];
 interface Fire { x: number; y: number; flame: boolean }
 
@@ -188,6 +189,10 @@ export class Renderer3D {
       thigh: lathe([[0.09, 0.02], [0.092, -0.06], [0.082, -0.2], [0.066, -0.36], [0.062, -0.44]], 12),
       shin: lathe([[0.064, 0.03], [0.068, -0.08], [0.062, -0.17], [0.048, -0.34], [0.043, -0.44]], 12),
       foot: new THREE.BoxGeometry(0.25, 0.08, 0.1).translate(0.045, 0, 0),
+      // glowing eyes, a lump of blood and a ring of bandage
+      eyes: mergeGeometries([new THREE.SphereGeometry(0.016, 6, 4).translate(0.094, 0.026, 0.036), new THREE.SphereGeometry(0.016, 6, 4).translate(0.094, 0.026, -0.036)], false)!,
+      wound: new THREE.IcosahedronGeometry(1, 1),
+      band: new THREE.CylinderGeometry(1, 1, 1, 12, 1, true),
     };
     const tex = { shirtP: shirtTexture(false), shirtZ: shirtTexture(true), legP: jeansTexture(false), legZ: jeansTexture(true), waistP: jeansTexture(false, true), waistZ: jeansTexture(true, true) };
     const mats = {
@@ -198,19 +203,23 @@ export class Renderer3D {
       face: { p: lam({ map: headTexture(false) }), z: lam({ map: headTexture(true) }) },
     };
     const plain = lam({});
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+    const woundMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x220000 });
+    const bandMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     for (const rig of ['p', 'z'] as Rig[]) {
       const matFor: Record<PartName, THREE.Material> = {
         chest: mats.shirt[rig], sleeve: mats.shirt[rig], pelvis: mats.waist[rig], thigh: mats.legs[rig], shin: mats.legs[rig],
         upper: mats.skin[rig], fore: mats.skin[rig], hand: mats.skin[rig], neck: mats.skin[rig], head: mats.face[rig], hair: plain, foot: plain,
+        eyes: eyeMat, wound: woundMat, band: bandMat,
       };
       for (const name of PART_NAMES) {
-        const count = ['sleeve', 'upper', 'fore', 'hand', 'thigh', 'shin', 'foot'].includes(name) ? 2 : 1;
+        const count = PART_COUNT[name] ?? 1;
         const m = new THREE.InstancedMesh(geo[name], matFor[name], (rig === 'p' ? 2 : MAX_PEOPLE) * count);
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         m.setColorAt(0, new THREE.Color(1, 1, 1));
         m.count = 0;
         m.frustumCulled = false;
-        m.castShadow = true;
+        m.castShadow = name !== 'eyes' && name !== 'wound';
         this.parts[rig][name] = m;
         this.scene.add(m);
       }
@@ -1220,6 +1229,37 @@ export class Renderer3D {
     mesh.setColorAt(i, this.c3);
   }
 
+  /** a part at an offset from a joint, stretched by sx, sy, sz */
+  private putAt(rig: Rig, name: PartName, parent: THREE.Matrix4, x: number, y: number, z: number, sx: number, sy: number, sz: number, color: string) {
+    this.mT.makeScale(sx, sy, sz).setPosition(x, y, z);
+    this.m4.multiplyMatrices(parent, this.mT);
+    this.put(rig, name, this.m4, color);
+  }
+
+  /** blood lumps and bandages on one body part */
+  private woundsOn(rig: Rig, wounds: { part: number; bandaged: boolean }[] | undefined, part: number, m: THREE.Matrix4, kind: 'chest' | 'arm' | 'leg' | 'head') {
+    if (!wounds) return;
+    let k = 0, banded = false;
+    for (const w of wounds) {
+      if (w.part !== part) continue;
+      const j = k++;
+      if (kind === 'chest') {
+        const a = (j * 2.1) % 3 - 1.2;
+        this.putAt(rig, 'wound', m, Math.cos(a) * 0.15, 0.2 + (j % 3) * 0.09, Math.sin(a) * 0.12, 0.022, 0.05, 0.045, w.bandaged ? '#6a1010' : '#9a0e0e');
+        if (w.bandaged && !banded) { banded = true; this.putAt(rig, 'band', m, 0, 0.26, 0, 0.168, 0.07, 0.15, '#e8e4d8'); }
+      } else if (kind === 'arm') {
+        this.putAt(rig, 'wound', m, 0.035, -0.1 - j * 0.07, (j % 2 ? 1 : -1) * 0.012, 0.016, 0.035, 0.03, '#9a0e0e');
+        if (w.bandaged && !banded) { banded = true; this.putAt(rig, 'band', m, 0, -0.12, 0, 0.05, 0.08, 0.05, '#ece8dc'); }
+      } else if (kind === 'leg') {
+        this.putAt(rig, 'wound', m, 0.07, -0.16 - j * 0.08, (j % 2 ? 1 : -1) * 0.02, 0.022, 0.05, 0.04, '#8a0c0c');
+        if (w.bandaged && !banded) { banded = true; this.putAt(rig, 'band', m, 0, -0.2, 0, 0.088, 0.09, 0.088, '#ece8dc'); }
+      } else {
+        this.putAt(rig, 'wound', m, 0.07, 0.06, 0.05 - j * 0.04, 0.025, 0.03, 0.03, '#8a0c0c');
+        if (w.bandaged && !banded) { banded = true; this.putAt(rig, 'band', m, 0, 0.045, 0, 0.112, 0.035, 0.095, '#ece8dc'); }
+      }
+    }
+  }
+
   /** out = parent × translate(x, y, z) × rotateZ(rz) */
   private joint(out: THREE.Matrix4, parent: THREE.Matrix4, x: number, y: number, z: number, rz: number, rx = 0) {
     this.mT.makeRotationZ(rz);
@@ -1233,20 +1273,24 @@ export class Renderer3D {
     shirt: string; pants: string; skin: string; hair: string; phase: number; moving: boolean; zombie: boolean;
     headless?: boolean; oneArm?: boolean; hit?: number; lunge?: number; fall?: number; fallDir?: number;
     weapon?: boolean; swing?: number; recoil?: boolean;
+    hurt?: number; wounds?: { part: number; bandaged: boolean }[];
   }) {
     const flash = o.hit ?? 0;
     this.mBase.makeRotationY(-angle).setPosition(x, 0, y);
     if (o.fall) this.mBase.multiply(this.mT.makeRotationX((o.fallDir ?? 1) * o.fall * Math.PI / 2));
     const run = o.moving ? 1 : 0;
     const bob = run ? Math.abs(Math.cos(o.phase)) * 0.035 : Math.sin(this.time * 2 + x) * 0.008;
-    const lean = (o.zombie ? 0.18 : 0.04 * run) + (o.lunge ?? 0);
+    const hurt = o.hurt ?? 0;
+    const lean = (o.zombie ? 0.18 : 0.04 * run) + (o.lunge ?? 0) + hurt * 0.22;
     // legs: hip swing and a bent knee on the leg that moves forward
     for (const side of [-1, 1]) {
       const ph = o.phase + (side < 0 ? 0 : Math.PI);
-      const swing = run * Math.sin(ph) * (o.zombie ? 0.38 : 0.55);
-      const knee = run ? 0.1 + Math.max(0, -Math.cos(ph)) * (o.zombie ? 0.45 : 0.8) : 0.04;
-      this.joint(this.mA, this.mBase, 0, 0.92 + bob, side * 0.088, swing);
+      const limp = side > 0 ? 1 - hurt * 0.6 : 1;
+      const swing = run * Math.sin(ph) * (o.zombie ? 0.38 : 0.55) * limp;
+      const knee = (run ? 0.1 + Math.max(0, -Math.cos(ph)) * (o.zombie ? 0.45 : 0.8) : 0.04) * limp + hurt * 0.12;
+      this.joint(this.mA, this.mBase, 0, 0.92 + bob - hurt * 0.03, side * 0.088, swing);
       this.put(rig, 'thigh', this.mA, o.pants, flash);
+      this.woundsOn(rig, o.wounds, side < 0 ? 3 : 4, this.mA, 'leg');
       this.joint(this.mB, this.mA, 0, -0.43, 0, -knee);
       this.put(rig, 'shin', this.mB, o.pants, flash);
       this.joint(this.mC, this.mB, 0, -0.44, 0, knee * 0.6 - swing * 0.4);
@@ -1256,10 +1300,12 @@ export class Renderer3D {
     this.put(rig, 'pelvis', this.mA, o.pants, flash);
     // upper body leans forward from the hips; a swing twists it
     const sw = o.swing ?? 0;
-    this.joint(this.mTorso, this.mBase, 0, 0.98 + bob, 0, -lean);
+    this.joint(this.mTorso, this.mBase, 0, 0.98 + bob - hurt * 0.03, 0, -lean);
+    if (hurt) this.mTorso.multiply(this.mT.makeRotationX(hurt * 0.12 + (run ? Math.sin(o.phase) * hurt * 0.08 : 0)));
     if (sw) this.mTorso.multiply(this.mT.makeRotationY((sw - 0.5) * 0.9));
     this.joint(this.mA, this.mTorso, 0, 0, 0, 0);
     this.put(rig, 'chest', this.mA, o.shirt, flash);
+    this.woundsOn(rig, o.wounds, 0, this.mA, 'chest');
     if (o.headless) {
       this.joint(this.mA, this.mTorso, 0.01, 0.58, 0, 0);
       this.put(rig, 'neck', this.mA, '#5e0606', 0, 1.4);
@@ -1270,6 +1316,8 @@ export class Renderer3D {
       this.joint(this.mA, this.mTorso, 0.015, 0.74, 0, o.zombie ? -0.15 : 0, tilt);
       this.put(rig, 'head', this.mA, o.skin, flash);
       if (o.hair !== 'bald') this.put(rig, 'hair', this.mA, o.hair);
+      if (o.zombie && !o.fall) this.put(rig, 'eyes', this.mA, '#ff2a14');
+      this.woundsOn(rig, o.wounds, 5, this.mA, 'head');
     }
     // arms
     for (const side of [-1, 1]) {
@@ -1281,8 +1329,9 @@ export class Renderer3D {
         upper = side > 0 ? 0.75 + sw * 1.9 - (o.recoil ? 0.2 : 0) : 0.65 + sw * 0.6;
         elbow = side > 0 ? 0.95 - sw * 0.5 : 1.05;
       } else {
-        upper = run ? -Math.sin(o.phase + (side < 0 ? Math.PI : 0)) * 0.45 : 0.06;
+        upper = run ? -Math.sin(o.phase + (side < 0 ? Math.PI : 0)) * 0.45 * (1 - hurt * 0.5) : 0.06;
         elbow = 0.2 + Math.max(0, upper) * 0.6;
+        if (side < 0 && hurt > 0.3) { upper = 0.35; elbow = 1.6; } // clutching the side
       }
       this.joint(this.mA, this.mTorso, 0, 0.455, side * 0.2, upper, side * (o.zombie ? 0.05 : 0.1));
       if (side > 0 && o.oneArm) {
@@ -1294,16 +1343,24 @@ export class Renderer3D {
       this.put(rig, 'upper', this.mA, o.skin, flash);
       this.joint(this.mB, this.mA, 0, -0.3, 0, elbow);
       this.put(rig, 'fore', this.mB, o.skin, flash);
+      this.woundsOn(rig, o.wounds, side < 0 ? 1 : 2, this.mB, 'arm');
       this.joint(this.mC, this.mB, 0, -0.29, 0, 0);
       this.put(rig, 'hand', this.mC, o.skin, flash);
       if (side > 0) this.mHand.copy(this.mC);
     }
   }
 
+  /** clothes soak up blood as health drops */
+  private bloodied(color: string, hp: number) {
+    const k = Math.max(0, Math.min(1, (100 - hp) / 100)) * 0.55;
+    return k ? '#' + this.c3.set(color).lerp(this.bloodC, k).getHexString() : color;
+  }
+  private bloodC = new THREE.Color('#7a0a0a');
+
   private looks(look: number) {
     const shirts = ['#6f7a45', '#4a4c52', '#8a3a32', '#3d5470', '#c8c4b8', '#5a4a3a', '#7a6a4a', '#2e3036', '#6a2e40', '#4a6a5a', '#9a8a5a', '#3a3a6a'];
     const pants = ['#6f8fb5', '#4a4c55', '#5a7aa0', '#7a6a50', '#3e4a5e', '#8aa0be'];
-    const skins = ['#b4c0a0', '#a9b896', '#9eb08c', '#c0c4a8'];
+    const skins = ['#86b062', '#78a456', '#93ba6c', '#6e9a4e', '#a0b878'];
     const hairs = ['bald', '#2a2018', '#4a3a28', '#777777', 'bald', '#6b4a2a', 'bald', '#8a7a5a'];
     return {
       shirt: shirts[look % shirts.length], pants: pants[(look >> 2) % pants.length],
@@ -1367,8 +1424,9 @@ export class Renderer3D {
     if (this.showPlayer) {
       const swing = p.swing > 0 && wid && ITEMS[wid].kind !== 'gun' ? p.swing / 0.25 : 0;
       this.person('p', p.x, p.y, p.angle, {
-        shirt: '#7a8448', pants: '#7c9cc4', skin: '#e2ae8c', hair: 'bald', phase: p.anim * 2.2, moving: p.moving, zombie: false,
+        shirt: this.bloodied('#7a8448', p.hp), pants: this.bloodied('#7c9cc4', p.hp + 25), skin: '#e2ae8c', hair: 'bald', phase: p.anim * 2.2, moving: p.moving, zombie: false,
         hit: p.hurtT > 0.2 ? 0.5 : 0, weapon: !!wid, swing, recoil: p.muzzle > 0,
+        hurt: p.hp < 40 ? (40 - p.hp) / 40 : 0, wounds: p.wounds,
       });
       blobAt(p.x, p.y, 0.8);
       this.updateWeapon(wid, this.mHand, swing, p.muzzle > 0);

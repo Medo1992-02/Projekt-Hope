@@ -166,7 +166,26 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 /* ---------- intro ---------- */
 #intro { position: fixed; inset: 0; z-index: 50; background: #050608; cursor: pointer; touch-action: none; transition: opacity 0.6s; }
 #intro.out { opacity: 0; pointer-events: none; }
-#intro canvas { position: absolute; inset: 0; display: block; }
+#intro canvas { position: absolute; inset: 0; display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+.intro-prompt {
+  position: absolute; left: 0; right: 0; bottom: calc(18% + env(safe-area-inset-bottom)); text-align: center; pointer-events: none;
+  opacity: 0; transform: scale(0.6); transition: opacity 0.25s, transform 0.25s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+.intro-prompt b {
+  display: block; font: 400 clamp(40px, 9vh, 84px) / 1 'Bebas Neue', Impact, sans-serif; letter-spacing: 4px; color: #ffe2a0;
+  text-shadow: 3px 3px 0 #6a0a0a, 6px 6px 0 #000, 0 0 30px rgba(255, 60, 20, 0.6);
+}
+.intro-prompt small { display: block; margin-top: 6px; font: 700 12px system-ui, sans-serif; letter-spacing: 3px; text-transform: uppercase; color: rgba(255, 240, 220, 0.75); text-shadow: 0 2px 4px #000; }
+.intro-prompt.show { opacity: 1; transform: scale(1); animation: prompt-beat 0.9s 0.3s infinite; }
+.intro-prompt.urgent b { color: #ff5040; }
+.intro-prompt.urgent.show { animation-duration: 0.45s; }
+@keyframes prompt-beat { 0%, 100% { scale: 1; } 15% { scale: 1.12; } 30% { scale: 1; } }
+.intro-early {
+  position: absolute; left: 0; right: 0; top: 22%; text-align: center; pointer-events: none; opacity: 0;
+  font: 400 clamp(24px, 5vh, 40px) 'Bebas Neue', Impact, sans-serif; letter-spacing: 3px; color: #e8dcc8; text-shadow: 3px 3px 0 #000;
+}
+.intro-early.show { animation: early 0.9s forwards; }
+@keyframes early { 0% { opacity: 0; transform: translateY(10px); } 20% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
 .intro-logo {
   position: absolute; left: 50%; top: 50%; width: min(86vw, 640px); transform: translate(-50%, -54%) scale(2.2);
   opacity: 0; filter: blur(10px); pointer-events: none;
@@ -454,3 +473,23 @@ body.touch-ui #toasts { width: auto; max-width: calc(100vw - 2 * 200px - var(--s
   .btn.small { min-height: 32px; padding: 5px 9px; }
 }
 .loot-col h3 .btn { font: 600 13px system-ui, sans-serif; letter-spacing: 0; }
+
+/* ---------- pixel icons (sized by the font size of where they sit) ---------- */
+.ico { width: 1.2em; height: 1.2em; image-rendering: pixelated; image-rendering: crisp-edges; vertical-align: -0.22em; pointer-events: none; -webkit-user-drag: none; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6)); }
+.ico.big { width: 1em; height: 1em; }
+.ring i .ico { width: 1.15em; height: 1.15em; vertical-align: middle; }
+.tb > i { font-style: normal; font-size: 26px; line-height: 1; }
+.tb.small > i { font-size: 20px; }
+.tb.big #b-attack-ic { font-size: 34px; line-height: 1; }
+.tile .ico { width: 1.25em; height: 1.25em; }
+.moodle .ico { margin-right: 4px; }
+.kills-badge .ico { width: 1.1em; height: 1.1em; margin-right: 2px; }
+#weather-ic .ico { width: 1.1em; height: 1.1em; }
+.toast::before { content: none !important; }
+.toast .ico { width: 18px; height: 18px; margin-right: 6px; flex: none; }
+@media (max-height: 430px) {
+  .tb > i { font-size: 20px; }
+  .tb.small > i { font-size: 15px; }
+  .tb.big #b-attack-ic { font-size: 26px; }
+  .toast .ico { width: 14px; height: 14px; }
+}

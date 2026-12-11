@@ -4,6 +4,7 @@ import { Input } from './input';
 import { Renderer } from './render';
 import { Renderer3D, webglAvailable } from './render3d';
 import { UI } from './ui';
+import { icon } from './icons';
 import { Menu } from './menu';
 import { playIntro } from './intro';
 import { unlockAudio, play, setVolume, updateAmbience } from './audio';
@@ -11,6 +12,14 @@ import { hash2 } from './rng';
 import { O } from './world';
 import { trackFrame, currentLevel, LEVEL_NAMES } from './quality';
 import { settings, onSettingsChange, GameOptions, DEFAULT_OPTIONS } from './settings';
+
+// pixel icons in the static HTML
+document.querySelectorAll<HTMLElement>('[data-ic]').forEach((e) => { e.innerHTML = icon(e.dataset.ic!); });
+// a soft click for buttons in menus and windows
+document.addEventListener('pointerdown', (e) => {
+  const b = (e.target as HTMLElement).closest('button, .seg-btn, .menu-btn, .tab, .cat');
+  if (b && b.closest('#title, #panel, #death')) play('ui');
+}, true);
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const $ = (id: string) => document.getElementById(id)!;
@@ -152,7 +161,7 @@ function loop(now: number) {
           const burning = (o === O.CAR && hash2(x, y, w.seed + 99) < 0.22) || (o === O.BARREL && hash2(x, y, w.seed + 55) < 0.3);
           if (burning) fire = Math.max(fire, 1 - Math.hypot(x - p.x, y - p.y) / 7);
         }
-      updateAmbience({ rain: game.rain, night: game.darkness(), fire, indoors: game.playerBuilding() >= 0, menu: false });
+      updateAmbience({ rain: game.rain, night: game.darkness(), fire, indoors: game.playerBuilding() >= 0, menu: false, heart: game.player.hp > 0 && game.player.hp < 35 ? 1 - game.player.hp / 35 : 0 });
     } else updateAmbience({ rain: 0, night: 0.6, fire: 0, indoors: false, menu: true });
   }
   if (fpsT > 500) {
