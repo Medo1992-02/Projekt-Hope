@@ -272,6 +272,29 @@ function paintArm() {
   return s.canvas();
 }
 
+/** a dirty, blood-spattered Santa hat */
+function paintHat() {
+  const s = new Spr(54, 36);
+  const red = ['#3a0606', '#5a0a0a', '#8a1212', '#b01a1a', '#d02828'];
+  // the cone, flopping over to one side
+  for (let y = 2; y < 28; y++) {
+    const k = (y - 2) / 26;
+    const cx = 34 - Math.pow(1 - k, 2) * -10 - k * 8, half = 3 + k * 18;
+    for (let x = Math.floor(cx - half); x <= cx + half; x++) {
+      const v = 0.55 - ((x - cx) / half) * 0.35 + BAYER[(y & 3) * 4 + (x & 3)] * 0.35;
+      s.px(x, y, red[Math.max(0, Math.min(4, Math.floor(v * 5)))]);
+    }
+  }
+  // fluffy white trim and pom-pom, grey with dirt
+  const fur = ['#7a7670', '#a8a49c', '#cfcbc2', '#ebe8e0'];
+  for (let x = 6; x < 50; x += 3) s.blob(x, 30, 3.4, 3.2, fur, 0.1);
+  s.blob(44, 4, 5, 5, fur, 0.15);
+  s.stain(20, 30, 5, 3, '#6a0a0a', 0.7);
+  s.stain(36, 14, 4, 3, '#4a0606', 0.6);
+  s.outline();
+  return s.canvas();
+}
+
 /** one leg in torn jeans and a worn shoe; pivot at the hip (top middle) */
 function paintLeg(seed: number) {
   const s = new Spr(30, 92);
@@ -349,7 +372,7 @@ export function playIntro(): Promise<void> {
     const cv = document.createElement('canvas');
     const gate = document.createElement('div');
     gate.className = 'intro-gate';
-    gate.innerHTML = '<b>Projekt Hope</b><span>Tippen zum Starten</span><small>Mit Ton spielen</small>';
+    gate.innerHTML = '<b>Projekt Hope</b><em>Frohe Weihnachten …</em><span>Tippen zum Starten</span><small>Mit Ton spielen</small>';
     const prompt = document.createElement('div');
     prompt.className = 'intro-prompt';
     prompt.innerHTML = '<b>Schlag zu!</b><small>Tippen · Leertaste</small>';
@@ -363,7 +386,7 @@ export function playIntro(): Promise<void> {
     const out = cv.getContext('2d')!;
     document.fonts?.load('80px "Bebas Neue"').catch(() => {});
 
-    const HEAD = paintHead(), BODY = paintBody(), ARM = paintArm(), BAT = paintBat(), HANDS = paintHands();
+    const HEAD = paintHead(), BODY = paintBody(), ARM = paintArm(), BAT = paintBat(), HANDS = paintHands(), HAT = paintHat();
     const LEG_A = paintLeg(11), LEG_B = paintLeg(12);
     const buf = document.createElement('canvas');
     const ctx = buf.getContext('2d')!;
@@ -389,6 +412,7 @@ export function playIntro(): Promise<void> {
 
     const paintBackground = () => {
       bg.width = BW; bg.height = BH;
+      lights.length = 0;
       const s = new Spr(BW, BH);
       const r = rng(9);
       const gy = groundY();
@@ -431,6 +455,12 @@ export function playIntro(): Promise<void> {
           const v = 0.35 + ((y - gy) / (BH - gy)) * 0.5 + BAYER[(y & 3) * 4 + (x & 3)] * 0.5 + Math.sin(x * 0.4 + y) * 0.06;
           s.px(x, y, ground[Math.max(0, Math.min(3, Math.floor(v * 3)))]);
         }
+      // a thin layer of snow
+      for (let y = gy; y < BH; y++)
+        for (let x = 0; x < BW; x++) {
+          const n = Math.sin(x * 0.13 + y * 0.31) + Math.sin(x * 0.047 - y * 0.11) * 1.3 + BAYER[(y & 3) * 4 + (x & 3)] * 1.2;
+          if (n > 0.9) s.px(x, y, n > 1.7 ? '#c8ccd8' : '#8e93a4');
+        }
       // a path of trodden earth leading to you
       for (let y = gy; y < BH; y++) {
         const k = (y - gy) / (BH - gy);
@@ -445,6 +475,9 @@ export function playIntro(): Promise<void> {
         else if (kind === 1) { s.rect(x - 1, y - h, 3, h, stone[1]); s.rect(x - w / 2, y - h * 0.72, w, 2, stone[1]); s.line(x - w / 3, y - h * 0.5, x + w / 3, y - h * 0.58, stone[1]); }
         else { s.rect(x - w / 2, y - h * 0.8, w, h * 0.8, stone[1]); s.rect(x - w / 2, y - h * 0.8, w, 1, stone[3]); }
         s.rect(x - w / 2 - 1, y, w + 2, 1, '#07080a');
+        // snow on top
+        const top = kind === 1 ? y - h : y - h * (kind === 0 ? 1 : 0.8);
+        s.rect(x - (kind === 1 ? 1 : w / 2), top - 1, kind === 1 ? 3 : w, 2, '#d8dce6');
       };
       for (let k = 0; k < 10; k++) {
         const side = k % 2 ? 1 : -1;
@@ -452,6 +485,22 @@ export function playIntro(): Promise<void> {
         const y = gy + 3 + r() * (BH - gy) * 0.35;
         grave(x, y, (8 + r() * 6) * U * (1 + (y - gy) / (BH - gy)), Math.floor(r() * 3));
       }
+      // a little fir tree someone decorated, long ago
+      const fx = Math.round(BW * 0.2), fy = gy + Math.round(10 * U), fh = Math.round(34 * U);
+      const fir = ['#0a140c', '#10200f', '#183018', '#204020'];
+      for (let k = 0; k < 4; k++) {
+        const top = fy - fh + k * fh * 0.2, bot = top + fh * 0.38, half = (6 + k * 4) * U;
+        for (let y = Math.round(top); y < bot; y++) {
+          const hw = ((y - top) / (bot - top)) * half;
+          for (let x = Math.round(fx - hw); x <= fx + hw; x++) s.px(x, y, fir[Math.min(3, Math.floor((BAYER[(y & 3) * 4 + (x & 3)] + 0.5) * 2 + (x < fx ? 1 : 0)))]);
+          if (y === Math.round(bot) - 1) for (let x = Math.round(fx - hw); x <= fx + hw; x += 2) s.px(x, y - 1, '#c8ccd8');
+        }
+        for (let n = 0; n < 4 + k * 2; n++) lights.push({ x: Math.round(fx + (n / (3 + k * 2) - 0.5) * half * 1.6), y: Math.round(top + fh * 0.3), c: n });
+      }
+      s.rect(fx - 1, fy, 3, 3 * U, '#2a1a0a');
+      star = { x: fx, y: Math.round(fy - fh - 2) };
+      // fairy lights along the church roof
+      for (let n = 0; n < 9; n++) lights.push({ x: Math.round(cx - chW + (n / 8) * chW * 2.4), y: Math.round(cb - chH * 0.45) - 1, c: n + 3 });
       // the big R.I.P. stone
       const gx = Math.round(BW * 0.5 + 44 * U), gyy = gy + Math.round(4 * U);
       s.blob(gx, gyy - 22 * U, 13 * U, 9 * U, stone, 0.15);
@@ -462,8 +511,35 @@ export function playIntro(): Promise<void> {
       glyph(['##.', '#.#', '##.', '#.#', '#.#'], lx);
       glyph(['#', '#', '#', '#', '#'], lx + 5 * p);
       glyph(['##.', '#.#', '##.', '#..', '#..'], lx + 8 * p);
+      // snow on the stone
+      s.rect(gx - 12 * U, gyy - 30 * U, 24 * U, 2, '#d8dce6');
       s.outline('#050407');
       bg.getContext('2d')!.putImageData(s.img, 0, 0);
+    };
+    /** twinkling lights and falling snow, drawn every frame */
+    const lights: { x: number; y: number; c: number }[] = [];
+    let star = { x: 0, y: 0 };
+    const fr = rng(4242);
+    const flakes = Array.from({ length: 260 }, (_, k) => ({ x: fr(), y: fr(), s: fr() < 0.15 ? 2 : 1, sp: 0.04 + fr() * 0.08, ph: k * 1.7 }));
+    const drawWinter = (time: number, dt: number) => {
+      const cols = ['#ff3030', '#30d040', '#ffd030', '#3080ff', '#ff80e0'];
+      for (const l of lights) {
+        const on = Math.sin(time * 3 + l.c * 1.7) > -0.2;
+        ctx.fillStyle = on ? cols[l.c % cols.length] : '#202020';
+        ctx.fillRect(l.x, l.y, 1, 1);
+        if (on) { ctx.fillStyle = 'rgba(255,240,200,0.18)'; ctx.fillRect(l.x - 1, l.y - 1, 3, 3); }
+      }
+      const tw = 0.7 + Math.sin(time * 4) * 0.3;
+      ctx.fillStyle = `rgba(255, 220, 90, ${tw})`;
+      ctx.fillRect(star.x - 1, star.y, 3, 1); ctx.fillRect(star.x, star.y - 1, 1, 3);
+      ctx.fillStyle = `rgba(255, 230, 140, ${tw * 0.25})`;
+      ctx.fillRect(star.x - 2, star.y - 2, 5, 5);
+      for (const f of flakes) {
+        f.y += f.sp * dt; f.x += Math.sin(time * 0.8 + f.ph) * 0.004 * dt;
+        if (f.y > 1) { f.y -= 1; f.x = (f.x + 0.37) % 1; }
+        ctx.fillStyle = f.s > 1 ? 'rgba(240,244,255,0.95)' : 'rgba(220,226,240,0.7)';
+        ctx.fillRect(Math.round(((f.x % 1) + 1) % 1 * BW), Math.round(f.y * BH), f.s, f.s);
+      }
     };
 
     /** the PROJEKT HOPE letters as a pixel mask, revealed as if splattered in blood */
@@ -713,6 +789,7 @@ export function playIntro(): Promise<void> {
         ctx.translate(0, Math.round(-6 * sc));
         ctx.rotate(hr);
         ctx.drawImage(HEAD, Math.round(-30 * sc), Math.round(-58 * sc), Math.round(60 * sc), Math.round(66 * sc));
+        ctx.drawImage(HAT, Math.round(-26 * sc), Math.round(-80 * sc), Math.round(54 * sc), Math.round(36 * sc));
         ctx.restore();
       }
       // where the stump is, for the spurts
@@ -738,6 +815,7 @@ export function playIntro(): Promise<void> {
         ctx.rotate(head.rot);
         const hs = head.bounced ? sc * 0.8 : sc;
         ctx.drawImage(HEAD, Math.round(-30 * hs), Math.round(-40 * hs), Math.round(60 * hs), Math.round(66 * hs));
+        ctx.drawImage(HAT, Math.round(-26 * hs), Math.round(-62 * hs), Math.round(54 * hs), Math.round(36 * hs));
         ctx.restore();
         // the neck pumps in beats while the heart still goes
         if (after < 1.6 && t >= stopUntil) {
@@ -838,6 +916,7 @@ export function playIntro(): Promise<void> {
         ctx.drawImage(bg, 0, 0);
         ctx.fillStyle = 'rgba(0,0,0,0.86)';
         ctx.fillRect(0, 0, BW, BH);
+        drawWinter(now / 1000, dt);
         out.imageSmoothingEnabled = false;
         out.drawImage(buf, 0, 0, cv.width, cv.height);
         requestAnimationFrame(frame);
@@ -848,6 +927,7 @@ export function playIntro(): Promise<void> {
       const after = hitAt >= 0 ? t - hitAt : -1;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       drawParticles(dt);
+      drawWinter(t, dt);
       const bat = drawBat();
       if (swingAt >= 0 && hitAt < 0 && bat.swingT >= 0.11) connect(z.x, z.y, z.sc);
       drawCameraBlood(dt);

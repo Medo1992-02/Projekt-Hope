@@ -104,6 +104,9 @@ const P: Record<string, Painter> = {
   energieriegel: (p) => { p.poly([[3, 14], [17, 6], [21, 10], [7, 18]], '#e8b84a'); p.line(6, 15, 18, 8, '#c08a2a'); p.rect(9, 11, 4, 3, '#7a4a20'); },
   antibiotika: (p) => { p.rect(6, 4, 12, 4, '#f4f4f4'); p.rect(6, 8, 12, 12, '#3a7ac0'); p.rect(8, 11, 8, 5, '#f4f4f4'); p.rect(9, 12, 3, 3, '#c03030'); p.rect(12, 12, 3, 3, '#f0d040'); },
   naehzeug: (p) => { p.disc(10, 13, 6, '#c0392b', 0.8); p.line(5, 12, 15, 12, '#8a2018'); p.line(15, 19, 21, 4, '#d0d4d8'); p.set(21, 4, '#14100c'); p.line(14, 10, 18, 16, '#f0e0b0'); },
+  lebkuchen: (p) => { p.disc(12, 12, 9, '#9a5a2a'); p.disc(12, 12, 7, '#b87038'); p.line(7, 12, 17, 12, '#f4f0e8'); p.line(12, 7, 12, 17, '#f4f0e8'); p.set(9, 9, '#c0392b'); p.set(15, 15, '#2e8a3a'); p.set(15, 9, '#f0d040'); },
+  gluehwein: (p) => { p.rect(7, 8, 10, 12, '#e8e4dc'); p.rect(8, 10, 8, 9, '#7a1020'); p.rect(17, 11, 3, 5, '#e8e4dc'); p.rect(18, 12, 1, 3, '#14100c'); p.line(9, 4, 10, 7, '#cfcfcf'); p.line(14, 3, 13, 7, '#cfcfcf'); },
+  geschenk: (p) => { p.rect(4, 9, 16, 12, '#c0392b'); p.rect(3, 7, 18, 4, '#d84a3a'); p.rect(11, 7, 3, 14, '#f0d040'); p.rect(3, 9, 18, 2, '#f0d040'); p.disc(9, 5, 2, '#f0d040'); p.disc(15, 5, 2, '#f0d040'); },
   taschenlampe: (p) => { p.poly([[14, 6], [22, 2], [22, 14]], '#fff6b0'); p.rect(4, 8, 9, 5, '#3a3e44'); p.rect(12, 7, 3, 7, '#6a6e74'); p.set(7, 10, '#c0302a'); },
   faust: (p) => { p.disc(12, 13, 7, '#e0a880', 0.9); for (const x of [8, 11, 14]) p.line(x, 8, x, 12, '#b07850'); p.rect(15, 13, 4, 3, '#e0a880'); },
   // ---- HUD and buttons

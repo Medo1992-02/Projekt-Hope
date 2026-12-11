@@ -1,6 +1,6 @@
 // Island generator: terrain, roads, villages (Dorf) and towns (Stadt) with a German–Slavic mix.
 
-import { Rng, fbm } from './rng';
+import { Rng, fbm, hash2 } from './rng';
 import { ContainerType, Item } from './items';
 
 export const T = {
@@ -20,7 +20,7 @@ export const BIOME_NAMES = [
 export const O = {
   NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3, WINDOW: 4, WINDOW_BROKEN: 5, TREE: 6, CONTAINER: 7,
   BED: 8, BUSH: 9, FENCE: 10, CAR: 11, TABLE: 12, WELL: 13, CROSS: 14, WINDOW_OPEN: 15, ROCK: 16, REEDS: 17, FLOWERS: 18, LOG: 19,
-  DEBRIS: 20, BARREL: 21, BARRIER: 22, CORPSE: 23,
+  DEBRIS: 20, BARREL: 21, BARRIER: 22, CORPSE: 23, SLEIGH: 24,
 } as const;
 
 export type Style = 'fachwerk' | 'holz' | 'putz' | 'ziegel';
@@ -97,8 +97,12 @@ export class World {
   /** blood that was already there when you arrived */
   startBlood: { x: number; y: number; r: number }[] = [];
   start = { x: 0, y: 0 };
+  /** where Santa's sleigh came down */
+  sleigh: { x: number; y: number } | null = null;
   /** tiles changed since generation (for saving) */
   modified = new Set<number>();
+  /** locked doors that were opened from inside or levered open */
+  unlocked = new Set<number>();
   onChange: (i: number) => void = () => {};
 
   private rng: Rng;
@@ -142,6 +146,29 @@ export class World {
     return !(o === O.NONE || o === O.DOOR_OPEN || o === O.WINDOW_BROKEN || o === O.WINDOW_OPEN || o === O.BUSH || o === O.REEDS || o === O.FLOWERS || o === O.DEBRIS || o === O.CORPSE);
   }
 
+  /** An open or smashed window: you have to climb through it. */
+  climbable(x: number, y: number) {
+    if (!this.inside(x, y)) return false;
+    const o = this.obj[this.idx(x, y)];
+    return o === O.WINDOW_OPEN || o === O.WINDOW_BROKEN;
+  }
+
+  /** Some front doors are locked: break them open or unlock them from inside. */
+  locked(i: number) {
+    return this.obj[i] === O.DOOR && !this.unlocked.has(i) && !this.planks.get(i) && hash2(i % this.W, Math.floor(i / this.W), this.seed + 313) < 0.4;
+  }
+
+  /** Furniture right behind a door or window: a crowd of zombies can shove it away. */
+  blocksEntry(i: number) {
+    const o = this.obj[i];
+    if (o !== O.CONTAINER && o !== O.BED && o !== O.TABLE) return false;
+    for (const d of [1, -1, this.W, -this.W]) {
+      const n = this.obj[i + d];
+      if (n === O.DOOR || n === O.DOOR_OPEN || n === O.WINDOW || n === O.WINDOW_OPEN || n === O.WINDOW_BROKEN) return true;
+    }
+    return false;
+  }
+
   /** Blocks sight. */
   opaque(x: number, y: number): boolean {
     if (!this.inside(x, y)) return true;
@@ -154,7 +181,7 @@ export class World {
   /** Zombies can break this to get through. */
   breakable(i: number): boolean {
     const o = this.obj[i];
-    return o === O.DOOR || o === O.WINDOW || (this.planks.get(i) ?? 0) > 0;
+    return o === O.DOOR || o === O.WINDOW || (this.planks.get(i) ?? 0) > 0 || this.blocksEntry(i);
   }
 
   set(i: number, o: number) {
@@ -209,6 +236,32 @@ export class World {
     this.scatterCars();
     this.scatterApocalypse();
     this.placeZombies();
+    this.placeSleigh();
+  }
+
+  /** a crashed sleigh full of presents, somewhere out on a meadow */
+  private placeSleigh() {
+    const r = new Rng(this.seed + 2412);
+    const ok = (x: number, y: number) => {
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++) {
+          if (!this.inside(x + dx, y + dy)) return false;
+          const i = this.idx(x + dx, y + dy);
+          if (this.obj[i] !== O.NONE || this.bid[i] >= 0 || this.terrain[i] !== T.GRASS) return false;
+        }
+      const d = Math.hypot(x - this.start.x, y - this.start.y);
+      return d > 28 && d < 95;
+    };
+    for (let k = 0; k < 20000; k++) {
+      const x = r.int(8, this.W - 9), y = r.int(8, this.H - 9);
+      if (!ok(x, y)) continue;
+      const i = this.idx(x, y);
+      this.obj[i] = O.SLEIGH;
+      this.containers.set(i, { type: 'schlitten', items: null });
+      this.sleigh = { x: x + 0.5, y: y + 0.5 };
+      this.zombieSpawns = this.zombieSpawns.filter((z) => Math.hypot(z.x - x, z.y - y) > 2);
+      return;
+    }
   }
 
   private genTerrain() {

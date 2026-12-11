@@ -54,7 +54,7 @@ function start(g: Game) {
       `Todesursache: <b>${g.deathCause}</b> · Getötete Zombies: <b>${g.player.kills}</b><br>` +
       `<small>Insel-Nummer ${g.world.seed}</small>`;
     lastOpts = g.opts;
-    setTimeout(() => { $('death').hidden = false; }, 1200);
+    setTimeout(() => { $("death").hidden = false; }, 4200);
   };
   $('title').hidden = true;
   $('death').hidden = true;

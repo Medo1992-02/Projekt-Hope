@@ -3,7 +3,7 @@ import { character } from './character';
 // Low-poly models, small textures, vertex colours, fog, and a dynamic resolution that keeps the game above 30 fps.
 
 import * as THREE from 'three';
-import { Game, Zombie, zombieKind, ZombieKind } from './game';
+import { Game, Zombie, zombieKind, ZombieKind, SwingKind } from './game';
 import { World, T, O, B, Building } from './world';
 import { hash2 } from './rng';
 import { ITEMS } from './items';
@@ -19,6 +19,26 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 type Rig = 'p' | 'z';
 const PART_NAMES = ['chest', 'pelvis', 'neck', 'head', 'hair', 'sleeve', 'upper', 'fore', 'hand', 'thigh', 'shin', 'foot', 'eyes', 'wound', 'band', 'beard', 'hairlong', 'pack'] as const;
+/** [torso twist, right upper arm, right elbow, left upper arm, left elbow, right arm out, lean] for an attack at progress u (0..1) */
+function attackPose(kind: SwingKind, u: number): number[] {
+  const idle = [0, 0.75, 0.95, 0.65, 1.05, 0.1, 0];
+  const P: Record<SwingKind, number[][]> = {
+    // pull the blade back, then a fast thrust forward
+    stich: [[0.4, 0.45, 2.0, 0.6, 1.0, 0.25, -0.05], [-0.3, 1.55, 0.05, 0.45, 1.3, 0.05, 0.18]],
+    faust: [[0.45, 0.5, 2.2, 1.1, 1.9, 0.3, -0.05], [-0.35, 1.5, 0.08, 0.9, 1.9, 0.0, 0.15]],
+    // wound back over the right shoulder, then a wide two-handed swing across
+    schwung: [[1.15, 1.4, 0.55, 1.3, 0.7, 0.9, -0.05], [-1.2, 1.45, 0.15, 1.45, 0.25, -0.15, 0.12]],
+    // raised high above the head, then brought down hard
+    hieb: [[0.15, 2.95, 0.75, 2.75, 0.85, 0.15, -0.2], [0.0, 0.8, 0.12, 0.75, 0.25, 0.05, 0.4]],
+  };
+  const [wind, hit] = P[kind];
+  const mix = (a: number[], b: number[], k: number) => a.map((v, i) => v + (b[i] - v) * k);
+  const ease = (k: number) => k * k * (3 - 2 * k);
+  if (u < 0.35) return mix(idle, wind, ease(u / 0.35));
+  if (u < 0.55) { const k = (u - 0.35) / 0.2; return mix(wind, hit, k * k); }
+  return mix(hit, idle, ease((u - 0.55) / 0.45));
+}
+
 const PART_COUNT: Partial<Record<string, number>> = { sleeve: 2, upper: 2, fore: 2, hand: 2, thigh: 2, shin: 2, foot: 2, wound: 10, band: 6, pack: 3 };
 type PartName = typeof PART_NAMES[number];
 interface Fire { x: number; y: number; flame: boolean }
@@ -83,6 +103,7 @@ export class Renderer3D {
   private ash: THREE.Points;
   private graffiti = new Map<string, { tex: THREE.CanvasTexture; aspect: number }>();
   private shadows!: THREE.InstancedMesh;
+  private doors!: THREE.InstancedMesh;
   private decals!: THREE.InstancedMesh;
   private decalNext = 0;
   private pools!: THREE.InstancedMesh;
@@ -247,7 +268,12 @@ export class Renderer3D {
     this.smoke = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.5, 0), this.mat.smoke, 120);
     this.smoke.frustumCulled = false;
     this.smoke.count = 0;
-    this.scene.add(this.shadows, this.decals, this.pools, this.bits, this.smoke);
+    this.doors = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), 40);
+    this.doors.frustumCulled = false;
+    this.doors.count = 0;
+    this.doors.castShadow = true;
+    this.doors.setColorAt(0, new THREE.Color('#6b4423'));
+    this.scene.add(this.shadows, this.decals, this.pools, this.bits, this.smoke, this.doors);
     for (const d of game.decals) this.addDecal(d);
     game.onDecal = (d) => this.addDecal(d);
 
@@ -391,7 +417,7 @@ export class Renderer3D {
     this.camX += (p.x - this.camX) * k;
     this.camY += (p.y - this.camY) * k;
     // __camZoom: a closer camera for testing and screenshots
-    const z = ZOOM[settings.zoom] * ((window as unknown as { __camZoom?: number }).__camZoom ?? 1);
+    const z = ZOOM[settings.zoom] * ((window as unknown as { __camZoom?: number }).__camZoom ?? 1) * (game.over ? Math.max(0.55, 1 - game.deathT * 0.13) : 1);
     const shake = settings.shake ? game.shake * 0.25 : 0;
     const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
     this.camera.position.set(this.camX + 13 * z + sx, 17 * z, this.camY + 13 * z + sy);
@@ -691,6 +717,37 @@ export class Renderer3D {
         // rust and broken glass
         b.add(new THREE.BoxGeometry(0.4, 0.02, 0.3).translate(0.3, flipped ? 0.83 : 0.655, 0.2).rotateY(rot).translate(cx, 0, cz), col('#6a3a1a'));
         if (burning) fires.push({ x: cx, y: cz, flame: true });
+        break;
+      }
+      case O.SLEIGH: {
+        // Santa's sleigh, nose-down in the grass, presents everywhere, smoke rising
+        blob(2.2);
+        const rot = h * Math.PI * 2;
+        const put = (g: THREE.BufferGeometry, c: string) => b.add(g.rotateZ(-0.16).rotateX(0.1).rotateY(rot).translate(cx, 0, cz), col(c, 0.05, x));
+        put(new THREE.BoxGeometry(1.6, 0.5, 0.92).translate(0, 0.55, 0), '#b01818');
+        put(new THREE.BoxGeometry(0.28, 0.75, 0.92).translate(0.86, 0.72, 0), '#b01818');
+        put(new THREE.BoxGeometry(0.3, 1.0, 0.92).translate(-0.78, 0.86, 0), '#9a1414');
+        put(new THREE.BoxGeometry(1.7, 0.07, 0.96).translate(0, 0.82, 0), '#d8b040');
+        put(new THREE.BoxGeometry(0.32, 0.07, 0.96).translate(-0.78, 1.38, 0), '#d8b040');
+        put(new THREE.BoxGeometry(0.55, 0.14, 0.8).translate(-0.42, 0.86, 0), '#5a0c0c');
+        for (const z of [-0.4, 0.4]) {
+          put(new THREE.BoxGeometry(2.1, 0.06, 0.07).translate(0.05, 0.08, z), '#d8b040');
+          put(new THREE.TorusGeometry(0.22, 0.035, 5, 8, Math.PI).rotateZ(-Math.PI / 2).translate(1.1, 0.3, z), '#d8b040');
+          for (const sx of [-0.6, 0, 0.6]) put(new THREE.BoxGeometry(0.05, 0.3, 0.05).translate(sx, 0.22, z), '#a8882a');
+        }
+        put(new THREE.SphereGeometry(0.38, 8, 6).scale(1, 0.8, 1).translate(0.15, 1.0, 0), '#6a4a2a');
+        const gifts = ['#c0392b', '#2e8a3a', '#2a5aa8', '#e0b020', '#8a2aa0', '#e8e4dc'];
+        for (let k = 0; k < 7; k++) {
+          const a = hash2(x, k, 70) * Math.PI * 2, d = 0.9 + hash2(k, y, 71) * 1.1, sz = 0.18 + hash2(x + k, y, 72) * 0.16;
+          const gx = cx + Math.cos(a) * d, gz = cz + Math.sin(a) * d;
+          const c = gifts[k % gifts.length];
+          b.add(new THREE.BoxGeometry(sz * 1.2, sz, sz).rotateY(a).translate(gx, sz / 2, gz), col(c));
+          b.add(new THREE.BoxGeometry(sz * 1.24, sz * 1.02, sz * 0.2).rotateY(a).translate(gx, sz / 2, gz), col(k % 2 ? '#f0d040' : '#f4f0e8'));
+        }
+        for (let k = 0; k < 3; k++) put(new THREE.BoxGeometry(0.26, 0.22, 0.26).translate(-0.3 + k * 0.28, 0.92, (k - 1) * 0.22), gifts[k + 2]);
+        // a snapped-off runner lying in the grass
+        b.add(new THREE.BoxGeometry(0.9, 0.06, 0.07).rotateY(rot + 0.9).translate(cx + Math.cos(rot) * 1.6, 0.04, cz + Math.sin(rot) * 1.6), col('#d8b040'));
+        fires.push({ x: cx - Math.cos(rot) * 0.5, y: cz - Math.sin(rot) * 0.5, flame: true });
         break;
       }
       case O.DEBRIS: {
@@ -1025,7 +1082,21 @@ export class Renderer3D {
     const id = w.bid[i];
     if (id < 0) return;
     const bm = this.bm.get(id);
-    if (bm) this.buildOpenings(w.buildings[id], bm);
+    if (bm) { this.buildOpenings(w.buildings[id], bm); this.rebuildFurniture(w.buildings[id], bm); }
+  }
+
+  /** furniture can be pushed around, so it is rebuilt when a tile in the house changes */
+  private rebuildFurniture(b: Building, bm: BMesh) {
+    const w = this.game.world;
+    if (bm.furniture) { bm.group.remove(bm.furniture); bm.furniture.geometry.dispose(); bm.furniture = null; }
+    const furn = new Batch();
+    for (let y = b.y; y < b.y + b.h; y++)
+      for (let x = b.x; x < b.x + b.w; x++) {
+        const o = w.obj[w.idx(x, y)];
+        if (o === O.CONTAINER || o === O.BED || o === O.TABLE) this.furnitureAt(furn, w, x, y, o);
+      }
+    const fm = furn.mesh(bm.faded ? this.mat.propFade : this.mat.prop);
+    if (fm) { fm.castShadow = true; fm.receiveShadow = true; bm.group.add(fm); bm.furniture = fm; }
   }
 
   /** cut open the house you are in, make houses in front of you see-through */
@@ -1279,10 +1350,20 @@ export class Renderer3D {
     weapon?: boolean; swing?: number; recoil?: boolean;
     hurt?: number; wounds?: { part: number; bandaged: boolean }[];
     hairStyle?: string; beard?: string; bag?: string | null; build?: [number, number, number]; crawl?: boolean;
+    attack?: { kind: SwingKind; u: number }; prone?: number; kneel?: number; climb?: number; eat?: boolean;
   }) {
     const flash = o.hit ?? 0;
     this.mBase.makeRotationY(-angle).setPosition(x, 0, y);
     if (o.build) this.mBase.multiply(this.mT.makeScale(o.build[0], o.build[1], o.build[2]));
+    // climbing over a sill: up, tucked and leaning forward
+    const cl = o.climb !== undefined ? Math.sin(o.climb * Math.PI) : 0;
+    const kneel = Math.max(o.kneel ?? 0, cl * 0.55);
+    if (kneel || cl) this.mBase.multiply(this.mT.makeTranslation(0, -0.45 * kneel + cl * 0.62, 0));
+    // falling flat on the face (or on the back when negative)
+    if (o.prone) {
+      this.mBase.multiply(this.mT.makeTranslation(0, Math.abs(o.prone) * 0.1, 0));
+      this.mBase.multiply(this.mT.makeRotationZ(-o.prone * Math.PI / 2 * 0.95));
+    }
     if (o.crawl && !o.fall) {
       // dragging itself along on its belly
       this.mBase.multiply(this.mT.makeTranslation(-0.7, 0.14 + Math.abs(Math.sin(o.phase)) * 0.02, 0));
@@ -1297,8 +1378,8 @@ export class Renderer3D {
     for (const side of [-1, 1]) {
       const ph = o.phase + (side < 0 ? 0 : Math.PI);
       const limp = side > 0 ? 1 - hurt * 0.6 : 1;
-      const swing = run * Math.sin(ph) * (o.zombie ? 0.38 : 0.55) * limp;
-      const knee = (run ? 0.1 + Math.max(0, -Math.cos(ph)) * (o.zombie ? 0.45 : 0.8) : 0.04) * limp + hurt * 0.12;
+      const swing = run * Math.sin(ph) * (o.zombie ? 0.38 : 0.55) * limp + kneel * (side < 0 ? 0.25 : 0.1);
+      const knee = (run ? 0.1 + Math.max(0, -Math.cos(ph)) * (o.zombie ? 0.45 : 0.8) : 0.04) * limp + hurt * 0.12 + kneel * (side < 0 ? 1.65 : 1.45);
       this.joint(this.mA, this.mBase, 0, 0.92 + bob - hurt * 0.03, side * 0.088, swing);
       this.put(rig, 'thigh', this.mA, o.pants, flash);
       this.woundsOn(rig, o.wounds, side < 0 ? 3 : 4, this.mA, 'leg');
@@ -1310,11 +1391,14 @@ export class Renderer3D {
     }
     this.joint(this.mA, this.mBase, 0, 0.97 + bob, 0, 0);
     this.put(rig, 'pelvis', this.mA, o.pants, flash);
-    // upper body leans forward from the hips; a swing twists it
+    // upper body leans forward from the hips; an attack twists it
     const sw = o.swing ?? 0;
-    this.joint(this.mTorso, this.mBase, 0, 0.98 + bob - hurt * 0.03, 0, -lean);
+    const pose = o.attack ? attackPose(o.attack.kind, o.attack.u) : null;
+    const eatBob = o.eat ? 0.75 + Math.sin(this.time * 6 + x) * 0.18 : 0;
+    this.joint(this.mTorso, this.mBase, 0, 0.98 + bob - hurt * 0.03, 0, -(lean + (pose ? pose[6] : 0) + cl * 0.7 + kneel * 0.15 + eatBob));
     if (hurt) this.mTorso.multiply(this.mT.makeRotationX(hurt * 0.12 + (run ? Math.sin(o.phase) * hurt * 0.08 : 0)));
-    if (sw) this.mTorso.multiply(this.mT.makeRotationY((sw - 0.5) * 0.9));
+    if (pose) this.mTorso.multiply(this.mT.makeRotationY(pose[0]));
+    else if (sw) this.mTorso.multiply(this.mT.makeRotationY((sw - 0.5) * 0.9));
     this.joint(this.mA, this.mTorso, 0, 0, 0, 0);
     this.put(rig, 'chest', this.mA, o.shirt, flash);
     this.woundsOn(rig, o.wounds, 0, this.mA, 'chest');
@@ -1349,8 +1433,17 @@ export class Renderer3D {
     }
     // arms
     for (const side of [-1, 1]) {
-      let upper: number, elbow: number;
-      if (o.zombie && o.crawl && !o.fall) {
+      let upper: number, elbow: number, rx = side * (o.zombie ? 0.05 : 0.1);
+      if (pose) {
+        upper = side > 0 ? pose[1] : pose[3];
+        elbow = side > 0 ? pose[2] : pose[4];
+        if (side > 0) rx = pose[5];
+      } else if (cl) {
+        upper = 1.1; elbow = 0.5; // hands on the sill
+      } else if (o.eat) {
+        upper = 0.8 + Math.sin(this.time * 7 + side * 2 + x) * 0.45;
+        elbow = 1.1 + Math.cos(this.time * 7 + side) * 0.3;
+      } else if (o.zombie && o.crawl && !o.fall) {
         upper = 2.75 + Math.sin(o.phase + (side < 0 ? 0 : Math.PI)) * 0.45;
         elbow = 0.35 + Math.max(0, Math.cos(o.phase + (side < 0 ? 0 : Math.PI))) * 0.5;
       } else if (o.zombie) {
@@ -1364,7 +1457,7 @@ export class Renderer3D {
         elbow = 0.2 + Math.max(0, upper) * 0.6;
         if (side < 0 && hurt > 0.3) { upper = 0.35; elbow = 1.6; } // clutching the side
       }
-      this.joint(this.mA, this.mTorso, 0, 0.455, side * 0.2, upper, side * (o.zombie ? 0.05 : 0.1));
+      this.joint(this.mA, this.mTorso, 0, 0.455, side * 0.2, upper, rx);
       if (side > 0 && o.oneArm) {
         this.put(rig, 'sleeve', this.mA, o.shirt, flash);
         continue;
@@ -1456,9 +1549,11 @@ export class Renderer3D {
         pool(z.x + Math.cos(z.angle) * 0.2, z.y + Math.sin(z.angle) * 0.2, Math.min(1.6, 0.4 + z.deadT * 0.35) * (settings.gore === 'extrem' ? 1.3 : 1), z.look);
         continue;
       }
+      const down = z.down && z.down > 0 ? Math.min(1, z.down / 0.55) : 0;
       this.person('z', z.x, z.y, z.angle, {
-        ...lk, phase: z.anim * (lk.crawl ? 2 : 3.2), moving: z.state !== 'idle', zombie: true, headless: z.headless, wounds: this.zombieWounds(z.look, z.hits ?? 0),
+        ...lk, phase: z.anim * (lk.crawl ? 2 : 3.2), moving: z.state !== 'idle' && !down && !z.eat, zombie: true, headless: z.headless, wounds: this.zombieWounds(z.look, z.hits ?? 0),
         hit: z.hitT > 0 ? 0.6 : 0, lunge: z.lunge > 0 ? Math.sin((z.lunge / 0.3) * Math.PI) * 0.35 : 0,
+        prone: down ? down * down * (3 - 2 * down) : 0, kneel: z.eat ? 1 : 0, eat: !!z.eat, crawl: lk.crawl && !down,
       });
       blobAt(z.x, z.y, 0.75);
     }
@@ -1471,12 +1566,33 @@ export class Renderer3D {
       }
     this.pools.count = pools;
     this.pools.instanceMatrix.needsUpdate = true;
+    // doors knocked flat into the room
+    const fd = game.fallenDoors;
+    this.doors.count = Math.min(fd.length, 40);
+    for (let k = 0; k < this.doors.count; k++) {
+      const d = fd[fd.length - 1 - k];
+      this.m4.makeRotationY(-d.a).scale(new THREE.Vector3(1.45, 0.07, 0.8)).setPosition(d.x + Math.cos(d.a) * 0.25, 0.04, d.y + Math.sin(d.a) * 0.25);
+      this.doors.setMatrixAt(k, this.m4);
+      this.doors.setColorAt(k, this.c3.set('#6b4423'));
+    }
+    this.doors.instanceMatrix.needsUpdate = true;
+    if (this.doors.instanceColor) this.doors.instanceColor.needsUpdate = true;
     if (this.pools.instanceColor) this.pools.instanceColor.needsUpdate = true;
     // the player, and the weapon in hand
     const wid = p.weapon ? p.weapon.id : '';
     if (this.showPlayer) {
-      const swing = p.swing > 0 && wid && ITEMS[wid].kind !== 'gun' ? p.swing / 0.25 : 0;
+      const melee = !(wid && ITEMS[wid].kind === 'gun');
+      const swing = 0;
+      const attack = p.swing > 0 && melee && p.swingKind ? { kind: p.swingKind, u: 1 - p.swing / (p.swingMax ?? 0.25) } : undefined;
+      let prone = 0, kneel = 0, fall = 0;
+      if (game.over) {
+        const t = game.deathT;
+        if (game.deathKind === 'zusammenbruch') { kneel = Math.min(1, t / 0.7); const k = Math.max(0, Math.min(1, (t - 0.7) / 0.6)); prone = k * k; }
+        else if (game.deathKind === 'umgerissen') { const k = Math.min(1, t / 0.45); fall = k * k; }
+        else { const k = Math.min(1, t / 0.6); prone = -k * k; }
+      }
       this.person('p', p.x, p.y, p.angle, {
+        attack, prone, kneel, fall, fallDir: game.deathDir, climb: game.climb ? Math.min(1, game.climb.t / game.climb.dur) : undefined,
         shirt: this.bloodied(character.shirt, p.hp), pants: this.bloodied(character.pants, p.hp + 25), skin: character.skin,
         hair: character.hair === 'glatze' ? 'bald' : character.hairColor, hairStyle: character.hair,
         beard: character.beard === 'vollbart' ? character.hairColor : undefined, bag: p.bag ? p.bag.id : null,

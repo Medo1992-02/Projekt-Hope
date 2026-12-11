@@ -635,6 +635,7 @@ export class Renderer {
           case O.BUSH: blob(cx, cy, 0.7, 0.42, 0); break;
           case O.ROCK: blob(cx, cy, 0.7, 0.45, 0); break;
           case O.CAR: box(x + 0.1, y + 0.15, x + 0.9, y + 0.85, 1); break;
+          case O.SLEIGH: box(x - 0.3, y + 0.1, x + 1.2, y + 0.9, 1.2); break;
           case O.WELL: box(x + 0.15, y + 0.15, x + 0.85, y + 0.85, 1.5); break;
           case O.CROSS: blob(cx, cy, 1.7, 0.12, 0); break;
           case O.FLOWERS: if (w.biome[w.idx(x, y)] === B.STEPPE) blob(cx, cy, 1, 0.35, 0); break;
@@ -1363,6 +1364,15 @@ export class Renderer {
         break;
       }
       case O.CAR: this.drawCar(w, x, y); break;
+      case O.SLEIGH: {
+        if (!this.q.castShadows) this.shadowAt(x + 0.5, y + 0.5, 50, 24, 0.3);
+        this.box(x - 0.3, y + 0.1, x + 1.2, y + 0.9, 0, 14, faces('#b01818'));
+        this.box(x - 0.3, y + 0.1, x + 0.05, y + 0.9, 14, 26, faces('#9a1414'));
+        this.box(x - 0.32, y + 0.08, x + 1.22, y + 0.92, 14, 16, faces('#d8b040'));
+        this.box(x + 0.4, y + 0.3, x + 0.7, y + 0.6, 16, 24, faces('#2e8a3a'));
+        this.box(x + 0.75, y + 0.35, x + 1.0, y + 0.65, 16, 22, faces('#2a5aa8'));
+        break;
+      }
       case O.WELL: {
         const stone = faces('#8c857a');
         this.shadowAt(x + 0.5, y + 0.5, 26, 13);

@@ -3,7 +3,7 @@
 import { Game, MsgKind, Target, WEATHER_ICON } from './game';
 import { icon } from './icons';
 import { play } from './audio';
-import { ITEMS, Item, CONTAINER_NAMES } from './items';
+import { ITEMS, Item, CONTAINER_NAMES, makeItem, addItem } from './items';
 import type { Input } from './input';
 /** what the UI needs from a view, 2D or 3D */
 export interface View { minimap: HTMLCanvasElement }
@@ -24,6 +24,11 @@ function fmtKg(v: number) {
   return v.toFixed(1).replace('.', ',');
 }
 
+const MOD_KEY = 'projekt-hope-mod';
+function modsUnlocked() {
+  try { return localStorage.getItem(MOD_KEY) === '1'; } catch { return false; }
+}
+
 const TOAST_IC: Record<MsgKind, string> = { info: 'info', good: 'ok', warn: 'warnung', bad: 'blut' };
 
 export class UI {
@@ -32,6 +37,7 @@ export class UI {
   private target: Target | null = null;
   private miniT = 0;
   private lastInvKey = '';
+  private mapTeleport = false;
   private invCat: 'alle' | 'essen' | 'medizin' | 'waffen' | 'sonst' = 'alle';
   private selected: Item | null = null;
   private hotKey = '';
@@ -132,7 +138,7 @@ export class UI {
         inp.press('reload');
       }
     }
-    if (inp.consume('barricade') && this.target?.barricade) g.barricade(this.target);
+    if (inp.consume('barricade') && this.target?.alt) g.altAction(this.target);
     // the loot window closes when you walk away
     if (this.panel === 'loot' && this.loot) {
       const p = g.player;
@@ -218,12 +224,20 @@ export class UI {
         hint.hidden = false;
         if (g.busy) hint.innerHTML = `🔨 ${g.busy.label}`;
         else hint.innerHTML = touch
-          ? `${icon('hand')} ${t!.label}${t!.barricade ? ` <span class="sep">|</span> ${icon('hammer')} ${t!.barricade}` : ''}`
+          ? `${icon('hand')} ${t!.label}${t!.barricade ? ` <span class="sep">|</span> ${icon(t!.alt === 'force' ? 'brechstange' : t!.alt === 'push' ? 'hand' : 'hammer')} ${t!.barricade}` : ''}`
           : `<kbd>E</kbd> ${t!.label}${t!.barricade ? ` <span class="sep">|</span> <kbd>B</kbd> ${t!.barricade}` : ''}`;
       }
     }
     $('#b-action').classList.toggle('ready', !!t);
     $('#b-barricade').hidden = !t?.barricade;
+    if (t?.alt) {
+      const bb = $('#b-barricade');
+      if (bb.dataset.alt !== t.alt) {
+        bb.dataset.alt = t.alt;
+        const [ic, lab] = t.alt === 'force' ? ['brechstange', 'Aufbrechen'] : t.alt === 'push' ? ['hand', 'Schieben'] : ['hammer', 'Bretter'];
+        bb.innerHTML = `<i>${icon(ic)}</i><small>${lab}</small>`;
+      }
+    }
     $('#touch').classList.toggle('show', touch);
 
     // minimap ~5x per second
@@ -368,6 +382,16 @@ export class UI {
       g.fillStyle = st.kind === 'stadt' ? '#ffe9a8' : '#fff';
       g.fillText(label, x, y + 4 * dpr);
     }
+    if (w.sleigh) {
+      const x = w.sleigh.x * s, y = w.sleigh.y * s;
+      g.fillStyle = '#c0392b'; g.strokeStyle = '#f0d040'; g.lineWidth = 2 * dpr;
+      g.beginPath(); g.arc(x, y, 6 * dpr, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = 'rgba(0,0,0,0.55)';
+      const tw = g.measureText('Absturz?').width;
+      g.fillRect(x - tw / 2 - 4 * dpr, y + 8 * dpr, tw + 8 * dpr, 16 * dpr);
+      g.fillStyle = '#ffd0c8';
+      g.fillText('Absturz?', x, y + 20 * dpr);
+    }
     const p = this.game.player;
     const blink = Math.floor(performance.now() / 400) % 2;
     g.fillStyle = blink ? '#ff4040' : '#ffdd55';
@@ -419,6 +443,12 @@ export class UI {
     const c = document.createElement('canvas');
     c.id = 'map-canvas';
     wrap.append(c);
+    c.onclick = (e) => {
+      if (!this.mapTeleport) return;
+      const r = c.getBoundingClientRect();
+      const W = this.game.world.W;
+      if (this.game.teleport(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * W)) { this.toast('Teleportiert.', 'good'); this.closePanel(); }
+    };
     const legend = el('div', 'legend', '<span class="dot me"></span> Du &nbsp; <span class="dot town"></span> Stadt &nbsp; <span class="dot vil"></span> Dorf &nbsp; · Spiel pausiert');
     const body = el('div');
     body.append(wrap, legend);
@@ -457,8 +487,19 @@ export class UI {
         btn('Weiterspielen', 'Zurück auf die Insel', () => this.closePanel(), true);
         btn('Einstellungen', 'Bild, Nächte, Handy-Steuerung', () => show('settings'));
         btn('Anleitung', 'Steuerung und Tipps', () => show('help'));
+        if (modsUnlocked()) btn('Mod-Menü', 'Nur für dich: Cheats und alle Gegenstände', () => this.openMods());
         btn('Speichern & Hauptmenü', 'Dein Spiel wird gespeichert', () => { g.save(); this.closePanel(); this.onQuit(); });
-        content.append(info, list, el('p', 'help', `Dein Spiel wird alle 30 Sekunden automatisch gespeichert. · Version ${VERSION}`));
+        const ver = el('p', 'help', `Dein Spiel wird alle 30 Sekunden automatisch gespeichert. · Version ${VERSION}`);
+        let taps = 0;
+        ver.onclick = () => {
+          if (++taps < 5) return;
+          taps = 0;
+          const on = !modsUnlocked();
+          try { localStorage.setItem(MOD_KEY, on ? '1' : '0'); } catch { /* storage blocked */ }
+          this.toast(on ? 'Mod-Menü freigeschaltet!' : 'Mod-Menü versteckt.', on ? 'good' : 'info');
+          show('menu');
+        };
+        content.append(info, list, ver);
       }
     };
     for (const [t, label] of [['menu', 'Pause'], ['settings', 'Einstellungen'], ['help', 'Anleitung']] as const) {
@@ -473,6 +514,68 @@ export class UI {
     this.showPanel('⏸ Pause', body);
   }
 
+  /** the hidden mod menu: cheats, time, weather, teleports and every item */
+  private openMods() {
+    this.panel = 'pause';
+    const g = this.game;
+    const body = el('div', 'mods');
+    const sec = (title: string) => { body.append(el('h3', 'mods-h', title)); const row = el('div', 'mods-row'); body.append(row); return row; };
+    const toggles = sec('Schalter');
+    const tog = (label: string, get: () => boolean, set: (v: boolean) => void) => {
+      const b = el('button', 'mod-tog' + (get() ? ' on' : ''), label) as HTMLButtonElement;
+      b.type = 'button';
+      b.onclick = () => { set(!get()); b.classList.toggle('on', get()); };
+      toggles.append(b);
+    };
+    tog('Unsterblich', () => g.mods.god, (v) => { g.mods.god = v; });
+    tog('Unendlich Munition', () => g.mods.ammo, (v) => { g.mods.ammo = v; });
+    tog('Kein Hunger & Durst', () => g.mods.needs, (v) => { g.mods.needs = v; });
+    tog('Unsichtbar', () => g.mods.invisible, (v) => { g.mods.invisible = v; });
+    tog('Superschnell', () => g.mods.fast, (v) => { g.mods.fast = v; });
+    tog('Karte: Tippen = Teleport', () => this.mapTeleport, (v) => { this.mapTeleport = v; });
+    const acts = sec('Aktionen');
+    const act = (label: string, fn: () => void) => {
+      const b = el('button', 'btn small', label) as HTMLButtonElement;
+      b.type = 'button';
+      b.onclick = fn;
+      acts.append(b);
+    };
+    act('Voll heilen', () => g.modHeal());
+    act('Zombies in der Nähe töten', () => g.modKillNear());
+    act('Horde rufen', () => g.modHorde());
+    act('Zum Schlitten', () => { if (g.world.sleigh && g.teleport(g.world.sleigh.x + 2, g.world.sleigh.y)) this.closePanel(); });
+    act('Zum Startpunkt', () => { if (g.teleport(g.world.start.x, g.world.start.y)) this.closePanel(); });
+    act('Karte öffnen', () => this.openMap());
+    const time = sec('Zeit & Wetter');
+    const tact = (label: string, fn: () => void) => { const b = el('button', 'btn small', label) as HTMLButtonElement; b.type = 'button'; b.onclick = () => { fn(); this.toast(label, 'info'); }; time.append(b); };
+    tact('Morgen 8:00', () => g.setHour(8));
+    tact('Mittag 13:00', () => g.setHour(13));
+    tact('Abend 19:00', () => g.setHour(19));
+    tact('Nacht 23:00', () => g.setHour(23));
+    tact('Sonne', () => g.setWeather('klar'));
+    tact('Regen', () => g.setWeather('regen'));
+    tact('Nebel', () => g.setWeather('nebel'));
+    const items = sec('Gegenstände (antippen = bekommen)');
+    items.classList.add('grid');
+    for (const id of Object.keys(ITEMS)) {
+      const d = ITEMS[id];
+      const t = el('button', 'tile') as HTMLButtonElement;
+      t.type = 'button';
+      t.title = d.name;
+      t.innerHTML = icon(id);
+      t.onclick = () => {
+        const it = makeItem(id, d.kind === 'ammo' ? 24 : d.id === 'bretter' ? 5 : d.id === 'naegel' ? 20 : 1);
+        if (it.loaded !== undefined) it.loaded = d.magazine;
+        addItem(g.player.inv, it);
+        g.onInvChange();
+        this.toast(`${d.name} erhalten.`, 'good');
+      };
+      items.append(t);
+    }
+    $('#panel').className = 'panel wide';
+    this.showPanel('Mod-Menü', body);
+  }
+
   private useLabel(it: Item) {
     const d = ITEMS[it.id];
     const p = this.game.player;
@@ -483,6 +586,7 @@ export class UI {
       case 'melee': case 'gun': return p.weapon === it ? 'Wegstecken' : 'Ausrüsten';
       case 'ammo': return 'Nachladen';
       case 'bag': return p.bag === it ? 'Abnehmen' : 'Anlegen';
+      case 'tool': return it.id === 'geschenk' ? 'Auspacken' : '';
       default: return '';
     }
   }

@@ -62,6 +62,9 @@ export const ITEMS: Record<string, ItemDef> = {
   energieriegel: { id: 'energieriegel', name: 'Müsliriegel', icon: '🍫', kind: 'food', weight: 0.05, hunger: 12 },
   antibiotika: { id: 'antibiotika', name: 'Antibiotika', icon: '💊', kind: 'med', weight: 0.1, stack: true, desc: 'Bremst eine Infektion um einen halben Tag' },
   naehzeug: { id: 'naehzeug', name: 'Nähzeug', icon: '🧵', kind: 'med', weight: 0.1, stopsBleeding: true, heal: 20, desc: 'Näht eine Wunde: stoppt Blutung, heilt mehr' },
+  lebkuchen: { id: 'lebkuchen', name: 'Lebkuchen', icon: '🍪', kind: 'food', weight: 0.1, hunger: 18 },
+  gluehwein: { id: 'gluehwein', name: 'Glühwein', icon: '🍷', kind: 'drink', weight: 0.7, thirst: 22, hunger: 4 },
+  geschenk: { id: 'geschenk', name: 'Geschenk', icon: '🎁', kind: 'tool', weight: 0.4, desc: 'Was wohl drin ist? Benutzen zum Auspacken.' },
   taschenlampe: { id: 'taschenlampe', name: 'Taschenlampe', icon: '🔦', kind: 'light', weight: 0.3, desc: 'Nachts siehst du weiter' },
 };
 
@@ -99,7 +102,7 @@ export function addItem(list: Item[], it: Item) {
 
 export type ContainerType =
   | 'kuehlschrank' | 'schrank' | 'kommode' | 'regal_essen' | 'regal_medizin' | 'waffenschrank'
-  | 'werkbank' | 'kiste' | 'theke' | 'altar' | 'auto' | 'leiche';
+  | 'werkbank' | 'kiste' | 'theke' | 'altar' | 'auto' | 'leiche' | 'schlitten';
 
 export const CONTAINER_NAMES: Record<ContainerType, string> = {
   kuehlschrank: 'Kühlschrank',
@@ -114,6 +117,7 @@ export const CONTAINER_NAMES: Record<ContainerType, string> = {
   altar: 'Opferstock',
   auto: 'Autowrack',
   leiche: 'Leiche',
+  schlitten: 'Abgestürzter Schlitten',
 };
 
 type Loot = [id: string, weight: number, min?: number, max?: number];
@@ -130,6 +134,7 @@ const LOOT: Record<ContainerType, { rolls: [number, number]; table: Loot[] }> = 
   theke: { rolls: [0, 2], table: [['kwas', 2], ['saft', 1], ['wasser', 1], ['chips', 2], ['wurst', 1], ['plastiktuete', 2], ['mun9', 0.5, 2, 6], ['schlaeger', 0.6]] },
   altar: { rolls: [0, 2], table: [['schokolade', 1], ['verband', 1], ['wasser', 1], ['rucksack', 0.3]] },
   leiche: { rolls: [0, 2], table: [['verband', 3], ['wasser', 1], ['energieriegel', 1], ['mun9', 1, 2, 8], ['messer', 1], ['taschenlampe', 1], ['schmerzmittel', 1], ['antibiotika', 0.4], ['sporttasche', 0.5], ['rucksack', 0.6], ['wanderrucksack', 0.2], ['machete', 0.3], ['pistole', 0.25]] },
+  schlitten: { rolls: [6, 9], table: [['geschenk', 5], ['lebkuchen', 3, 1, 3], ['gluehwein', 2], ['axt', 1], ['machete', 1], ['flinte', 0.8], ['schrot', 1.5, 4, 10], ['pistole', 1], ['mun9', 1.5, 8, 20], ['erstehilfe', 1], ['naehzeug', 1], ['antibiotika', 1], ['wanderrucksack', 0.8], ['taschenlampe', 1], ['schokolade', 2, 1, 3]] },
   auto: { rolls: [0, 2], table: [['wasser', 1.5], ['chips', 1], ['energieriegel', 1], ['verband', 2], ['taschenlampe', 1], ['sporttasche', 1.2], ['plastiktuete', 1], ['wanderrucksack', 0.3], ['brechstange', 0.6], ['mun9', 0.3, 2, 6]] },
 };
 

@@ -172,6 +172,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
   pointer-events: none; transition: opacity 1.2s ease; text-align: center;
 }
 .intro-gate b { font: 400 clamp(46px, 11vh, 96px) / 1 'Bebas Neue', Impact, sans-serif; letter-spacing: 8px; color: #7a0c0c; text-shadow: 0 0 24px rgba(160, 10, 10, 0.5); }
+.intro-gate em { font: italic 400 15px Georgia, serif; color: #c8d4e8; letter-spacing: 2px; opacity: 0.85; }
 .intro-gate span { font: 700 14px system-ui, sans-serif; letter-spacing: 4px; text-transform: uppercase; color: #e8dcc8; animation: blink 1.6s infinite; }
 .intro-gate small { font: 12px system-ui, sans-serif; color: rgba(232, 220, 200, 0.45); letter-spacing: 1px; }
 .intro-gate.gone { opacity: 0; }
@@ -542,3 +543,14 @@ body.touch-ui #toasts { width: auto; max-width: calc(100vw - 2 * 200px - var(--s
   .char-preview { width: 96px; height: 160px; }
   .swatch { width: 28px; height: 28px; }
 }
+
+/* ---------- mod menu ---------- */
+.mods-h { font: 700 11px system-ui, sans-serif; text-transform: uppercase; letter-spacing: 1.5px; opacity: 0.6; margin: 12px 0 6px; }
+.mods-h:first-child { margin-top: 0; }
+.mods-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.mods-row.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 6px; }
+.mod-tog {
+  padding: 7px 12px; border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.05);
+  color: inherit; font: 600 13px system-ui, sans-serif; cursor: pointer;
+}
+.mod-tog.on { background: linear-gradient(180deg, #e0a43a, #b87a1a); color: #1a1408; border-color: var(--amber-hi); }

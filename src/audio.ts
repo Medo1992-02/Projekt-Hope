@@ -7,7 +7,7 @@ type Sound =
   | 'step' | 'swing' | 'hit' | 'gore' | 'shot' | 'shotgun' | 'reload' | 'door' | 'glass' | 'hammer' | 'bang'
   | 'groan' | 'growl' | 'hurt' | 'eat' | 'drink' | 'pickup' | 'click' | 'death' | 'smash'
   | 'step_gras' | 'step_holz' | 'step_wasser' | 'whoosh' | 'headpop' | 'thud' | 'boom' | 'scream' | 'gurgle'
-  | 'intro' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
+  | 'intro' | 'climb' | 'push' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
 
 const VOLUME = { aus: 0, leise: 0.35, normal: 0.7, laut: 1 };
 
@@ -177,10 +177,27 @@ export function play(name: Sound, dist = 0, pan = 0) {
         }
       };
       bell(0.6); bell(3.6);
+      // faint sleigh bells somewhere in the dark
+      for (let k = 0; k < 14; k++) {
+        const at = t + 1.6 + k * 0.13 + (k % 2) * 0.03;
+        for (const f of [2637, 3520, 4186]) {
+          const o = ctx.createOscillator(); const g = ctx.createGain();
+          o.type = 'triangle'; o.frequency.value = f * (1 + (k % 3) * 0.01);
+          g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.022 * (1 - k / 16), at + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.22);
+          o.connect(g).connect(out); o.start(at); o.stop(at + 0.25);
+        }
+      }
       const s = noise(6); const f = filtered('bandpass', 500, 0.6); const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 2); g.gain.exponentialRampToValueAtTime(0.0001, t + 6);
       s.connect(f).connect(g).connect(out);
       break;
+    }
+    case 'climb': burst(0.25, 0.2, 'bandpass', 1500, out, 1.2, 0.05); setTimeout(() => { if (ctx) burst(0.2, 0.18, 'bandpass', 900, out, 1.5, 0.03); }, 350); break;
+    case 'push': {
+      const s = noise(0.75); const f = filtered('bandpass', 260, 3); const g = ctx.createGain();
+      f.frequency.setValueAtTime(220, ctx.currentTime); f.frequency.linearRampToValueAtTime(320, ctx.currentTime + 0.7);
+      env(g, 0.5, 0.08, 0.65); s.connect(f).connect(g).connect(out);
+      tone('sawtooth', 70, 60, 0.7, 0.06, out); break;
     }
     case 'thud': tone('sine', 85, 35, 0.4, 0.8, out); burst(0.25, 0.4, 'lowpass', 400, out); break;
     case 'boom': {
