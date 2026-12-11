@@ -337,3 +337,205 @@ export function graffitiTexture(text: string) {
   t.colorSpace = THREE.SRGBColorSpace;
   return { tex: t, aspect: w / 80 };
 }
+
+// ------------------------------------------------------------------ PS2-style people (painted textures, grey so they can be tinted)
+// Lathe and sphere uv: u runs around the body. The front (+x) of a lathe is u = 0.25, of a sphere u = 0.5.
+
+function shadeBands(g: CanvasRenderingContext2D, w: number, h: number, front: number, strength: number) {
+  // darker towards the sides and back, like light coming from the front
+  for (let x = 0; x < w; x++) {
+    const u = x / w;
+    const d = Math.min(Math.abs(u - front), 1 - Math.abs(u - front));
+    g.fillStyle = `rgba(0,0,0,${Math.min(0.5, d * strength)})`;
+    g.fillRect(x, 0, 1, h);
+  }
+}
+
+/** a T-shirt: crew neck, folds, side seams, hem; torn and bloody for zombies */
+export function shirtTexture(zombie: boolean) {
+  return canvasTex(128, 128, (g) => {
+    const r = rnd(zombie ? 61 : 62);
+    g.fillStyle = '#e2e2e2';
+    g.fillRect(0, 0, 128, 128);
+    // knit
+    for (let k = 0; k < 900; k++) { g.fillStyle = `rgba(0,0,0,${r() * 0.07})`; g.fillRect(r() * 128, r() * 128, 1, 1); }
+    // folds pulled from the armpits and around the belly
+    g.strokeStyle = 'rgba(0,0,0,0.16)';
+    g.lineWidth = 3;
+    for (const cx of [32, 96]) for (let k = 0; k < 4; k++) {
+      g.beginPath(); g.moveTo(cx - 14 + k * 8, 40 + r() * 10); g.quadraticCurveTo(cx - 6 + k * 6, 80, cx - 10 + k * 7 + r() * 6, 120); g.stroke();
+    }
+    g.strokeStyle = 'rgba(255,255,255,0.18)';
+    g.lineWidth = 2;
+    for (let k = 0; k < 5; k++) { g.beginPath(); g.moveTo(20 + k * 6, 55 + k * 9); g.quadraticCurveTo(32, 60 + k * 9, 44 - k * 2, 56 + k * 10); g.stroke(); }
+    shadeBands(g, 128, 128, 0.25, 0.9);
+    // side seams
+    g.fillStyle = 'rgba(0,0,0,0.3)';
+    g.fillRect(0, 0, 2, 128); g.fillRect(63, 0, 2, 128);
+    // crew neck: deeper at the front
+    g.fillStyle = '#c8c8c8';
+    g.fillRect(0, 0, 128, 5);
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    g.beginPath(); g.ellipse(32, 0, 16, 9, 0, 0, Math.PI); g.fill();
+    g.fillStyle = '#d4d4d4';
+    g.beginPath(); g.ellipse(32, 0, 13, 6, 0, 0, Math.PI); g.fill();
+    // hem
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    g.fillRect(0, 122, 128, 2);
+    if (zombie) {
+      for (let k = 0; k < 9; k++) {
+        g.fillStyle = `rgba(${80 + r() * 60},4,4,${0.65 + r() * 0.3})`;
+        g.beginPath(); g.ellipse(r() * 128, 20 + r() * 108, 4 + r() * 12, 3 + r() * 9, r() * 3, 0, Math.PI * 2); g.fill();
+      }
+      // tears with skin showing through
+      for (let k = 0; k < 5; k++) {
+        const x = r() * 120, y = 30 + r() * 90;
+        g.fillStyle = '#7a8a68';
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + 6 + r() * 6, y + 2); g.lineTo(x + 3, y + 8 + r() * 6); g.closePath(); g.fill();
+      }
+      g.fillStyle = 'rgba(70,55,35,0.35)';
+      g.fillRect(0, 100, 128, 28);
+    }
+  });
+}
+
+/** denim: twill lines, faded front, orange seams, worn knees */
+export function jeansTexture(zombie: boolean, waist = false) {
+  return canvasTex(128, 128, (g) => {
+    const r = rnd(zombie ? 71 : 72);
+    g.fillStyle = '#c4c4c4';
+    g.fillRect(0, 0, 128, 128);
+    g.strokeStyle = 'rgba(0,0,0,0.1)';
+    g.lineWidth = 1;
+    for (let k = -128; k < 128; k += 3) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 128, 128); g.stroke(); }
+    for (let k = 0; k < 700; k++) { g.fillStyle = `rgba(255,255,255,${r() * 0.12})`; g.fillRect(r() * 128, r() * 128, 1, 2); }
+    // faded front of the leg
+    const fade = g.createRadialGradient(32, waist ? 90 : 50, 4, 32, waist ? 90 : 50, 40);
+    fade.addColorStop(0, 'rgba(255,255,255,0.35)');
+    fade.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = fade;
+    g.fillRect(0, 0, 128, 128);
+    shadeBands(g, 128, 128, 0.25, 0.8);
+    // side seams with orange stitching
+    for (const x of [1, 64]) {
+      g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(x - 1, 0, 3, 128);
+      g.fillStyle = 'rgba(214,140,60,0.8)';
+      for (let y = 0; y < 128; y += 5) g.fillRect(x + 2, y, 1, 3);
+    }
+    if (waist) {
+      // waistband, belt loops, fly and pocket openings
+      g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(0, 22, 128, 2);
+      g.fillStyle = 'rgba(214,140,60,0.8)'; for (let x = 0; x < 128; x += 5) g.fillRect(x, 19, 3, 1);
+      g.fillStyle = 'rgba(0,0,0,0.35)';
+      for (const x of [14, 50, 80, 112]) g.fillRect(x, 4, 4, 18);
+      g.fillRect(31, 24, 2, 40);
+      g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(14, 26); g.quadraticCurveTo(20, 44, 6, 52); g.moveTo(50, 26); g.quadraticCurveTo(44, 44, 58, 52); g.stroke();
+      g.fillStyle = '#b08a3a'; g.fillRect(29, 8, 6, 8);
+    } else {
+      // worn, lighter knees
+      g.fillStyle = 'rgba(255,255,255,0.22)';
+      g.beginPath(); g.ellipse(32, 64, 14, 10, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 1;
+      for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(22 + k * 3, 60 + r() * 4); g.lineTo(26 + k * 3, 61 + r() * 4); g.stroke(); }
+      g.fillStyle = 'rgba(0,0,0,0.2)'; g.fillRect(0, 124, 128, 4);
+    }
+    if (zombie) {
+      for (let k = 0; k < 6; k++) { g.fillStyle = `rgba(${70 + r() * 50},4,4,${0.5 + r() * 0.3})`; g.beginPath(); g.ellipse(r() * 128, r() * 128, 4 + r() * 10, 3 + r() * 8, 0, 0, Math.PI * 2); g.fill(); }
+      g.fillStyle = 'rgba(80,60,35,0.35)'; g.fillRect(0, 90, 128, 38);
+    }
+  });
+}
+
+/** bare skin for arms and neck: soft muscle shading */
+export function skinTexture(zombie: boolean) {
+  return canvasTex(64, 64, (g) => {
+    const r = rnd(zombie ? 81 : 82);
+    g.fillStyle = '#f2f2f2';
+    g.fillRect(0, 0, 64, 64);
+    shadeBands(g, 64, 64, 0.25, 0.55);
+    const hi = g.createLinearGradient(0, 0, 0, 64);
+    hi.addColorStop(0, 'rgba(255,255,255,0.15)');
+    hi.addColorStop(1, 'rgba(0,0,0,0.12)');
+    g.fillStyle = hi;
+    g.fillRect(0, 0, 64, 64);
+    for (let k = 0; k < 80; k++) { g.fillStyle = `rgba(120,70,50,${r() * 0.06})`; g.fillRect(r() * 64, r() * 64, 2, 2); }
+    if (zombie) {
+      for (let k = 0; k < 30; k++) { g.fillStyle = `rgba(${50 + r() * 40},${40 + r() * 30},${55},${r() * 0.3})`; g.beginPath(); g.arc(r() * 64, r() * 64, 1 + r() * 4, 0, Math.PI * 2); g.fill(); }
+      g.strokeStyle = 'rgba(70,40,90,0.4)';
+      for (let k = 0; k < 4; k++) { g.beginPath(); g.moveTo(r() * 64, 0); g.bezierCurveTo(r() * 64, 20, r() * 64, 40, r() * 64, 64); g.stroke(); }
+      g.fillStyle = 'rgba(110,8,8,0.8)';
+      g.beginPath(); g.ellipse(20, 40, 6, 3, 0.5, 0, Math.PI * 2); g.fill();
+    }
+  });
+}
+
+/** a painted face around the head: shaded eyes, brows, nose, lips, stubble and ears */
+export function headTexture(zombie: boolean) {
+  return canvasTex(256, 128, (g) => {
+    const r = rnd(zombie ? 91 : 92);
+    g.fillStyle = zombie ? '#e8eedc' : '#f4ece6';
+    g.fillRect(0, 0, 256, 128);
+    // light from the front: the face (u = 0.5) brightest, back of the head darker
+    shadeBands(g, 256, 128, 0.5, 0.6);
+    const cx = 128;
+    // cheek and temple shading
+    g.fillStyle = 'rgba(120,70,60,0.12)';
+    g.beginPath(); g.ellipse(cx - 22, 70, 10, 14, 0, 0, Math.PI * 2); g.ellipse(cx + 22, 70, 10, 14, 0, 0, Math.PI * 2); g.fill();
+    // ears on the sides
+    for (const ex of [64, 192]) {
+      g.fillStyle = 'rgba(160,90,80,0.45)';
+      g.beginPath(); g.ellipse(ex, 60, 6, 12, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(90,40,35,0.5)'; g.lineWidth = 1.5;
+      g.beginPath(); g.ellipse(ex, 60, 3.5, 8, 0, -1.4, 1.4); g.stroke();
+    }
+    // brow ridge shadow and eyebrows
+    g.fillStyle = 'rgba(60,35,30,0.28)';
+    g.fillRect(cx - 24, 50, 48, 9);
+    g.fillStyle = zombie ? 'rgba(40,35,30,0.6)' : 'rgba(60,40,28,0.9)';
+    g.save(); g.translate(cx - 12, 49); g.rotate(0.08); g.fillRect(-10, -2, 19, 4); g.restore();
+    g.save(); g.translate(cx + 12, 49); g.rotate(-0.08); g.fillRect(-9, -2, 19, 4); g.restore();
+    // eyes
+    for (const s of [-1, 1]) {
+      const ex = cx + s * 11, ey = 58;
+      if (zombie) {
+        g.fillStyle = 'rgba(30,22,20,0.85)'; g.beginPath(); g.ellipse(ex, ey, 7, 5, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#e8e4b0'; g.beginPath(); g.ellipse(ex, ey, 4, 2.6, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = 'rgba(120,20,20,0.6)'; g.fillRect(ex - 4, ey, 8, 1);
+      } else {
+        g.fillStyle = 'rgba(80,50,40,0.35)'; g.beginPath(); g.ellipse(ex, ey + 1, 7, 4.5, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#f2efe8'; g.beginPath(); g.ellipse(ex, ey, 5.5, 2.8, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#5a3e26'; g.beginPath(); g.arc(ex + s * 0.5, ey, 2.4, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#111'; g.beginPath(); g.arc(ex + s * 0.5, ey, 1.1, 0, Math.PI * 2); g.fill();
+        g.fillStyle = 'rgba(40,25,20,0.8)'; g.fillRect(ex - 6, ey - 3.5, 12, 1.5); // upper lid
+      }
+    }
+    // nose: light bridge, shadowed side, nostrils
+    g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(cx - 1.5, 58, 3, 14);
+    g.fillStyle = 'rgba(110,60,50,0.35)'; g.fillRect(cx + 2, 60, 3, 13);
+    g.fillStyle = 'rgba(70,35,30,0.6)'; g.beginPath(); g.ellipse(cx - 3, 74, 2, 1.2, 0, 0, Math.PI * 2); g.ellipse(cx + 3, 74, 2, 1.2, 0, 0, Math.PI * 2); g.fill();
+    // mouth
+    if (zombie) {
+      g.fillStyle = '#250404'; g.beginPath(); g.ellipse(cx, 85, 9, 5, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#d6cc9c'; for (let k = 0; k < 6; k++) if (k !== 2) g.fillRect(cx - 8 + k * 3, 81, 2, 3);
+      g.fillStyle = 'rgba(130,8,8,0.9)'; g.fillRect(cx - 5, 89, 2, 14); g.fillRect(cx + 4, 89, 1.5, 9);
+      g.beginPath(); g.ellipse(cx + 26, 46, 7, 4, 0.5, 0, Math.PI * 2); g.fill();
+    } else {
+      g.fillStyle = 'rgba(150,75,65,0.75)'; g.fillRect(cx - 7, 83, 14, 2.5);
+      g.fillStyle = 'rgba(110,50,45,0.8)'; g.fillRect(cx - 6, 85.5, 12, 2);
+      g.fillStyle = 'rgba(80,40,35,0.4)'; g.fillRect(cx - 8, 85, 16, 1);
+    }
+    // stubble on jaw, chin and upper lip
+    for (let k = 0; k < 700; k++) {
+      const a = r() * Math.PI, rr = 20 + r() * 14;
+      const x = cx + Math.cos(a) * rr * (r() < 0.5 ? -1 : 1) * 0.9, y = 76 + Math.sin(a) * rr * 0.9;
+      if (y > 120) continue;
+      g.fillStyle = `rgba(40,30,25,${r() * 0.28})`;
+      g.fillRect(x, y, 1, 1);
+    }
+    for (let k = 0; k < 120; k++) { g.fillStyle = `rgba(40,30,25,${r() * 0.25})`; g.fillRect(cx - 9 + r() * 18, 78 + r() * 4, 1, 1); }
+    if (zombie) {
+      for (let k = 0; k < 40; k++) { g.fillStyle = `rgba(60,70,40,${r() * 0.2})`; g.beginPath(); g.arc(r() * 256, r() * 128, 2 + r() * 5, 0, Math.PI * 2); g.fill(); }
+    }
+  });
+}
