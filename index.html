@@ -23,37 +23,49 @@
 
   <!-- HUD -->
   <div id="hud" hidden>
-    <div class="stats">
-      <div class="stat"><span>❤️</span><div class="bar"><i id="bar-hp" class="hp"></i></div></div>
-      <div class="stat"><span>🍞</span><div class="bar"><i id="bar-hunger" class="food"></i></div></div>
-      <div class="stat"><span>💧</span><div class="bar"><i id="bar-thirst" class="water"></i></div></div>
-      <div class="stat"><span>⚡</span><div class="bar"><i id="bar-energy" class="energy"></i></div></div>
+    <div class="status">
+      <div class="vitals">
+        <div class="ring hp" id="r-hp" title="Gesundheit"><i>❤️</i></div>
+        <div class="ring food" id="r-food" title="Hunger"><i>🍞</i></div>
+        <div class="ring water" id="r-water" title="Durst"><i>💧</i></div>
+        <div class="ring energy" id="r-energy" title="Energie"><i>⚡</i></div>
+      </div>
       <div id="moodles"></div>
     </div>
     <div class="topright">
-      <div class="clockbox"><div id="clock">Tag 1 · 08:00</div><div id="place"></div><div id="kills"></div></div>
-      <canvas id="minimap" width="120" height="120"></canvas>
+      <div class="clockbox">
+        <div class="clock-row"><span id="weather-ic">☀️</span><b id="clock-time">08:00</b></div>
+        <div class="clock-sub"><span id="clock-day">Tag 1</span> · <span id="place"></span></div>
+      </div>
+      <div class="mini-wrap">
+        <canvas id="minimap" width="160" height="160"></canvas>
+        <span class="compass">N</span>
+        <span id="kills" class="kills-badge"></span>
+      </div>
     </div>
     <div id="fps" hidden></div>
     <div id="toasts"></div>
     <div id="hint" hidden></div>
-    <button id="weapon" class="weapon"></button>
+    <div class="bottom-bar">
+      <button id="weapon" class="weapon" type="button"></button>
+      <div id="hotbar" class="hotbar"></div>
+    </div>
   </div>
 
   <!-- touch controls -->
   <div id="touch" hidden>
     <div class="tbtns-top">
-      <button id="b-pause" class="tb small">⏸</button>
-      <button id="b-map" class="tb small">🗺️</button>
-      <button id="b-inv" class="tb small">🎒</button>
+      <button id="b-pause" class="tb small" aria-label="Pause">⏸</button>
+      <button id="b-map" class="tb small" aria-label="Karte">🗺️</button>
+      <button id="b-inv" class="tb small" aria-label="Rucksack">🎒</button>
     </div>
     <div class="tbtns">
       <div class="tscale">
-        <button id="b-barricade" class="tb mid" hidden>🔨</button>
-        <button id="b-reload" class="tb mid" hidden>⟳</button>
-        <button id="b-run" class="tb mid">🏃</button>
-        <button id="b-action" class="tb mid">✋</button>
-        <button id="b-attack" class="tb big">⚔️</button>
+        <button id="b-barricade" class="tb mid" hidden><span>🔨</span><small>Bretter</small></button>
+        <button id="b-reload" class="tb mid" hidden><span>⟳</span><small>Laden</small></button>
+        <button id="b-run" class="tb mid"><span>🏃</span><small>Rennen</small></button>
+        <button id="b-action" class="tb mid"><span>✋</span><small>Benutzen</small></button>
+        <button id="b-attack" class="tb big"><span id="b-attack-ic">⚔️</span></button>
       </div>
     </div>
   </div>
