@@ -5,6 +5,9 @@ import {
 } from './settings';
 import { LEVEL_NAMES, currentLevel } from './quality';
 
+/** shown in the menus, so you can tell which build you are playing */
+export const VERSION = '1.5 · PS2-Figuren';
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -176,6 +179,7 @@ export class Menu {
     btn('Anleitung', 'Steuerung und Tipps zum Überleben', () => this.page('Anleitung', buildHelp()));
     box.append(story, list);
     const foot = el('p', 'help', 'Tipp fürs iPhone: in Safari öffnen, Teilen → „Zum Home-Bildschirm“ für Vollbild.');
+    foot.append(document.createElement('br'), `Version ${VERSION}`);
     box.append(foot);
     this.page(null, box, false);
   }
