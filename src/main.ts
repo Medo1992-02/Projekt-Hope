@@ -2,29 +2,49 @@ import './style.css';
 import { Game, hasSave, clearSave } from './game';
 import { Input } from './input';
 import { Renderer } from './render';
+import { Renderer3D, webglAvailable } from './render3d';
 import { UI } from './ui';
+import { Menu } from './menu';
+import { playIntro } from './intro';
+import { unlockAudio, play, setVolume, updateAmbience } from './audio';
+import { hash2 } from './rng';
+import { O } from './world';
+import { trackFrame, currentLevel, LEVEL_NAMES } from './quality';
+import { settings, onSettingsChange, GameOptions, DEFAULT_OPTIONS } from './settings';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const $ = (id: string) => document.getElementById(id)!;
 
 let game: Game | null = null;
-let renderer: Renderer | null = null;
+let renderer: Renderer | Renderer3D | null = null;
+// 3D unless this device cannot do WebGL or the player chose the classic 2D view
+const use3D = settings.style === '3d' && webglAvailable();
+document.body.classList.toggle('view-3d', use3D);
+const makeRenderer = (g: Game) => (use3D ? new Renderer3D(canvas, g) : new Renderer(canvas, g));
 let ui: UI | null = null;
-const input = new Input(canvas, () => renderer?.playerScreen() ?? { x: innerWidth / 2, y: innerHeight / 2 });
+const input = new Input(canvas, (sx, sy) => renderer?.aimAt(sx, sy) ?? 0);
 
 function start(g: Game) {
   ui?.destroy();
   game = g;
   (window as unknown as { __game: Game }).__game = g; // handy for debugging in the console
   renderer?.stopWatching();
-  renderer = new Renderer(canvas, g);
+  renderer = makeRenderer(g);
   ui = new UI(g, input, renderer);
+  g.onSound = (name, x, y) => {
+    const p = g.player;
+    const dx = x - p.x, dy = y - p.y;
+    // screen right is the world direction (1, -1)
+    play(name as Parameters<typeof play>[0], Math.hypot(dx, dy), ((dx - dy) / Math.SQRT2) / 8);
+  };
   ui.onQuit = showTitle;
   g.onDeath = () => {
     const days = Math.floor(g.time / 60 / 24), hours = Math.floor((g.time / 60) % 24);
     $('death-text').innerHTML =
       `Du hast <b>${days} Tage und ${hours} Stunden</b> auf der Insel Nadeschda überlebt.<br>` +
-      `Todesursache: <b>${g.deathCause}</b> · Getötete Zombies: <b>${g.player.kills}</b>`;
+      `Todesursache: <b>${g.deathCause}</b> · Getötete Zombies: <b>${g.player.kills}</b><br>` +
+      `<small>Insel-Nummer ${g.world.seed}</small>`;
+    lastOpts = g.opts;
     setTimeout(() => { $('death').hidden = false; }, 1200);
   };
   $('title').hidden = true;
@@ -38,10 +58,9 @@ function showTitle() {
   ui = null;
   game = null;
   renderer?.stopWatching();
-  renderer = new Renderer(canvas, backdrop);
+  renderer = makeRenderer(backdrop);
   renderer.showPlayer = false;
-  $('title').hidden = false;
-  $('btn-continue').hidden = !hasSave();
+  menu.show();
 }
 
 function tryFullscreen() {
@@ -54,31 +73,47 @@ function tryFullscreen() {
   } catch { /* not allowed here */ }
 }
 
-let confirmNew = false;
-$('btn-new').onclick = () => {
-  // ask once inside the page (browser dialogs are blocked in some embeds)
-  if (hasSave() && !confirmNew) {
-    confirmNew = true;
-    $('btn-new').textContent = 'Wirklich? Dein Spielstand wird gelöscht';
-    setTimeout(() => { confirmNew = false; $('btn-new').textContent = 'Neues Spiel'; }, 4000);
-    return;
-  }
-  confirmNew = false;
-  $('btn-new').textContent = 'Neues Spiel';
+let lastOpts: GameOptions = DEFAULT_OPTIONS;
+const newGame = (opts: GameOptions, seed = (Math.random() * 1e9) | 0) => {
   clearSave();
-  start(new Game((Math.random() * 1e9) | 0));
+  lastOpts = opts;
+  start(new Game(seed, opts));
 };
-$('btn-continue').onclick = () => {
-  const g = Game.load();
-  if (g) start(g);
-  else { clearSave(); $('btn-continue').hidden = true; }
+const menu = new Menu($('title'), {
+  hasSave,
+  onContinue: () => {
+    const g = Game.load();
+    if (g) start(g);
+    else { clearSave(); menu.show(); }
+  },
+  onStart: (opts, seed) => newGame(opts, seed),
+});
+$('btn-again').onclick = () => newGame(lastOpts);
+$('btn-menu').onclick = () => { $('death').hidden = true; showTitle(); };
+
+// settings that live in the page itself (button size, left-handed, ...)
+const applyBodySettings = () => {
+  document.body.classList.toggle('lefty', settings.leftHanded);
+  document.body.dataset.buttons = settings.buttons;
+  document.body.classList.toggle('no-hints', !settings.hints);
+  $('fps').hidden = !settings.fps;
 };
-$('btn-again').onclick = () => start(new Game((Math.random() * 1e9) | 0));
-$('btn-continue').hidden = !hasSave();
+applyBodySettings();
+onSettingsChange(applyBodySettings);
+onSettingsChange(setVolume);
+// sound may only start after the first tap or key
+window.addEventListener('pointerdown', unlockAudio);
+window.addEventListener('keydown', unlockAudio);
+onSettingsChange(() => {
+  if ((settings.style === '3d') !== use3D && (settings.style === '2d' || webglAvailable())) {
+    game?.save();
+    location.reload();
+  }
+});
 
 // a living island behind the title screen
 const backdrop = new Game(20261210);
-renderer = new Renderer(canvas, backdrop);
+renderer = makeRenderer(backdrop);
 renderer.showPlayer = false;
 
 // iPhones report the new size a moment after turning, so measure again a bit later
@@ -97,8 +132,33 @@ window.addEventListener('pagehide', () => game?.save());
 
 let last = performance.now();
 let titleT = 0;
+let fpsT = 0, fpsN = 0;
+let ambienceT = 0;
 function loop(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
+  fpsT += now - last;
+  fpsN++;
+  if (game) trackFrame(dt);
+  ambienceT -= dt;
+  if (ambienceT <= 0) {
+    ambienceT = 0.25;
+    if (game) {
+      // is something burning close by?
+      const w = game.world, p = game.player;
+      let fire = 0;
+      for (let y = Math.floor(p.y) - 6; y <= p.y + 6; y++)
+        for (let x = Math.floor(p.x) - 6; x <= p.x + 6; x++) {
+          const o = w.o(x, y);
+          const burning = (o === O.CAR && hash2(x, y, w.seed + 99) < 0.22) || (o === O.BARREL && hash2(x, y, w.seed + 55) < 0.3);
+          if (burning) fire = Math.max(fire, 1 - Math.hypot(x - p.x, y - p.y) / 7);
+        }
+      updateAmbience({ rain: game.rain, night: game.darkness(), fire, indoors: game.playerBuilding() >= 0, menu: false });
+    } else updateAmbience({ rain: 0, night: 0.6, fire: 0, indoors: false, menu: true });
+  }
+  if (fpsT > 500) {
+    if (settings.fps) $('fps').textContent = `${Math.round((fpsN * 1000) / fpsT)} FPS · ${LEVEL_NAMES[currentLevel()]}`;
+    fpsT = 0; fpsN = 0;
+  }
   last = now;
   input.update();
   if (game && renderer && ui) {
@@ -117,3 +177,6 @@ function loop(now: number) {
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
+
+// the opening scene, once per visit
+if (settings.intro) playIntro();

@@ -1,6 +1,8 @@
 // Keyboard + mouse on desktop, virtual joystick + buttons on phones and tablets.
 
-export type Action = 'action' | 'barricade' | 'inventory' | 'map' | 'reload' | 'weapon' | 'escape';
+import { settings } from './settings';
+
+export type Action = 'action' | 'barricade' | 'inventory' | 'map' | 'reload' | 'weapon' | 'escape' | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'slot5';
 
 export class Input {
   moveX = 0;
@@ -23,14 +25,14 @@ export class Input {
   private mouseDown = false;
   private mouseUsed = false;
 
-  constructor(readonly canvas: HTMLCanvasElement, private playerScreen: () => { x: number; y: number }) {
+  constructor(readonly canvas: HTMLCanvasElement, private aimAt: (sx: number, sy: number) => number) {
     window.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return;
       const k = e.key.toLowerCase();
       this.keys.add(k);
       const map: Record<string, Action> = {
         e: 'action', f: 'action', b: 'barricade', i: 'inventory', tab: 'inventory', m: 'map',
-        r: 'reload', q: 'weapon', escape: 'escape',
+        r: 'reload', q: 'weapon', escape: 'escape', 1: 'slot1', 2: 'slot2', 3: 'slot3', 4: 'slot4', 5: 'slot5',
       };
       if (map[k] && !e.repeat) this.edges.add(map[k]);
       if (k === 'tab' || k === ' ' || k.startsWith('arrow')) e.preventDefault();
@@ -42,7 +44,10 @@ export class Input {
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch' || e.pointerType === 'pen') {
         this.touchMode = true;
-        if (!this.joy && e.clientX < canvas.getBoundingClientRect().width * 0.55) {
+        const wid = canvas.getBoundingClientRect().width;
+        // the joystick lives on the left half, or on the right half for left-handed players
+        const onStickSide = settings.leftHanded ? e.clientX > wid * 0.45 : e.clientX < wid * 0.55;
+        if (!this.joy && onStickSide) {
           this.joy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
           canvas.setPointerCapture(e.pointerId);
         }
@@ -126,14 +131,22 @@ export class Input {
         y = (dy / d) * m;
       }
     }
+    // the camera looks at the island from an angle: turn screen directions into world directions
+    // (screen up = world north-west, screen right = world north-east)
+    const m = Math.hypot(x, y);
+    if (m > 0) {
+      const wx = x + 2 * y, wy = 2 * y - x;
+      const wl = Math.hypot(wx, wy);
+      x = (wx / wl) * m;
+      y = (wy / wl) * m;
+    }
     this.moveX = x;
     this.moveY = y;
-    const joyFull = this.joy ? Math.hypot(x, y) > 0.92 : false;
+    const joyFull = this.joy ? m > 0.92 : false;
     this.run = k.has('shift') || this.runToggle || (this.touchMode && joyFull && this.runToggle);
     this.attack = this.mouseDown || k.has(' ') || this.attackHeld;
     if (!this.touchMode && this.mouseUsed) {
-      const p = this.playerScreen();
-      this.aimAngle = Math.atan2(this.mouseY - p.y, this.mouseX - p.x);
+      this.aimAngle = this.aimAt(this.mouseX, this.mouseY);
       this.autoAim = false;
     } else {
       this.aimAngle = null;

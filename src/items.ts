@@ -92,7 +92,7 @@ export function addItem(list: Item[], it: Item) {
 
 export type ContainerType =
   | 'kuehlschrank' | 'schrank' | 'kommode' | 'regal_essen' | 'regal_medizin' | 'waffenschrank'
-  | 'werkbank' | 'kiste' | 'theke' | 'altar' | 'auto';
+  | 'werkbank' | 'kiste' | 'theke' | 'altar' | 'auto' | 'leiche';
 
 export const CONTAINER_NAMES: Record<ContainerType, string> = {
   kuehlschrank: 'Kühlschrank',
@@ -106,6 +106,7 @@ export const CONTAINER_NAMES: Record<ContainerType, string> = {
   theke: 'Theke',
   altar: 'Opferstock',
   auto: 'Autowrack',
+  leiche: 'Leiche',
 };
 
 type Loot = [id: string, weight: number, min?: number, max?: number];
@@ -121,12 +122,13 @@ const LOOT: Record<ContainerType, { rolls: [number, number]; table: Loot[] }> = 
   kiste: { rolls: [0, 2], table: [['bretter', 3, 1, 2], ['naegel', 2, 2, 8], ['apfel', 3, 1, 3], ['schaufel', 1], ['axt', 1], ['rucksack', 1], ['kwas', 1]] },
   theke: { rolls: [0, 3], table: [['kwas', 4], ['saft', 2], ['wasser', 2], ['chips', 3], ['wurst', 2], ['mun9', 0.5, 2, 6], ['schlaeger', 0.6]] },
   altar: { rolls: [0, 2], table: [['schokolade', 1], ['verband', 1], ['wasser', 1], ['rucksack', 0.3]] },
+  leiche: { rolls: [0, 2], table: [['verband', 3], ['wasser', 2], ['schokolade', 2], ['mun9', 1, 2, 8], ['messer', 1], ['taschenlampe', 1], ['schmerzmittel', 1], ['sporttasche', 0.5], ['pistole', 0.25]] },
   auto: { rolls: [0, 2], table: [['wasser', 3], ['chips', 2], ['schokolade', 2], ['verband', 2], ['taschenlampe', 1], ['sporttasche', 1], ['brechstange', 0.6], ['mun9', 0.3, 2, 6]] },
 };
 
-export function rollLoot(type: ContainerType, rnd: () => number): Item[] {
+export function rollLoot(type: ContainerType, rnd: () => number, bonus = 0): Item[] {
   const spec = LOOT[type];
-  const n = spec.rolls[0] + Math.floor(rnd() * (spec.rolls[1] - spec.rolls[0] + 1));
+  const n = Math.max(0, spec.rolls[0] + Math.floor(rnd() * (spec.rolls[1] - spec.rolls[0] + 1)) + bonus);
   const total = spec.table.reduce((s, l) => s + l[1], 0);
   const out: Item[] = [];
   for (let i = 0; i < n; i++) {

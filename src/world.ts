@@ -5,12 +5,22 @@ import { ContainerType, Item } from './items';
 
 export const T = {
   DEEP: 0, SHALLOW: 1, SAND: 2, GRASS: 3, FOREST: 4, DIRT: 5, ROAD: 6, COBBLE: 7,
-  WOOD: 8, TILE: 9, FIELD: 10,
+  WOOD: 8, TILE: 9, FIELD: 10, SWAMP: 11, ROCK: 12,
 } as const;
+
+/** natural regions of the island */
+export const B = {
+  WIESE: 0, MISCHWALD: 1, BIRKENWALD: 2, TAIGA: 3, MOOR: 4, HEIDE: 5, STEPPE: 6, FELSEN: 7, STRAND: 8,
+} as const;
+
+export const BIOME_NAMES = [
+  'Wiesen', 'Mischwald', 'Birkenhain', 'Nordwald (Taiga)', 'Schwarzes Moor', 'Heide', 'Sonnenblumensteppe', 'Felsklippen', 'Strand',
+];
 
 export const O = {
   NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3, WINDOW: 4, WINDOW_BROKEN: 5, TREE: 6, CONTAINER: 7,
-  BED: 8, BUSH: 9, FENCE: 10, CAR: 11, TABLE: 12, WELL: 13, CROSS: 14, WINDOW_OPEN: 15,
+  BED: 8, BUSH: 9, FENCE: 10, CAR: 11, TABLE: 12, WELL: 13, CROSS: 14, WINDOW_OPEN: 15, ROCK: 16, REEDS: 17, FLOWERS: 18, LOG: 19,
+  DEBRIS: 20, BARREL: 21, BARRIER: 22, CORPSE: 23,
 } as const;
 
 export type Style = 'fachwerk' | 'holz' | 'putz' | 'ziegel';
@@ -24,6 +34,10 @@ export interface Building {
   roof: string;
   label?: string;
   dome?: 'zwiebel' | 'spitz';
+  /** burnt out: black walls, half the roof gone */
+  ruined?: boolean;
+  /** words sprayed on an outside wall */
+  graffiti?: string;
 }
 
 export interface Settlement {
@@ -49,6 +63,11 @@ const ROOFS: Record<Style, string[]> = {
   ziegel: ['#7d2f24', '#6b2a22', '#8c3a2b'],
 };
 
+const GRAFFITI = [
+  'HILFE', 'SIE SIND DRIN', 'EVAKUIERUNG → FÄHRE', 'NICHT ÖFFNEN', 'KEINE HOFFNUNG', 'POMOCY', 'TOT', 'WIR LEBEN NOCH',
+  'NADESCHDA?', 'KOPF ZIELEN', 'BEISS NICHT', 'GOTT HILF UNS', 'GEHT NACH NORDEN', '3 DRIN – 1 GEBISSEN',
+];
+
 const TOWN_NAMES = ['Weißgrad', 'Kaltenmost'];
 const VILLAGE_NAMES = ['Lipowitz', 'Dobrau', 'Birkenow', 'Zelenbach', 'Sosnitz', 'Hollerbrod', 'Wendisch-Rade'];
 
@@ -66,6 +85,7 @@ export class World {
   readonly H: number;
   readonly seed: number;
   terrain: Uint8Array;
+  biome: Uint8Array;
   obj: Uint8Array;
   bid: Int16Array;
   hp = new Map<number, number>(); // door / window health
@@ -74,6 +94,8 @@ export class World {
   buildings: Building[] = [];
   settlements: Settlement[] = [];
   zombieSpawns: { x: number; y: number }[] = [];
+  /** blood that was already there when you arrived */
+  startBlood: { x: number; y: number; r: number }[] = [];
   start = { x: 0, y: 0 };
   /** tiles changed since generation (for saving) */
   modified = new Set<number>();
@@ -86,6 +108,7 @@ export class World {
     this.W = size;
     this.H = size;
     this.terrain = new Uint8Array(size * size);
+    this.biome = new Uint8Array(size * size);
     this.obj = new Uint8Array(size * size);
     this.bid = new Int16Array(size * size).fill(-1);
     this.rng = new Rng(seed);
@@ -116,7 +139,7 @@ export class World {
     if (this.terrain[i] === T.DEEP) return true;
     if (this.planks.get(i)) return true;
     const o = this.obj[i];
-    return !(o === O.NONE || o === O.DOOR_OPEN || o === O.WINDOW_BROKEN || o === O.WINDOW_OPEN || o === O.BUSH);
+    return !(o === O.NONE || o === O.DOOR_OPEN || o === O.WINDOW_BROKEN || o === O.WINDOW_OPEN || o === O.BUSH || o === O.REEDS || o === O.FLOWERS || o === O.DEBRIS || o === O.CORPSE);
   }
 
   /** Blocks sight. */
@@ -184,6 +207,7 @@ export class World {
     }
     this.scatterNature();
     this.scatterCars();
+    this.scatterApocalypse();
     this.placeZombies();
   }
 
@@ -196,11 +220,39 @@ export class World {
         const d = Math.sqrt(dx * dx + dy * dy);
         const e = 1 - d * 1.05 + (fbm(x / 30, y / 30, seed) - 0.5) * 0.9;
         const i = this.idx(x, y);
+        // cold north, warm south; moisture from its own noise
+        const temp = y / H + (fbm(x / 45, y / 45, seed + 200) - 0.5) * 0.5;
+        const wet = fbm(x / 38, y / 38, seed + 300);
+        const rocky = fbm(x / 20, y / 20, seed + 400);
+        const lake = fbm(x / 18, y / 18, seed + 500);
+        let biome: number;
+        if (e < 0.18) biome = B.STRAND;
+        else if (e > 0.62 && rocky > 0.6) biome = B.FELSEN;
+        else if (temp < 0.34) biome = wet > 0.56 ? B.MOOR : B.TAIGA;
+        else if (temp > 0.7) biome = wet < 0.52 ? B.STEPPE : B.MISCHWALD;
+        else if (wet > 0.6) biome = B.BIRKENWALD;
+        else if (wet > 0.5) biome = B.MISCHWALD;
+        else if (wet < 0.36) biome = B.HEIDE;
+        else biome = B.WIESE;
+        this.biome[i] = biome;
         let t: number;
         if (e < 0.06) t = T.DEEP;
         else if (e < 0.13) t = T.SHALLOW;
         else if (e < 0.18) t = T.SAND;
-        else t = fbm(x / 16 + 50, y / 16, seed + 7) > 0.55 ? T.FOREST : T.GRASS;
+        else if (e > 0.3 && lake > 0.74) t = lake > 0.79 ? T.DEEP : T.SHALLOW; // inland lakes
+        else {
+          const woods = fbm(x / 16 + 50, y / 16, seed + 7);
+          switch (biome) {
+            case B.TAIGA: t = woods > 0.4 ? T.FOREST : T.GRASS; break;
+            case B.MISCHWALD: t = woods > 0.45 ? T.FOREST : T.GRASS; break;
+            case B.BIRKENWALD: t = woods > 0.47 ? T.FOREST : T.GRASS; break;
+            case B.MOOR: t = woods > 0.62 ? T.SHALLOW : woods > 0.42 ? T.SWAMP : T.GRASS; break;
+            case B.FELSEN: t = rocky > 0.66 ? T.ROCK : T.GRASS; break;
+            case B.STEPPE: t = woods > 0.7 ? T.FOREST : T.GRASS; break;
+            case B.HEIDE: t = woods > 0.66 ? T.FOREST : T.GRASS; break;
+            default: t = woods > 0.58 ? T.FOREST : T.GRASS;
+          }
+        }
         this.terrain[i] = t;
       }
     }
@@ -247,7 +299,7 @@ export class World {
           if (!this.inside(x, y)) continue;
           const i = this.idx(x, y);
           const t = this.terrain[i];
-          if (t === T.FOREST || t === T.SAND || t === T.SHALLOW) this.terrain[i] = T.GRASS;
+          if (t === T.FOREST || t === T.SAND || t === T.SHALLOW || t === T.DEEP || t === T.SWAMP || t === T.ROCK) this.terrain[i] = T.GRASS;
         }
     }
   }
@@ -332,6 +384,8 @@ export class World {
         if (tt === T.DEEP) cost = 60;
         else if (tt === T.SHALLOW) cost = 25;
         else if (tt === T.FOREST) cost = 2.2;
+        else if (tt === T.SWAMP) cost = 3;
+        else if (tt === T.ROCK) cost = 1.8;
         else if (tt === T.SAND) cost = 1.6;
         else if (tt === T.ROAD || tt === T.DIRT) cost = 0.5;
         const ng = g[i] + cost;
@@ -547,6 +601,8 @@ export class World {
       }
     const id = this.buildings.length;
     const b: Building = { id, x, y, w, h, kind, style, roof: r.pick(ROOFS[style]) };
+    if (kind === 'haus' && r.chance(0.14)) b.ruined = true;
+    if (r.chance(0.3)) b.graffiti = r.pick(GRAFFITI);
     if (kind === 'kirche') {
       b.dome = style === 'holz' || r.chance(0.5) ? 'zwiebel' : 'spitz';
       b.roof = b.dome === 'zwiebel' ? r.pick(['#3f6b55', '#4c5d6e']) : '#7d2f24';
@@ -645,90 +701,156 @@ export class World {
 
   private furnish(b: Building, reserved: Set<number>) {
     const r = this.rng;
+    const inner = (x: number, y: number) => x > b.x && y > b.y && x < b.x + b.w - 1 && y < b.y + b.h - 1;
+    const wallNext = (x: number, y: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+      const o = this.o(x + dx, y + dy);
+      return o === O.WALL || o === O.WINDOW;
+    });
+    const windowNext = (x: number, y: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.o(x + dx, y + dy) === O.WINDOW);
     const free: [number, number][] = [];
-    const wallAdj: [number, number][] = [];
     for (let y = b.y + 1; y < b.y + b.h - 1; y++)
       for (let x = b.x + 1; x < b.x + b.w - 1; x++) {
         const i = this.idx(x, y);
-        if (this.obj[i] !== O.NONE || reserved.has(i)) continue;
-        free.push([x, y]);
-        const adj = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
-          const o = this.o(x + dx, y + dy);
-          return o === O.WALL || o === O.WINDOW;
-        });
-        if (adj) wallAdj.push([x, y]);
+        if (this.obj[i] === O.NONE && !reserved.has(i)) free.push([x, y]);
       }
-    r.shuffle(wallAdj);
-    const used = new Set<number>();
-    const put = (o: number, ct?: ContainerType, list = wallAdj) => {
-      for (const [x, y] of list) {
-        const i = this.idx(x, y);
-        if (used.has(i) || this.obj[i] !== O.NONE) continue;
-        // keep corridors: no furniture with furniture on both sides in a line
-        if (this.blocksPath(x, y)) continue;
-        used.add(i);
-        this.obj[i] = o;
-        if (ct) this.containers.set(i, { type: ct, items: null });
-        return true;
+    // where you come in: free tiles inside, right next to an outer door
+    const entrances: number[] = [];
+    for (let y = b.y; y < b.y + b.h; y++)
+      for (let x = b.x; x < b.x + b.w; x++) {
+        if (inner(x, y) || this.o(x, y) !== O.DOOR) continue;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (inner(x + dx, y + dy)) entrances.push(this.idx(x + dx, y + dy));
       }
-      return false;
+    const furniture: number[] = [];
+
+    /** every free tile reachable from a door, every piece usable from a free tile */
+    const allReachable = () => {
+      const seen = new Set<number>();
+      const q = entrances.filter((i) => !this.solid(i % this.W, Math.floor(i / this.W)));
+      for (const i of q) seen.add(i);
+      while (q.length) {
+        const i = q.pop()!;
+        const x = i % this.W, y = Math.floor(i / this.W);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy;
+          if (!inner(nx, ny)) continue;
+          const ni = this.idx(nx, ny);
+          if (seen.has(ni) || this.solid(nx, ny)) continue;
+          seen.add(ni);
+          q.push(ni);
+        }
+      }
+      for (let y = b.y + 1; y < b.y + b.h - 1; y++)
+        for (let x = b.x + 1; x < b.x + b.w - 1; x++)
+          if (!this.solid(x, y) && !seen.has(this.idx(x, y))) return false;
+      for (const i of furniture) {
+        const x = i % this.W, y = Math.floor(i / this.W);
+        if (![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => seen.has(this.idx(x + dx, y + dy)))) return false;
+      }
+      return true;
     };
+
+    /** place one piece on the best free spot that keeps the house walkable */
+    const place = (o: number, ct: ContainerType | undefined, spots: [number, number][], score: (x: number, y: number) => number) => {
+      const ranked = spots.map(([x, y]) => ({ x, y, s: score(x, y) + r.next() * 0.5 })).filter((c) => c.s < 1e5).sort((p, q) => p.s - q.s);
+      for (const { x, y } of ranked) {
+        const i = this.idx(x, y);
+        if (this.obj[i] !== O.NONE || reserved.has(i)) continue;
+        this.obj[i] = o;
+        furniture.push(i);
+        if (allReachable()) {
+          if (ct) this.containers.set(i, { type: ct, items: null });
+          return { x, y };
+        }
+        this.obj[i] = O.NONE;
+        furniture.pop();
+      }
+      return null;
+    };
+    const dist = (x: number, y: number, p: { x: number; y: number } | null) => (p ? Math.abs(x - p.x) + Math.abs(y - p.y) : 0);
+    const againstWall = (tall: boolean) => (x: number, y: number) => (wallNext(x, y) ? 0 : 1e6) + (tall && windowNext(x, y) ? 3 : 0);
     const C = O.CONTAINER;
+
     switch (b.kind) {
-      case 'haus':
-        put(C, 'kuehlschrank'); put(C, 'schrank'); put(C, 'kommode'); put(O.BED);
-        if (b.w * b.h > 40) { put(O.BED); put(C, 'kommode'); put(O.TABLE); }
-        if (r.chance(0.5)) put(C, 'schrank');
+      case 'haus': {
+        // kitchen corner: fridge, cupboards and a table close together
+        const fridge = place(C, 'kuehlschrank', free, againstWall(true));
+        const cup = place(C, 'schrank', free, (x, y) => againstWall(true)(x, y) + dist(x, y, fridge) * 2);
+        if (r.chance(0.5)) place(C, 'schrank', free, (x, y) => againstWall(true)(x, y) + dist(x, y, cup ?? fridge) * 2);
+        const kitchen = cup ?? fridge;
+        // sleeping corner as far away as possible
+        const bed = place(O.BED, undefined, free, (x, y) => againstWall(false)(x, y) - dist(x, y, kitchen) * 2);
+        place(C, 'kommode', free, (x, y) => againstWall(true)(x, y) + dist(x, y, bed) * 2);
+        if (b.w * b.h > 40) {
+          place(O.BED, undefined, free, (x, y) => againstWall(false)(x, y) + dist(x, y, bed) * 1.5);
+          place(C, 'kommode', free, (x, y) => againstWall(true)(x, y) - dist(x, y, bed));
+          // table in the middle of the kitchen side
+          place(O.TABLE, undefined, free, (x, y) => (wallNext(x, y) ? 4 : 0) + dist(x, y, kitchen) * 1.5);
+        }
         break;
-      case 'laden':
-        put(C, 'theke');
+      }
+      case 'laden': {
+        const counter = place(C, 'theke', free, (x, y) => againstWall(false)(x, y) + Math.min(...entrances.map((e) => Math.abs(x - (e % this.W)) + Math.abs(y - Math.floor(e / this.W)))) * 2);
+        // rows of shelves with aisles in between
         for (let y = b.y + 2; y < b.y + b.h - 2; y++)
           for (let x = b.x + 2; x < b.x + b.w - 2; x += 2) {
             if (y === b.y + Math.floor(b.h / 2)) continue;
-            const i = this.idx(x, y);
-            if (this.obj[i] === O.NONE && !reserved.has(i) && !this.blocksPath(x, y)) {
-              this.obj[i] = C;
-              this.containers.set(i, { type: 'regal_essen', items: null });
-            }
+            place(C, 'regal_essen', [[x, y]], () => 0);
           }
-        put(C, 'kuehlschrank'); put(C, 'kuehlschrank');
+        place(C, 'kuehlschrank', free, (x, y) => againstWall(true)(x, y) - dist(x, y, counter));
+        place(C, 'kuehlschrank', free, (x, y) => againstWall(true)(x, y) - dist(x, y, counter));
         break;
-      case 'apotheke':
-        put(C, 'theke'); for (let k = 0; k < 6; k++) put(C, 'regal_medizin'); put(C, 'regal_essen');
+      }
+      case 'apotheke': {
+        const counter = place(C, 'theke', free, againstWall(false));
+        for (let k = 0; k < 6; k++) place(C, 'regal_medizin', free, (x, y) => againstWall(true)(x, y) - dist(x, y, counter) * 0.5);
+        place(C, 'regal_essen', free, againstWall(true));
         break;
-      case 'polizei':
-        put(C, 'waffenschrank'); put(C, 'waffenschrank'); put(C, 'kommode'); put(C, 'schrank'); put(O.TABLE); put(O.TABLE); put(O.BED);
+      }
+      case 'polizei': {
+        const arms = place(C, 'waffenschrank', free, againstWall(true));
+        place(C, 'waffenschrank', free, (x, y) => againstWall(true)(x, y) + dist(x, y, arms) * 2);
+        const desk = place(O.TABLE, undefined, free, (x, y) => (wallNext(x, y) ? 3 : 0) - dist(x, y, arms));
+        place(O.TABLE, undefined, free, (x, y) => (wallNext(x, y) ? 3 : 0) + dist(x, y, desk) * 2);
+        place(C, 'kommode', free, (x, y) => againstWall(true)(x, y) + dist(x, y, desk));
+        place(C, 'schrank', free, againstWall(true));
+        place(O.BED, undefined, free, (x, y) => againstWall(false)(x, y) - dist(x, y, desk));
         break;
-      case 'werkstatt':
-        put(C, 'werkbank'); put(C, 'werkbank'); put(C, 'werkbank'); put(C, 'kiste'); put(C, 'kiste');
+      }
+      case 'werkstatt': {
+        const bench = place(C, 'werkbank', free, againstWall(false));
+        place(C, 'werkbank', free, (x, y) => againstWall(false)(x, y) + dist(x, y, bench));
+        place(C, 'werkbank', free, (x, y) => againstWall(false)(x, y) + dist(x, y, bench));
+        place(C, 'kiste', free, (x, y) => againstWall(false)(x, y) - dist(x, y, bench));
+        place(C, 'kiste', free, (x, y) => againstWall(false)(x, y) - dist(x, y, bench));
         break;
+      }
       case 'kirche': {
         const ax = b.x + Math.floor(b.w / 2);
-        const top = b.y + 1;
-        const ai = this.idx(ax, top);
-        if (this.obj[ai] === O.NONE && !reserved.has(ai)) { this.obj[ai] = C; this.containers.set(ai, { type: 'altar', items: null }); }
-        for (let y = top + 2; y < b.y + b.h - 2; y += 2)
+        place(C, 'altar', [[ax, b.y + 1]], () => 0);
+        // benches in rows, with an aisle down the middle
+        for (let y = b.y + 3; y < b.y + b.h - 2; y += 2)
           for (let x = b.x + 1; x < b.x + b.w - 1; x++) {
-            if (Math.abs(x - ax) <= 0) continue;
-            const i = this.idx(x, y);
-            if (this.obj[i] === O.NONE && !reserved.has(i)) this.obj[i] = O.TABLE;
+            if (x === ax) continue;
+            place(O.TABLE, undefined, [[x, y]], () => 0);
           }
         break;
       }
-      case 'gasthaus':
-        put(C, 'theke'); put(C, 'theke'); put(C, 'kuehlschrank'); put(C, 'schrank'); put(O.BED);
-        for (let k = 0; k < 4; k++) put(O.TABLE, undefined, r.shuffle([...free]));
+      case 'gasthaus': {
+        const bar = place(C, 'theke', free, againstWall(false));
+        place(C, 'theke', free, (x, y) => againstWall(false)(x, y) + dist(x, y, bar));
+        const fr = place(C, 'kuehlschrank', free, (x, y) => againstWall(true)(x, y) + dist(x, y, bar));
+        place(C, 'schrank', free, (x, y) => againstWall(true)(x, y) + dist(x, y, fr));
+        place(O.BED, undefined, free, (x, y) => againstWall(false)(x, y) - dist(x, y, bar) * 2);
+        for (let k = 0; k < 4; k++) place(O.TABLE, undefined, free, (x, y) => (wallNext(x, y) ? 2 : 0) - dist(x, y, bar) * 0.3);
         break;
-      case 'scheune':
-        put(C, 'kiste'); put(C, 'kiste'); put(C, 'werkbank');
+      }
+      case 'scheune': {
+        const crate = place(C, 'kiste', free, againstWall(false));
+        place(C, 'kiste', free, (x, y) => againstWall(false)(x, y) + dist(x, y, crate));
+        place(C, 'werkbank', free, (x, y) => againstWall(false)(x, y) - dist(x, y, crate));
         break;
+      }
     }
-  }
-
-  /** would putting something here cut the room in two? (simple local check) */
-  private blocksPath(x: number, y: number) {
-    const s = (dx: number, dy: number) => this.solid(x + dx, y + dy);
-    return (s(-1, 0) && s(1, 0) && !s(0, -1) && !s(0, 1)) || (s(0, -1) && s(0, 1) && !s(-1, 0) && !s(1, 0));
   }
 
   private scatterNature() {
@@ -738,21 +860,64 @@ export class World {
       for (let x = 0; x < W; x++) {
         const i = this.idx(x, y);
         if (this.obj[i] !== O.NONE || this.bid[i] >= 0) continue;
-        const t = this.terrain[i];
         if (this.nearSettlement(x, y)) continue;
+        const t = this.terrain[i];
+        const bio = this.biome[i];
+        const dense = fbm(x / 6, y / 6, seed + 33);
+        const patch = fbm(x / 7, y / 7, seed + 44);
         if (t === T.FOREST) {
-          const dense = fbm(x / 6, y / 6, seed + 33);
-          if (r.chance(0.25 + dense * 0.35)) this.obj[i] = O.TREE;
-          else if (r.chance(0.08)) this.obj[i] = O.BUSH;
+          const base = bio === B.TAIGA ? 0.35 : bio === B.BIRKENWALD ? 0.28 : 0.25;
+          if (r.chance(base + dense * 0.35)) this.obj[i] = O.TREE;
+          else if (r.chance(bio === B.TAIGA ? 0.03 : 0.08)) this.obj[i] = O.BUSH;
+          else if (r.chance(0.02)) this.obj[i] = bio === B.TAIGA ? O.ROCK : O.LOG;
+        } else if (t === T.SWAMP) {
+          if (r.chance(0.05)) this.obj[i] = O.TREE; // dead trees
+          else if (r.chance(0.22)) this.obj[i] = O.REEDS;
+          else if (r.chance(0.02)) this.obj[i] = O.LOG;
+        } else if (t === T.ROCK) {
+          if (r.chance(0.14)) this.obj[i] = O.ROCK;
+          else if (r.chance(0.03)) this.obj[i] = O.TREE;
+        } else if (t === T.SHALLOW) {
+          // reeds along lake and moor edges
+          const shore = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.isLand(x + dx, y + dy));
+          if (shore && bio !== B.STRAND && r.chance(0.3)) this.obj[i] = O.REEDS;
         } else if (t === T.GRASS) {
-          if (r.chance(0.025)) this.obj[i] = O.TREE;
-          else if (r.chance(0.03)) this.obj[i] = O.BUSH;
+          switch (bio) {
+            case B.STEPPE:
+              if (patch > 0.6 && r.chance(0.55)) this.obj[i] = O.FLOWERS; // sunflower fields
+              else if (r.chance(0.006)) this.obj[i] = O.TREE;
+              else if (r.chance(0.015)) this.obj[i] = O.BUSH;
+              break;
+            case B.HEIDE:
+              if (patch > 0.5 && r.chance(0.4)) this.obj[i] = O.FLOWERS; // heather
+              else if (r.chance(0.015)) this.obj[i] = O.TREE;
+              else if (r.chance(0.03)) this.obj[i] = O.BUSH;
+              break;
+            case B.FELSEN:
+              if (r.chance(0.05)) this.obj[i] = O.ROCK;
+              else if (r.chance(0.01)) this.obj[i] = O.TREE;
+              break;
+            case B.MOOR:
+              if (r.chance(0.08)) this.obj[i] = O.REEDS;
+              else if (r.chance(0.02)) this.obj[i] = O.TREE;
+              break;
+            case B.TAIGA:
+              if (r.chance(0.04)) this.obj[i] = O.TREE;
+              else if (r.chance(0.015)) this.obj[i] = O.ROCK;
+              break;
+            default:
+              if (r.chance(0.025)) this.obj[i] = O.TREE;
+              else if (r.chance(0.03)) this.obj[i] = O.BUSH;
+              else if (patch > 0.68 && r.chance(0.25)) this.obj[i] = O.FLOWERS;
+          }
+        } else if (t === T.SAND && r.chance(0.006)) {
+          this.obj[i] = O.LOG; // driftwood
         }
       }
     // trees must not sit on roads
     for (let i = 0; i < W * H; i++) {
       const t = this.terrain[i];
-      if ((t === T.ROAD || t === T.DIRT) && (this.obj[i] === O.TREE || this.obj[i] === O.BUSH)) this.obj[i] = O.NONE;
+      if ((t === T.ROAD || t === T.DIRT) && this.obj[i] !== O.NONE && this.obj[i] !== O.CAR && this.bid[i] < 0 && this.obj[i] !== O.WELL && this.obj[i] !== O.FENCE) this.obj[i] = O.NONE;
     }
     // wayside crosses (a common sight on Slavic and German country roads)
     let crosses = 0;
@@ -776,7 +941,7 @@ export class World {
   private scatterCars() {
     const r = this.rng;
     let n = 0;
-    for (let k = 0; k < 6000 && n < 28; k++) {
+    for (let k = 0; k < 9000 && n < 48; k++) {
       const x = r.int(2, this.W - 3), y = r.int(2, this.H - 3);
       const i = this.idx(x, y);
       const t = this.terrain[i];
@@ -791,6 +956,72 @@ export class World {
       this.obj[i] = O.CAR;
       this.containers.set(i, { type: 'auto', items: null });
       n++;
+    }
+  }
+
+  /** the end of the world: trash, barrels, roadblocks, bodies and boarded windows */
+  private scatterApocalypse() {
+    const r = this.rng;
+    const { W, H } = this;
+    const free = (x: number, y: number) => this.inside(x, y) && this.obj[this.idx(x, y)] === O.NONE && this.bid[this.idx(x, y)] < 0 && this.isLand(x, y);
+    const nextToDoor = (x: number, y: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { const o = this.o(x + dx, y + dy); return o === O.DOOR || o === O.DOOR_OPEN; });
+    // trash on streets and around houses
+    for (let y = 1; y < H - 1; y++)
+      for (let x = 1; x < W - 1; x++) {
+        if (!free(x, y) || nextToDoor(x, y)) continue;
+        const t = this.terrain[this.idx(x, y)];
+        const town = this.nearSettlement(x, y);
+        const street = t === T.ROAD || t === T.COBBLE || t === T.DIRT;
+        const p = town ? (street ? 0.07 : 0.025) : street ? 0.015 : 0;
+        if (p && r.chance(p)) {
+          // keep a lane free on narrow roads
+          const blocked = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => this.solid(x + dx, y + dy)).length;
+          if (blocked < 2) this.obj[this.idx(x, y)] = O.DEBRIS;
+        }
+      }
+    // rusty barrels in town
+    for (const s of this.settlements) {
+      const rad = s.kind === 'stadt' ? 28 : 15;
+      for (let k = 0, n = 0; k < 400 && n < (s.kind === 'stadt' ? 14 : 4); k++) {
+        const x = s.x + r.int(-rad, rad), y = s.y + r.int(-rad, rad);
+        if (!free(x, y) || nextToDoor(x, y)) continue;
+        if ([[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => this.solid(x + dx, y + dy)).length) continue;
+        this.obj[this.idx(x, y)] = O.BARREL; n++;
+      }
+      // roadblocks where the roads leave town (one lane stays open)
+      if (s.kind === 'stadt') {
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          for (let d = 26; d < 34; d++) {
+            const x = s.x + dx * d, y = s.y + dy * d;
+            const t = this.t(x, y);
+            if ((t === T.ROAD || t === T.DIRT) && free(x, y)) {
+              for (let side = -3; side <= 3; side++) {
+                const bx = x + (dy ? side : 0), by = y + (dx ? side : 0);
+                if (side === 0 || side === 1) continue; // the gap
+                if (free(bx, by) && !nextToDoor(bx, by)) this.obj[this.idx(bx, by)] = O.BARRIER;
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+    // the dead who did not get up again: searchable bodies with blood around them
+    for (let k = 0, n = 0; k < 5000 && n < 70; k++) {
+      const x = r.int(2, W - 3), y = r.int(2, H - 3);
+      if (!free(x, y) || nextToDoor(x, y)) continue;
+      const town = this.nearSettlement(x, y);
+      if (!town && r.chance(0.6)) continue;
+      const i = this.idx(x, y);
+      this.obj[i] = O.CORPSE;
+      this.containers.set(i, { type: 'leiche', items: null });
+      this.startBlood.push({ x: x + 0.5 + r.range(-0.3, 0.3), y: y + 0.5 + r.range(-0.3, 0.3), r: r.range(0.25, 0.45) });
+      n++;
+    }
+    // some windows were boarded up by people who did not make it
+    for (let i = 0; i < W * H; i++) {
+      if (this.obj[i] === O.WINDOW && r.chance(0.18)) this.planks.set(i, r.int(1, 3));
+      if (this.obj[i] === O.WINDOW && r.chance(0.08)) this.obj[i] = O.WINDOW_BROKEN;
     }
   }
 

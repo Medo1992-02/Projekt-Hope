@@ -1,9 +1,13 @@
 // DOM user interface: HUD, touch buttons, inventory, loot window, map and menus.
 
-import { Game, MsgKind, Target } from './game';
+import { Game, MsgKind, Target, WEATHER_ICON } from './game';
 import { ITEMS, Item, CONTAINER_NAMES } from './items';
 import type { Input } from './input';
-import type { Renderer } from './render';
+/** what the UI needs from a view, 2D or 3D */
+export interface View { minimap: HTMLCanvasElement }
+import { buildSettings, buildHelp } from './menu';
+import { BIOME_NAMES } from './world';
+import { DIFFICULTY, settings } from './settings';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -24,18 +28,23 @@ export class UI {
   private target: Target | null = null;
   private miniT = 0;
   private lastInvKey = '';
+  private invCat: 'alle' | 'essen' | 'medizin' | 'waffen' | 'sonst' = 'alle';
+  private selected: Item | null = null;
+  private hotKey = '';
+  private hot: (Item | null)[] = [];
   onQuit: () => void = () => {};
 
-  constructor(private game: Game, private input: Input, private renderer: Renderer) {
+  constructor(private game: Game, private input: Input, private renderer: View) {
     game.onMsg = (t, k) => this.toast(t, k);
     game.onInvChange = () => this.refreshPanels();
     this.bindButtons();
     $('#hud').hidden = false;
     $('#touch').hidden = false;
-    this.toast('Du wachst auf. Draußen ist es still … zu still.', 'info');
-    setTimeout(() => this.toast(input.touchMode || 'ontouchstart' in window
-      ? 'Links ziehen = laufen · ⚔️ = angreifen · ✋ = benutzen'
-      : 'WASD laufen · Maus zielen · Klick angreifen · E benutzen · I Rucksack', 'info'), 2500);
+    this.toast(game.opts.start === 'nacht' ? 'Du wachst auf. Es ist stockdunkel …' : 'Du wachst auf. Draußen ist es still … zu still.', 'info');
+    if (settings.hints)
+      setTimeout(() => this.toast(input.touchMode || 'ontouchstart' in window
+        ? 'Ziehen = laufen · ⚔️ = angreifen · ✋ = benutzen'
+        : 'WASD laufen · Maus zielen · Klick angreifen · E benutzen · I Rucksack', 'info'), 2500);
   }
 
   destroy() {
@@ -69,14 +78,24 @@ export class UI {
       $('#b-run').classList.toggle('on', this.input.runToggle);
     });
     tap('#weapon', () => this.input.press('weapon'));
-    $('#minimap').onclick = () => this.input.press('map');
+    $('.mini-wrap').onclick = () => this.input.press('map');
     $('#panel-close').onclick = () => this.closePanel();
   }
 
   toast(text: string, kind: MsgKind = 'info') {
     const box = $('#toasts');
+    // the same message again: count it instead of stacking it
+    const same = [...box.children].find((c) => (c as HTMLElement).dataset.text === text) as HTMLElement | undefined;
+    if (same) {
+      const n = Number(same.dataset.n || 1) + 1;
+      same.dataset.n = String(n);
+      same.textContent = `${text} ×${n}`;
+      same.classList.remove('fade');
+      return;
+    }
     const t = el('div', `toast ${kind}`, '');
     t.textContent = text;
+    t.dataset.text = text;
     box.prepend(t);
     while (box.children.length > 4) box.lastChild!.remove();
     setTimeout(() => t.classList.add('fade'), 3200);
@@ -96,6 +115,7 @@ export class UI {
     if (inp.consume('inventory')) this.panel === 'inv' ? this.closePanel() : this.openInv();
     if (inp.consume('map')) this.panel === 'map' ? this.closePanel() : this.openMap();
     if (inp.consume('weapon')) this.cycleWeapon();
+    for (let k = 0; k < 5; k++) if (inp.consume(`slot${k + 1}` as 'slot1')) this.useHot(k);
     this.target = g.findTarget();
     if (inp.consume('action')) {
       if (this.panel === 'loot') this.closePanel();
@@ -122,17 +142,20 @@ export class UI {
   update(dt: number) {
     const g = this.game;
     const p = g.player;
-    const bar = (id: string, v: number, invert = false) => {
+    // vitals as rings: full is good
+    const ring = (id: string, f: number) => {
       const e = $(id);
-      const f = invert ? 1 - v / 100 : v / 100;
-      e.style.width = Math.max(0, Math.min(100, f * 100)) + '%';
-      e.classList.toggle('low', f < 0.3);
+      const v = Math.max(0, Math.min(1, f));
+      e.style.setProperty('--v', v.toFixed(3));
+      e.classList.toggle('low', v < 0.3);
     };
-    bar('#bar-hp', p.hp);
-    bar('#bar-hunger', p.hunger, true);
-    bar('#bar-thirst', p.thirst, true);
-    bar('#bar-energy', p.fatigue, true);
-    $('#clock').textContent = `Tag ${g.day} · ${g.clock()}`;
+    ring('#r-hp', p.hp / 100);
+    ring('#r-food', 1 - p.hunger / 100);
+    ring('#r-water', 1 - p.thirst / 100);
+    ring('#r-energy', 1 - p.fatigue / 100);
+    $('#weather-ic').textContent = WEATHER_ICON[g.weather];
+    $('#clock-time').textContent = g.clock();
+    $('#clock-day').textContent = `Tag ${g.day}`;
     $('#place').textContent = this.placeName();
     $('#kills').textContent = `☠ ${p.kills}`;
 
@@ -149,34 +172,50 @@ export class UI {
       }
     }
 
-    // weapon slot
+    // weapon card: durability bar or bullets
     const w = p.weapon;
     const ws = $('#weapon');
+    let wkey = 'none';
     if (w) {
       const d = ITEMS[w.id];
-      const extra = d.kind === 'gun'
-        ? `${w.loaded}/${d.magazine} · ${g.count(d.ammo!)}${p.reloadT > 0 ? ' ⟳' : ''}`
-        : `${Math.round(((w.dur ?? 1) / (d.durability ?? 1)) * 100)}%`;
-      ws.innerHTML = `<span class="wi">${d.icon}</span><span><b>${d.name}</b><small>${extra}</small></span>`;
-    } else {
-      ws.innerHTML = `<span class="wi">✊</span><span><b>Fäuste</b><small>Tippen zum Wechseln</small></span>`;
+      if (d.kind === 'gun') {
+        const pips = Array.from({ length: d.magazine! }, (_, k) => `<i class="${k < (w.loaded ?? 0) ? '' : 'off'}"></i>`).join('');
+        wkey = `${w.id}|${w.loaded}|${g.count(d.ammo!)}|${p.reloadT > 0}`;
+        if (ws.dataset.key !== wkey) ws.innerHTML = `<span class="wi">${d.icon}</span><span class="wn"><b>${d.name}</b><small>${p.reloadT > 0 ? 'Lädt nach …' : `Reserve: ${g.count(d.ammo!)}`}</small><span class="ammo">${pips}</span></span>`;
+      } else {
+        const f = (w.dur ?? 1) / (d.durability ?? 1);
+        wkey = `${w.id}|${Math.round(f * 100)}`;
+        if (ws.dataset.key !== wkey) ws.innerHTML = `<span class="wi">${d.icon}</span><span class="wn"><b>${d.name}</b><small>${Math.round(f * 100)} % Haltbarkeit</small><span class="dur"><i class="${f < 0.25 ? 'bad' : f < 0.5 ? 'mid' : ''}" style="width:${Math.round(f * 100)}%"></i></span></span>`;
+      }
+    } else if (ws.dataset.key !== wkey) {
+      ws.innerHTML = `<span class="wi">✊</span><span class="wn"><b>Fäuste</b><small>${this.input.touchMode ? 'Antippen: Waffe wechseln' : 'Q: Waffe wechseln'}</small></span>`;
     }
-    $('#b-attack').textContent = w && ITEMS[w.id].kind === 'gun' ? '🔫' : '⚔️';
+    ws.dataset.key = wkey;
+    $('#b-attack-ic').textContent = w && ITEMS[w.id].kind === 'gun' ? '🔫' : '⚔️';
     $('#b-reload').hidden = !(w && ITEMS[w.id].kind === 'gun');
+    const cdMax = w ? ITEMS[w.id].cooldown ?? 0.5 : 0.5;
+    $('#b-attack').style.setProperty('--cd', Math.max(0, Math.min(1, p.atkCd / cdMax)).toFixed(2));
+    this.updateHotbar();
 
-    // interaction hints
+    // the action prompt
     const t = this.target;
     const touch = this.input.touchMode;
+    document.body.classList.toggle('touch-ui', touch);
     const hint = $('#hint');
-    if (t && t.label && !g.busy) {
-      hint.hidden = false;
-      hint.innerHTML = touch
-        ? `✋ ${t.label}${t.barricade ? ' · 🔨 ' + t.barricade : ''}`
-        : `<kbd>E</kbd> ${t.label}${t.barricade ? ` &nbsp; <kbd>B</kbd> ${t.barricade}` : ''}`;
-    } else if (g.busy) {
-      hint.hidden = false;
-      hint.textContent = g.busy.label;
-    } else hint.hidden = true;
+    let hkey = '';
+    if (g.busy) hkey = `busy|${g.busy.label}`;
+    else if (t && t.label) hkey = `${t.label}|${t.barricade ?? ''}|${touch}`;
+    if (hint.dataset.key !== hkey) {
+      hint.dataset.key = hkey;
+      if (!hkey) hint.hidden = true;
+      else {
+        hint.hidden = false;
+        if (g.busy) hint.innerHTML = `🔨 ${g.busy.label}`;
+        else hint.innerHTML = touch
+          ? `<span>✋</span> ${t!.label}${t!.barricade ? ` <span class="sep">|</span> 🔨 ${t!.barricade}` : ''}`
+          : `<kbd>E</kbd> ${t!.label}${t!.barricade ? ` <span class="sep">|</span> <kbd>B</kbd> ${t!.barricade}` : ''}`;
+      }
+    }
     $('#b-action').classList.toggle('ready', !!t);
     $('#b-barricade').hidden = !t?.barricade;
     $('#touch').classList.toggle('show', touch);
@@ -187,12 +226,63 @@ export class UI {
       this.miniT = 0.2;
       this.drawMinimap();
     }
-    // keep the inventory/loot list fresh (stats, ammo)
+    // keep the inventory/loot view fresh
     if (this.panel === 'inv' || this.panel === 'loot') {
       const key = JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + (p.weapon ? p.inv.indexOf(p.weapon) : -1);
       if (key !== this.lastInvKey) this.refreshPanels();
     }
     if (this.panel === 'map') this.drawMap();
+  }
+
+  /** five quick slots: weapons, a bandage, the best food and the best drink */
+  private hotItems(): (Item | null)[] {
+    const inv = this.game.player.inv;
+    const out: Item[] = [];
+    const has = (id: string) => out.some((x) => x.id === id);
+    const add = (it: Item | undefined) => { if (it && !has(it.id) && out.length < 5) out.push(it); };
+    const p = this.game.player;
+    if (p.weapon) add(p.weapon);
+    for (const it of inv) if (['melee', 'gun'].includes(ITEMS[it.id].kind) && it !== p.weapon && out.filter((x) => ['melee', 'gun'].includes(ITEMS[x.id].kind)).length < 2) add(it);
+    add(inv.find((i) => i.id === 'verband') ?? inv.find((i) => ITEMS[i.id].kind === 'med'));
+    const best = (kind: string, key: 'hunger' | 'thirst') => inv.filter((i) => ITEMS[i.id].kind === kind).sort((a, b) => (ITEMS[b.id][key] ?? 0) - (ITEMS[a.id][key] ?? 0))[0];
+    add(best('food', 'hunger'));
+    add(best('drink', 'thirst'));
+    for (const it of inv) if (['food', 'drink', 'med'].includes(ITEMS[it.id].kind)) add(it);
+    const slots: (Item | null)[] = [...out];
+    while (slots.length < 5) slots.push(null);
+    return slots;
+  }
+
+  private updateHotbar() {
+    const g = this.game;
+    this.hot = this.hotItems();
+    const key = this.hot.map((it) => (it ? `${it.id}:${g.count(it.id)}:${it === g.player.weapon}` : '-')).join('|');
+    if (key === this.hotKey) return;
+    this.hotKey = key;
+    const bar = $('#hotbar');
+    bar.innerHTML = '';
+    this.hot.forEach((it, k) => {
+      const b = el('button', 'hot' + (it ? '' : ' empty') + (it && it === g.player.weapon ? ' equipped' : '')) as HTMLButtonElement;
+      b.type = 'button';
+      if (it) {
+        const d = ITEMS[it.id];
+        const n = g.count(it.id);
+        b.innerHTML = `<span class="k">${k + 1}</span>${d.icon}${n > 1 ? `<span class="q">${n}</span>` : ''}`;
+        b.title = d.name;
+      }
+      b.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); this.useHot(k); };
+      bar.append(b);
+    });
+  }
+
+  private useHot(k: number) {
+    const it = this.hot[k];
+    if (!it) return;
+    const d = ITEMS[it.id];
+    if (d.kind === 'melee' || d.kind === 'gun') {
+      if (this.game.player.weapon !== it) { this.game.player.weapon = it; this.toast(`${d.name} ausgerüstet.`, 'info'); }
+    } else this.game.useItem(it);
+    this.hotKey = '';
   }
 
   private placeName() {
@@ -204,7 +294,10 @@ export class UI {
       const r = s.kind === 'stadt' ? 34 : 20;
       if (d < r && d < bd) { bd = d; best = s.name; }
     }
-    return best || 'Insel Nadeschda';
+    if (best) return best;
+    const w = g.world;
+    const i = w.idx(Math.floor(p.x), Math.floor(p.y));
+    return BIOME_NAMES[w.biome[i]] ?? 'Insel Nadeschda';
   }
 
   private cycleWeapon() {
@@ -225,18 +318,21 @@ export class UI {
     const p = this.game.player;
     const span = 56; // tiles shown
     const s = c.width / span;
+    g.setTransform(1, 0, 0, 1, 0, 0);
     g.imageSmoothingEnabled = false;
     g.fillStyle = '#1d5272';
     g.fillRect(0, 0, c.width, c.height);
-    g.drawImage(this.renderer.minimap, p.x - span / 2, p.y - span / 2, span, span, 0, 0, c.width, c.height);
-    g.save();
+    // turned by 45° so that up on the minimap is up on the screen
     g.translate(c.width / 2, c.height / 2);
+    g.rotate(Math.PI / 4);
+    g.scale(s, s);
+    g.drawImage(this.renderer.minimap, -p.x, -p.y);
     g.rotate(p.angle);
+    g.scale(1 / s, 1 / s);
     g.fillStyle = '#ffdd55';
     g.strokeStyle = '#000';
-    g.beginPath(); g.moveTo(6, 0); g.lineTo(-4, -4); g.lineTo(-4, 4); g.closePath(); g.fill(); g.stroke();
-    g.restore();
-    void s;
+    g.beginPath(); g.moveTo(7, 0); g.lineTo(-4, -4.5); g.lineTo(-4, 4.5); g.closePath(); g.fill(); g.stroke();
+    g.setTransform(1, 0, 0, 1, 0, 0);
   }
 
   private drawMap() {
@@ -323,58 +419,50 @@ export class UI {
     requestAnimationFrame(() => this.drawMap());
   }
 
-  private openPause() {
+  private openPause(tab: 'menu' | 'settings' | 'help' = 'menu') {
     this.panel = 'pause';
     this.input.releaseAll();
-    const body = el('div', 'pause', `
-      <p><b>Spiel pausiert.</b> Dein Spiel wird automatisch gespeichert.</p>
-      <h3>Steuerung</h3>
-      <table>
-        <tr><td>Laufen</td><td>WASD / Pfeiltasten · Handy: linke Bildschirmhälfte ziehen</td></tr>
-        <tr><td>Rennen</td><td>Shift · Handy: 🏃 (macht Lärm!)</td></tr>
-        <tr><td>Angreifen</td><td>Linksklick / Leertaste · Handy: ⚔️ (zielt automatisch)</td></tr>
-        <tr><td>Benutzen</td><td>E · Handy: ✋ (Türen, Schränke, Brunnen, Betten)</td></tr>
-        <tr><td>Verbarrikadieren</td><td>B · Handy: 🔨 (Hammer + Bretter + 2 Nägel)</td></tr>
-        <tr><td>Rucksack · Karte</td><td>I · M · Handy: 🎒 · 🗺️</td></tr>
-        <tr><td>Waffe wechseln · Nachladen</td><td>Q · R · Handy: Waffe antippen · ⟳</td></tr>
-      </table>
-      <h3>Tipps</h3>
-      <ul>
-        <li>Zombies hören Lärm: Rennen, Schüsse, Fenster einschlagen und Hämmern locken sie an.</li>
-        <li>Ein Biss ist tödlich. Kratzer bluten – benutze sofort einen Verband.</li>
-        <li>Brunnen in Dörfern geben dir unbegrenzt Wasser.</li>
-        <li>Nachts siehst du kaum etwas – eine Taschenlampe hilft.</li>
-      </ul>`);
-    const row = el('div', 'row');
-    const resume = el('button', 'btn primary', 'Weiterspielen');
-    resume.onclick = () => this.closePanel();
-    const quit = el('button', 'btn', 'Speichern & Hauptmenü');
-    quit.onclick = () => { this.game.save(); this.closePanel(); this.onQuit(); };
-    row.append(resume, quit);
-    body.append(row);
-    $('#panel').className = 'panel';
-    this.showPanel('Pause', body);
-  }
-
-  private itemRow(it: Item, buttons: [string, () => void, string?][]) {
-    const d = ITEMS[it.id];
-    const p = this.game.player;
-    const row = el('div', 'item' + (p.weapon === it ? ' equipped' : ''));
-    let info = `${fmtKg(d.weight * it.qty)} kg`;
-    if (d.kind === 'gun') info = `${it.loaded}/${d.magazine} geladen · ` + info;
-    else if (it.dur !== undefined) info = `${Math.round((it.dur / (d.durability ?? 1)) * 100)}% · ` + info;
-    if (d.hunger && d.hunger > 0) info = `Hunger −${d.hunger} · ` + info;
-    if (d.thirst && d.thirst > 0) info = `Durst −${d.thirst} · ` + info;
-    if (d.desc) info = d.desc + ' · ' + info;
-    row.innerHTML = `<span class="ii">${d.icon}</span><span class="in"><b>${d.name}${it.qty > 1 ? ` ×${it.qty}` : ''}</b><small>${info}</small></span>`;
-    const bb = el('span', 'ib');
-    for (const [label, fn, cls] of buttons) {
-      const b = el('button', 'btn small ' + (cls ?? ''), label);
-      b.onclick = (e) => { e.stopPropagation(); fn(); };
-      bb.append(b);
+    const g = this.game;
+    const body = el('div', 'pause');
+    const tabs = el('div', 'tabs');
+    const content = el('div');
+    const show = (t: typeof tab) => {
+      for (const b of tabs.children) b.classList.toggle('on', (b as HTMLElement).dataset.t === t);
+      content.innerHTML = '';
+      if (t === 'settings') content.append(buildSettings());
+      else if (t === 'help') content.append(buildHelp());
+      else {
+        const d = DIFFICULTY[g.opts.difficulty];
+        const info = el('div', 'island-info');
+        info.innerHTML = `
+          <div><span>Insel-Nummer</span><b>${g.world.seed}</b></div>
+          <div><span>Schwierigkeit</span><b>${d.label}</b></div>
+          <div><span>Uhrzeit</span><b>Tag ${g.day}, ${g.clock()}</b></div>
+          <div><span>Zombies getötet</span><b>${g.player.kills}</b></div>`;
+        const list = el('div', 'menu-list');
+        const btn = (text: string, sub: string, fn: () => void, primary = false) => {
+          const b = el('button', 'menu-btn' + (primary ? ' primary' : ''));
+          b.append(el('b', '', text), el('small', '', sub));
+          b.onclick = fn;
+          list.append(b);
+        };
+        btn('Weiterspielen', 'Zurück auf die Insel', () => this.closePanel(), true);
+        btn('Einstellungen', 'Bild, Nächte, Handy-Steuerung', () => show('settings'));
+        btn('Anleitung', 'Steuerung und Tipps', () => show('help'));
+        btn('Speichern & Hauptmenü', 'Dein Spiel wird gespeichert', () => { g.save(); this.closePanel(); this.onQuit(); });
+        content.append(info, list, el('p', 'help', 'Dein Spiel wird alle 30 Sekunden automatisch gespeichert.'));
+      }
+    };
+    for (const [t, label] of [['menu', 'Pause'], ['settings', 'Einstellungen'], ['help', 'Anleitung']] as const) {
+      const b = el('button', 'tab', label);
+      b.dataset.t = t;
+      b.onclick = () => show(t);
+      tabs.append(b);
     }
-    row.append(bb);
-    return row;
+    body.append(tabs, content);
+    show(tab);
+    $('#panel').className = 'panel';
+    this.showPanel('⏸ Pause', body);
   }
 
   private useLabel(it: Item) {
@@ -390,49 +478,117 @@ export class UI {
     }
   }
 
-  private invList(withPut: boolean) {
+  private category(it: Item): 'essen' | 'medizin' | 'waffen' | 'sonst' {
+    const k = ITEMS[it.id].kind;
+    if (k === 'food' || k === 'drink') return 'essen';
+    if (k === 'med') return 'medizin';
+    if (k === 'melee' || k === 'gun' || k === 'ammo') return 'waffen';
+    return 'sonst';
+  }
+
+  /** one item as a square tile */
+  private tile(it: Item, onTap: () => void, selected = false) {
+    const d = ITEMS[it.id];
+    const p = this.game.player;
+    const t = el('button', 'tile' + (selected ? ' sel' : '') + (p.weapon === it ? ' equipped' : '')) as HTMLButtonElement;
+    t.type = 'button';
+    t.title = d.name;
+    let extra = '';
+    if (it.qty > 1) extra += `<span class="q">${it.qty}</span>`;
+    if (d.kind === 'gun') extra += `<span class="q">${it.loaded}/${d.magazine}</span>`;
+    else if (it.dur !== undefined) extra += `<span class="d"><i style="width:${Math.round((it.dur / (d.durability ?? 1)) * 100)}%"></i></span>`;
+    t.innerHTML = `${d.icon}${extra}`;
+    t.onclick = onTap;
+    return t;
+  }
+
+  private info(it: Item) {
+    const d = ITEMS[it.id];
+    const parts: string[] = [];
+    if (d.desc) parts.push(d.desc);
+    if (d.hunger && d.hunger > 0) parts.push(`Hunger −${d.hunger}`);
+    if (d.thirst && d.thirst > 0) parts.push(`Durst −${d.thirst}`);
+    if (d.heal) parts.push(`Gesundheit +${d.heal}`);
+    if (d.damage) parts.push(`Schaden ${d.damage}${d.pellets ? ` ×${d.pellets}` : ''}`);
+    if (d.kind === 'gun') parts.push(`${it.loaded}/${d.magazine} geladen`);
+    else if (it.dur !== undefined) parts.push(`${Math.round((it.dur / (d.durability ?? 1)) * 100)} % Haltbarkeit`);
+    parts.push(`${fmtKg(d.weight * it.qty)} kg`);
+    return parts.join(' · ');
+  }
+
+  private weightBar() {
     const g = this.game;
-    const list = el('div', 'list');
-    if (!g.player.inv.length) list.append(el('div', 'empty', 'Dein Rucksack ist leer.'));
-    for (const it of [...g.player.inv]) {
-      const btns: [string, () => void, string?][] = [];
-      const u = this.useLabel(it);
-      if (u) btns.push([u, () => g.useItem(it), 'primary']);
-      if (withPut && this.loot) btns.push(['Hineinlegen ➜', () => g.put(this.loot!.items, it)]);
-      else btns.push(['Ablegen', () => g.drop(it)]);
-      list.append(this.itemRow(it, btns));
-    }
-    return list;
+    const f = g.weight() / g.capacity();
+    const box = el('div', 'weight');
+    box.innerHTML = `<span>🎒 ${fmtKg(g.weight())} / ${fmtKg(g.capacity())} kg</span><span class="bar2"><i class="${f > 1 ? 'over' : ''}" style="width:${Math.min(100, f * 100)}%"></i></span>`;
+    return box;
   }
 
   refreshPanels() {
     const g = this.game;
     const p = g.player;
     this.lastInvKey = JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + (p.weapon ? p.inv.indexOf(p.weapon) : -1);
-    const weight = `${fmtKg(g.weight())} / ${fmtKg(g.capacity())} kg`;
+    if (this.selected && !p.inv.includes(this.selected)) this.selected = null;
     if (this.panel === 'inv') {
-      const body = el('div');
-      body.append(this.invList(false));
-      this.showPanel(`🎒 Rucksack · ${weight}`, body);
+      const body = el('div', 'inv');
+      body.append(this.weightBar());
+      const cats = el('div', 'cats');
+      for (const [k, label] of [['alle', 'Alles'], ['essen', '🍞 Essen & Trinken'], ['medizin', '🩹 Medizin'], ['waffen', '🪓 Waffen'], ['sonst', '🔧 Sonstiges']] as const) {
+        const c = el('button', 'cat' + (this.invCat === k ? ' on' : ''), label);
+        c.onclick = () => { this.invCat = k; this.refreshPanels(); };
+        cats.append(c);
+      }
+      body.append(cats);
+      const grid = el('div', 'grid');
+      const shown = p.inv.filter((it) => this.invCat === 'alle' || this.category(it) === this.invCat);
+      for (const it of shown) grid.append(this.tile(it, () => { this.selected = it; this.refreshPanels(); }, it === this.selected));
+      for (let k = shown.length; k < Math.max(10, Math.ceil(shown.length / 5) * 5); k++) grid.append(el('div', 'tile empty-slot'));
+      body.append(grid);
+      // the chosen item and what to do with it
+      const it = this.selected;
+      const det = el('div', 'detail' + (it ? '' : ' none'));
+      if (!it) det.textContent = p.inv.length ? 'Tippe auf einen Gegenstand.' : 'Dein Rucksack ist leer. Durchsuche Schränke, Autos und Leichen.';
+      else {
+        const d = ITEMS[it.id];
+        det.innerHTML = `<span class="big-ic">${d.icon}</span><span class="txt"><b>${d.name}${it.qty > 1 ? ` ×${it.qty}` : ''}</b><small>${this.info(it)}</small></span>`;
+        const acts = el('span', 'acts');
+        const u = this.useLabel(it);
+        if (u) {
+          const b = el('button', 'btn small primary', u);
+          b.onclick = () => g.useItem(it);
+          acts.append(b);
+        }
+        const drop = el('button', 'btn small', 'Ablegen');
+        drop.onclick = () => { g.drop(it); this.selected = null; };
+        acts.append(drop);
+        det.append(acts);
+      }
+      body.append(det);
+      this.showPanel('Rucksack', body);
     } else if (this.panel === 'loot' && this.loot) {
       const lt = this.loot;
-      const body = el('div', 'cols');
-      const left = el('div', 'col');
-      const head = el('div', 'col-head', `<b>${lt.name}</b>`);
+      const body = el('div', 'inv');
+      const cols = el('div', 'loot-cols');
+      const left = el('div', 'loot-col');
+      const h = el('h3', '', `${lt.name}`);
       if (lt.items.length) {
         const all = el('button', 'btn small primary', 'Alles nehmen');
         all.onclick = () => { for (const it of [...lt.items]) g.take(lt.items, it, lt.i); };
-        head.append(all);
+        h.append(all);
       }
-      left.append(head);
-      const ll = el('div', 'list');
-      if (!lt.items.length) ll.append(el('div', 'empty', 'Leer.'));
-      for (const it of [...lt.items]) ll.append(this.itemRow(it, [['Nehmen', () => g.take(lt.items, it, lt.i), 'primary']]));
-      left.append(ll);
-      const right = el('div', 'col');
-      right.append(el('div', 'col-head', `<b>Dein Rucksack</b> <small>${weight}</small>`));
-      right.append(this.invList(true));
-      body.append(left, right);
+      left.append(h);
+      const lg = el('div', 'grid');
+      for (const it of [...lt.items]) lg.append(this.tile(it, () => g.take(lt.items, it, lt.i)));
+      if (!lt.items.length) lg.append(el('div', 'tip', 'Leer.'));
+      left.append(lg);
+      const right = el('div', 'loot-col');
+      right.append(el('h3', '', `Rucksack <small>${fmtKg(g.weight())} / ${fmtKg(g.capacity())} kg</small>`));
+      const rg = el('div', 'grid');
+      for (const it of [...p.inv]) rg.append(this.tile(it, () => g.put(lt.items, it)));
+      if (!p.inv.length) rg.append(el('div', 'tip', 'Leer.'));
+      right.append(rg);
+      cols.append(left, right);
+      body.append(cols, el('p', 'tip', 'Antippen zum Nehmen oder Hineinlegen'));
       this.showPanel(`Durchsuchen: ${lt.name}`, body);
     }
   }

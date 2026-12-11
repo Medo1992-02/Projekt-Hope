@@ -14,6 +14,14 @@ Du wachst auf der **Insel Nadeschda** auf (*Nadeschda* heißt „Hoffnung“). D
 - **Verbarrikadieren:** Hammer + Bretter + 2 Nägel pro Brett, bis zu 4 Bretter pro Tür oder Fenster
 - **Tag und Nacht:** nachts siehst du kaum etwas – eine Taschenlampe hilft
 - **Brunnen** in den Dörfern geben unbegrenzt Wasser, **Betten** zum Schlafen
+- **Biome:** Taiga, Moor, Birkenhain, Mischwald, Heide, Sonnenblumensteppe, Felsklippen, Seen und Strände
+- **Wetter:** Sonne, Wolken, Regen (übertönt Geräusche) und Nebel (weniger Sicht für alle)
+- **Grafik-Qualität** Auto, Niedrig, Mittel, Hoch oder Ultra: echte Schatten, die mit der Sonne wandern, Grasbüschel, Wind, brennende Wracks mit Feuerschein, Filmkorn. „Auto“ schaltet herunter, wenn das Spiel ruckelt.
+- **Blut & Gore** in drei Stufen (Aus, Normal, Extrem)
+- **3D-Grafik im PS2-Stil** (WebGL mit three.js) mit dynamischer Auflösung für mindestens 30 FPS; klassische 2D-Ansicht als Alternative
+- **Figuren mit Gelenken**, Gesichtern und Kleidung; Zombies mit fleckiger Haut, zerrissener, blutiger Kleidung
+- **Apokalypse:** ausgebrannte Ruinen, Graffiti, Müll, Fässer, Straßensperren, Leichen zum Durchsuchen, umgekippte und brennende Wracks, Asche in der Luft
+- **Sound:** Schritte, Schläge, Schüsse, Zombie-Stöhnen, Türen, Glas, Regen, Wind und Grillen, alles live im Browser erzeugt
 - **Automatisches Speichern** im Browser
 - **Handy-Steuerung** mit Joystick und Buttons, als App auf dem Home-Bildschirm installierbar
 
