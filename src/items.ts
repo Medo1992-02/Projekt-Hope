@@ -124,9 +124,9 @@ const LOOT: Record<ContainerType, { rolls: [number, number]; table: Loot[] }> = 
   auto: { rolls: [0, 2], table: [['wasser', 3], ['chips', 2], ['schokolade', 2], ['verband', 2], ['taschenlampe', 1], ['sporttasche', 1], ['brechstange', 0.6], ['mun9', 0.3, 2, 6]] },
 };
 
-export function rollLoot(type: ContainerType, rnd: () => number): Item[] {
+export function rollLoot(type: ContainerType, rnd: () => number, bonus = 0): Item[] {
   const spec = LOOT[type];
-  const n = spec.rolls[0] + Math.floor(rnd() * (spec.rolls[1] - spec.rolls[0] + 1));
+  const n = Math.max(0, spec.rolls[0] + Math.floor(rnd() * (spec.rolls[1] - spec.rolls[0] + 1)) + bonus);
   const total = spec.table.reduce((s, l) => s + l[1], 0);
   const out: Item[] = [];
   for (let i = 0; i < n; i++) {

@@ -3,6 +3,8 @@ import { Game, hasSave, clearSave } from './game';
 import { Input } from './input';
 import { Renderer } from './render';
 import { UI } from './ui';
+import { Menu } from './menu';
+import { settings, onSettingsChange, GameOptions, DEFAULT_OPTIONS } from './settings';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const $ = (id: string) => document.getElementById(id)!;
@@ -24,7 +26,9 @@ function start(g: Game) {
     const days = Math.floor(g.time / 60 / 24), hours = Math.floor((g.time / 60) % 24);
     $('death-text').innerHTML =
       `Du hast <b>${days} Tage und ${hours} Stunden</b> auf der Insel Nadeschda überlebt.<br>` +
-      `Todesursache: <b>${g.deathCause}</b> · Getötete Zombies: <b>${g.player.kills}</b>`;
+      `Todesursache: <b>${g.deathCause}</b> · Getötete Zombies: <b>${g.player.kills}</b><br>` +
+      `<small>Insel-Nummer ${g.world.seed}</small>`;
+    lastOpts = g.opts;
     setTimeout(() => { $('death').hidden = false; }, 1200);
   };
   $('title').hidden = true;
@@ -40,8 +44,7 @@ function showTitle() {
   renderer?.stopWatching();
   renderer = new Renderer(canvas, backdrop);
   renderer.showPlayer = false;
-  $('title').hidden = false;
-  $('btn-continue').hidden = !hasSave();
+  menu.show();
 }
 
 function tryFullscreen() {
@@ -54,27 +57,33 @@ function tryFullscreen() {
   } catch { /* not allowed here */ }
 }
 
-let confirmNew = false;
-$('btn-new').onclick = () => {
-  // ask once inside the page (browser dialogs are blocked in some embeds)
-  if (hasSave() && !confirmNew) {
-    confirmNew = true;
-    $('btn-new').textContent = 'Wirklich? Dein Spielstand wird gelöscht';
-    setTimeout(() => { confirmNew = false; $('btn-new').textContent = 'Neues Spiel'; }, 4000);
-    return;
-  }
-  confirmNew = false;
-  $('btn-new').textContent = 'Neues Spiel';
+let lastOpts: GameOptions = DEFAULT_OPTIONS;
+const newGame = (opts: GameOptions, seed = (Math.random() * 1e9) | 0) => {
   clearSave();
-  start(new Game((Math.random() * 1e9) | 0));
+  lastOpts = opts;
+  start(new Game(seed, opts));
 };
-$('btn-continue').onclick = () => {
-  const g = Game.load();
-  if (g) start(g);
-  else { clearSave(); $('btn-continue').hidden = true; }
+const menu = new Menu($('title'), {
+  hasSave,
+  onContinue: () => {
+    const g = Game.load();
+    if (g) start(g);
+    else { clearSave(); menu.show(); }
+  },
+  onStart: (opts, seed) => newGame(opts, seed),
+});
+$('btn-again').onclick = () => newGame(lastOpts);
+$('btn-menu').onclick = () => { $('death').hidden = true; showTitle(); };
+
+// settings that live in the page itself (button size, left-handed, ...)
+const applyBodySettings = () => {
+  document.body.classList.toggle('lefty', settings.leftHanded);
+  document.body.dataset.buttons = settings.buttons;
+  document.body.classList.toggle('no-hints', !settings.hints);
+  $('fps').hidden = !settings.fps;
 };
-$('btn-again').onclick = () => start(new Game((Math.random() * 1e9) | 0));
-$('btn-continue').hidden = !hasSave();
+applyBodySettings();
+onSettingsChange(applyBodySettings);
 
 // a living island behind the title screen
 const backdrop = new Game(20261210);
@@ -97,8 +106,15 @@ window.addEventListener('pagehide', () => game?.save());
 
 let last = performance.now();
 let titleT = 0;
+let fpsT = 0, fpsN = 0;
 function loop(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
+  fpsT += now - last;
+  fpsN++;
+  if (fpsT > 500) {
+    if (settings.fps) $('fps').textContent = `${Math.round((fpsN * 1000) / fpsT)} FPS`;
+    fpsT = 0; fpsN = 0;
+  }
   last = now;
   input.update();
   if (game && renderer && ui) {

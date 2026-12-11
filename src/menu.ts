@@ -1,0 +1,212 @@
+// Main menu, new-game options, settings and the how-to-play page.
+
+import {
+  settings, setSetting, resetSettings, Settings, GameOptions, DEFAULT_OPTIONS, DIFFICULTY, Difficulty, StartTime,
+} from './settings';
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+
+/** a row of buttons where exactly one is chosen */
+function segmented<T extends string | number>(label: string, value: T, choices: [T, string][], onPick: (v: T) => void, note?: (v: T) => string) {
+  const row = el('div', 'opt');
+  const lab = el('div', 'opt-label', label);
+  const seg = el('div', 'seg');
+  const hint = el('div', 'opt-note');
+  const paint = (v: T) => {
+    for (const b of seg.children) b.classList.toggle('on', (b as HTMLElement).dataset.v === String(v));
+    if (note) hint.textContent = note(v);
+  };
+  for (const [v, text] of choices) {
+    const b = el('button', 'seg-btn', text);
+    b.type = 'button';
+    b.dataset.v = String(v);
+    b.onclick = () => { onPick(v); paint(v); };
+    seg.append(b);
+  }
+  row.append(lab, seg);
+  if (note) row.append(hint);
+  paint(value);
+  return row;
+}
+
+/** an on/off switch */
+function toggle(label: string, desc: string, value: boolean, onChange: (v: boolean) => void) {
+  const row = el('label', 'opt toggle');
+  const text = el('div', 'opt-text');
+  text.append(el('div', 'opt-label', label), el('div', 'opt-note', desc));
+  const sw = el('input');
+  sw.type = 'checkbox';
+  sw.checked = value;
+  sw.onchange = () => onChange(sw.checked);
+  const knob = el('span', 'switch');
+  row.append(text, sw, knob);
+  return row;
+}
+
+export function buildSettings(): HTMLElement {
+  const box = el('div', 'settings');
+  const set = <K extends keyof Settings>(k: K) => (v: Settings[K]) => setSetting(k, v);
+  box.append(el('h3', '', 'Bild'));
+  box.append(segmented('Zoom', settings.zoom, [['nah', 'Nah'], ['normal', 'Normal'], ['weit', 'Weit']], set('zoom')));
+  box.append(segmented('Nächte', settings.nights, [['hell', 'Hell'], ['normal', 'Normal'], ['dunkel', 'Stockdunkel']], set('nights'),
+    (v) => (v === 'dunkel' ? 'Ohne Taschenlampe siehst du fast nichts. Gruselig!' : v === 'hell' ? 'Nachts siehst du weiter.' : 'Nachts wird es dunkel, eine Taschenlampe hilft.')));
+  box.append(toggle('Bildschirmwackeln', 'Bei Treffern und Schüssen wackelt das Bild.', settings.shake, set('shake')));
+  box.append(toggle('Blut', 'Blutflecken und Blut an Zombies anzeigen.', settings.blood, set('blood')));
+  box.append(el('h3', '', 'Handy-Steuerung'));
+  box.append(segmented('Buttons', settings.buttons, [['klein', 'Klein'], ['normal', 'Normal'], ['gross', 'Groß']], set('buttons')));
+  box.append(toggle('Linkshänder', 'Buttons links, Joystick rechts.', settings.leftHanded, set('leftHanded')));
+  box.append(el('h3', '', 'Anzeige'));
+  box.append(toggle('Hinweise', 'Zeigt, was du gerade benutzen kannst, und Tipps am Anfang.', settings.hints, set('hints')));
+  box.append(toggle('FPS anzeigen', 'Bilder pro Sekunde oben links.', settings.fps, set('fps')));
+  const reset = el('button', 'btn small', 'Alles zurücksetzen');
+  reset.type = 'button';
+  reset.onclick = () => {
+    resetSettings();
+    box.replaceWith(buildSettings());
+  };
+  const r = el('div', 'row');
+  r.append(reset);
+  box.append(r);
+  return box;
+}
+
+export function buildHelp(): HTMLElement {
+  const box = el('div', 'help-page');
+  box.innerHTML = `
+    <h3>Ziel</h3>
+    <p>Überlebe so lange wie möglich auf der Insel Nadeschda. Durchsuche Häuser nach Essen, Wasser, Waffen und Werkzeug, verbarrikadiere dich und meide die Horden.</p>
+    <h3>Steuerung</h3>
+    <table>
+      <tr><td>Laufen</td><td>WASD / Pfeiltasten · Handy: Bildschirm ziehen</td></tr>
+      <tr><td>Rennen</td><td>Shift · Handy: 🏃 (macht Lärm!)</td></tr>
+      <tr><td>Angreifen</td><td>Linksklick / Leertaste · Handy: ⚔️ (zielt automatisch)</td></tr>
+      <tr><td>Benutzen</td><td>E · Handy: ✋ (Türen, Fenster, Schränke, Brunnen, Betten)</td></tr>
+      <tr><td>Verbarrikadieren</td><td>B · Handy: 🔨 (Hammer + Bretter + 2 Nägel)</td></tr>
+      <tr><td>Rucksack · Karte</td><td>I · M · Handy: 🎒 · 🗺️</td></tr>
+      <tr><td>Waffe wechseln · Nachladen</td><td>Q · R · Handy: Waffe antippen · ⟳</td></tr>
+      <tr><td>Pause</td><td>Esc · Handy: ⏸</td></tr>
+    </table>
+    <h3>Tipps</h3>
+    <ul>
+      <li>Zombies hören Lärm: Rennen, Schüsse und Hämmern locken sie an.</li>
+      <li>Ein Biss ist tödlich. Kratzer bluten – benutze sofort einen Verband.</li>
+      <li>Fenster kannst du leise öffnen und hindurchklettern.</li>
+      <li>Brunnen in den Dörfern geben unbegrenzt Wasser.</li>
+      <li>In Läden findest du Essen, in der Apotheke Verbände, bei der Polizei Waffen, in Werkstätten Werkzeug und Bretter.</li>
+      <li>Schlafe in einem Bett, wenn keine Zombies in der Nähe sind.</li>
+    </ul>`;
+  return box;
+}
+
+export interface MenuHandlers {
+  hasSave: () => boolean;
+  onContinue: () => void;
+  onStart: (opts: GameOptions, seed: number) => void;
+}
+
+/** the title screen with its pages */
+export class Menu {
+  private body: HTMLElement;
+  private opts: GameOptions;
+  private seedText = '';
+
+  constructor(private root: HTMLElement, private h: MenuHandlers) {
+    this.body = root.querySelector('#menu-body') as HTMLElement;
+    let saved: Partial<GameOptions> = {};
+    try { saved = JSON.parse(localStorage.getItem('projekt-hope-newgame') || '{}'); } catch { /* none */ }
+    this.opts = { ...DEFAULT_OPTIONS, ...saved };
+    this.main();
+  }
+
+  show() {
+    this.root.hidden = false;
+    this.main();
+  }
+
+  private page(title: string | null, content: HTMLElement, back = true) {
+    this.body.innerHTML = '';
+    if (title) {
+      const head = el('div', 'menu-head');
+      if (back) {
+        const b = el('button', 'btn back', '‹ Zurück');
+        b.type = 'button';
+        b.onclick = () => this.main();
+        head.append(b);
+      }
+      head.append(el('h2', '', title));
+      this.body.append(head);
+    }
+    this.body.append(content);
+    this.root.querySelector('.menu')?.scrollTo(0, 0);
+  }
+
+  main() {
+    const box = el('div', 'menu-main');
+    const story = el('p', 'story');
+    story.innerHTML = 'Vor drei Tagen erreichte die Seuche die Insel. Die Fähre aus Kaltenmost kommt nicht mehr, das Radio schweigt. ' +
+      'Zwischen Fachwerkhäusern, Holzhütten und Zwiebeltürmen wandern die Toten.<br><b>Nadeschda</b> heißt <i>Hoffnung</i>. Mehr hast du nicht.';
+    const list = el('div', 'menu-list');
+    const btn = (text: string, sub: string, fn: () => void, primary = false) => {
+      const b = el('button', 'menu-btn' + (primary ? ' primary' : ''));
+      b.type = 'button';
+      b.append(el('b', '', text), el('small', '', sub));
+      b.onclick = fn;
+      list.append(b);
+    };
+    if (this.h.hasSave()) btn('Weiterspielen', 'Dein gespeichertes Spiel', () => this.h.onContinue(), true);
+    btn('Neues Spiel', 'Schwierigkeit, Startzeit und Insel wählen', () => this.newGame(), !this.h.hasSave());
+    btn('Einstellungen', 'Bild, Nächte, Handy-Steuerung', () => this.page('Einstellungen', buildSettings()));
+    btn('Anleitung', 'Steuerung und Tipps zum Überleben', () => this.page('Anleitung', buildHelp()));
+    box.append(story, list);
+    const foot = el('p', 'help', 'Tipp fürs iPhone: in Safari öffnen, Teilen → „Zum Home-Bildschirm“ für Vollbild.');
+    box.append(foot);
+    this.page(null, box, false);
+  }
+
+  private newGame() {
+    const o = this.opts;
+    const box = el('div', 'settings');
+    box.append(segmented<Difficulty>('Schwierigkeit', o.difficulty,
+      (Object.keys(DIFFICULTY) as Difficulty[]).map((k) => [k, DIFFICULTY[k].label]),
+      (v) => { o.difficulty = v; }, (v) => DIFFICULTY[v].desc));
+    box.append(segmented<StartTime>('Startzeit', o.start, [['morgen', 'Morgen 8:00'], ['abend', 'Abend 18:00'], ['nacht', 'Nacht 22:00']],
+      (v) => { o.start = v; }, (v) => (v === 'nacht' ? 'Du wachst mitten in der Nacht auf. Viel Glück.' : v === 'abend' ? 'Bald wird es dunkel.' : 'Ein ruhiger Morgen – noch.')));
+    box.append(segmented<10 | 20 | 40>('Tageslänge', o.dayMinutes, [[10, '10 Min'], [20, '20 Min'], [40, '40 Min']],
+      (v) => { o.dayMinutes = v; }, (v) => `Ein ganzer Tag im Spiel dauert ${v} echte Minuten.`));
+    const seedRow = el('div', 'opt');
+    seedRow.append(el('div', 'opt-label', 'Insel-Nummer'));
+    const seedIn = el('input', 'text-in');
+    seedIn.type = 'text';
+    seedIn.inputMode = 'numeric';
+    seedIn.placeholder = 'leer = zufällige Insel';
+    seedIn.value = this.seedText;
+    seedIn.oninput = () => { this.seedText = seedIn.value.replace(/[^0-9]/g, '').slice(0, 9); seedIn.value = this.seedText; };
+    seedRow.append(seedIn, el('div', 'opt-note', 'Mit derselben Nummer bekommst du dieselbe Insel. Die Nummer deiner Insel steht im Pausemenü.'));
+    box.append(seedRow);
+
+    const warn = el('p', 'warn-text');
+    const go = el('button', 'btn primary big', 'Los geht’s');
+    go.type = 'button';
+    let armed = false;
+    go.onclick = () => {
+      if (this.h.hasSave() && !armed) {
+        armed = true;
+        warn.textContent = 'Achtung: Dein gespeichertes Spiel wird überschrieben. Nochmal tippen zum Starten.';
+        go.textContent = 'Ja, neues Spiel starten';
+        return;
+      }
+      try { localStorage.setItem('projekt-hope-newgame', JSON.stringify(o)); } catch { /* storage blocked */ }
+      const seed = this.seedText ? Number(this.seedText) : (Math.random() * 1e9) | 0;
+      this.h.onStart({ ...o }, seed);
+    };
+    const r = el('div', 'row col');
+    r.append(warn, go);
+    box.append(r);
+    this.page('Neues Spiel', box);
+  }
+}

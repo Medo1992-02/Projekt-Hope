@@ -4,6 +4,8 @@ import { Game, MsgKind, Target } from './game';
 import { ITEMS, Item, CONTAINER_NAMES } from './items';
 import type { Input } from './input';
 import type { Renderer } from './render';
+import { buildSettings, buildHelp } from './menu';
+import { DIFFICULTY, settings } from './settings';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -32,10 +34,11 @@ export class UI {
     this.bindButtons();
     $('#hud').hidden = false;
     $('#touch').hidden = false;
-    this.toast('Du wachst auf. Draußen ist es still … zu still.', 'info');
-    setTimeout(() => this.toast(input.touchMode || 'ontouchstart' in window
-      ? 'Links ziehen = laufen · ⚔️ = angreifen · ✋ = benutzen'
-      : 'WASD laufen · Maus zielen · Klick angreifen · E benutzen · I Rucksack', 'info'), 2500);
+    this.toast(game.opts.start === 'nacht' ? 'Du wachst auf. Es ist stockdunkel …' : 'Du wachst auf. Draußen ist es still … zu still.', 'info');
+    if (settings.hints)
+      setTimeout(() => this.toast(input.touchMode || 'ontouchstart' in window
+        ? 'Ziehen = laufen · ⚔️ = angreifen · ✋ = benutzen'
+        : 'WASD laufen · Maus zielen · Klick angreifen · E benutzen · I Rucksack', 'info'), 2500);
   }
 
   destroy() {
@@ -326,37 +329,50 @@ export class UI {
     requestAnimationFrame(() => this.drawMap());
   }
 
-  private openPause() {
+  private openPause(tab: 'menu' | 'settings' | 'help' = 'menu') {
     this.panel = 'pause';
     this.input.releaseAll();
-    const body = el('div', 'pause', `
-      <p><b>Spiel pausiert.</b> Dein Spiel wird automatisch gespeichert.</p>
-      <h3>Steuerung</h3>
-      <table>
-        <tr><td>Laufen</td><td>WASD / Pfeiltasten · Handy: linke Bildschirmhälfte ziehen</td></tr>
-        <tr><td>Rennen</td><td>Shift · Handy: 🏃 (macht Lärm!)</td></tr>
-        <tr><td>Angreifen</td><td>Linksklick / Leertaste · Handy: ⚔️ (zielt automatisch)</td></tr>
-        <tr><td>Benutzen</td><td>E · Handy: ✋ (Türen, Schränke, Brunnen, Betten)</td></tr>
-        <tr><td>Verbarrikadieren</td><td>B · Handy: 🔨 (Hammer + Bretter + 2 Nägel)</td></tr>
-        <tr><td>Rucksack · Karte</td><td>I · M · Handy: 🎒 · 🗺️</td></tr>
-        <tr><td>Waffe wechseln · Nachladen</td><td>Q · R · Handy: Waffe antippen · ⟳</td></tr>
-      </table>
-      <h3>Tipps</h3>
-      <ul>
-        <li>Zombies hören Lärm: Rennen, Schüsse, Fenster einschlagen und Hämmern locken sie an.</li>
-        <li>Ein Biss ist tödlich. Kratzer bluten – benutze sofort einen Verband.</li>
-        <li>Brunnen in Dörfern geben dir unbegrenzt Wasser.</li>
-        <li>Nachts siehst du kaum etwas – eine Taschenlampe hilft.</li>
-      </ul>`);
-    const row = el('div', 'row');
-    const resume = el('button', 'btn primary', 'Weiterspielen');
-    resume.onclick = () => this.closePanel();
-    const quit = el('button', 'btn', 'Speichern & Hauptmenü');
-    quit.onclick = () => { this.game.save(); this.closePanel(); this.onQuit(); };
-    row.append(resume, quit);
-    body.append(row);
+    const g = this.game;
+    const body = el('div', 'pause');
+    const tabs = el('div', 'tabs');
+    const content = el('div');
+    const show = (t: typeof tab) => {
+      for (const b of tabs.children) b.classList.toggle('on', (b as HTMLElement).dataset.t === t);
+      content.innerHTML = '';
+      if (t === 'settings') content.append(buildSettings());
+      else if (t === 'help') content.append(buildHelp());
+      else {
+        const d = DIFFICULTY[g.opts.difficulty];
+        const info = el('div', 'island-info');
+        info.innerHTML = `
+          <div><span>Insel-Nummer</span><b>${g.world.seed}</b></div>
+          <div><span>Schwierigkeit</span><b>${d.label}</b></div>
+          <div><span>Uhrzeit</span><b>Tag ${g.day}, ${g.clock()}</b></div>
+          <div><span>Zombies getötet</span><b>${g.player.kills}</b></div>`;
+        const list = el('div', 'menu-list');
+        const btn = (text: string, sub: string, fn: () => void, primary = false) => {
+          const b = el('button', 'menu-btn' + (primary ? ' primary' : ''));
+          b.append(el('b', '', text), el('small', '', sub));
+          b.onclick = fn;
+          list.append(b);
+        };
+        btn('Weiterspielen', 'Zurück auf die Insel', () => this.closePanel(), true);
+        btn('Einstellungen', 'Bild, Nächte, Handy-Steuerung', () => show('settings'));
+        btn('Anleitung', 'Steuerung und Tipps', () => show('help'));
+        btn('Speichern & Hauptmenü', 'Dein Spiel wird gespeichert', () => { g.save(); this.closePanel(); this.onQuit(); });
+        content.append(info, list, el('p', 'help', 'Dein Spiel wird alle 30 Sekunden automatisch gespeichert.'));
+      }
+    };
+    for (const [t, label] of [['menu', 'Pause'], ['settings', 'Einstellungen'], ['help', 'Anleitung']] as const) {
+      const b = el('button', 'tab', label);
+      b.dataset.t = t;
+      b.onclick = () => show(t);
+      tabs.append(b);
+    }
+    body.append(tabs, content);
+    show(tab);
     $('#panel').className = 'panel';
-    this.showPanel('Pause', body);
+    this.showPanel('⏸ Pause', body);
   }
 
   private itemRow(it: Item, buttons: [string, () => void, string?][]) {

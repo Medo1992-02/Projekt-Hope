@@ -30,6 +30,7 @@
       <div class="clockbox"><div id="clock">Tag 1 · 08:00</div><div id="place"></div><div id="kills"></div></div>
       <canvas id="minimap" width="120" height="120"></canvas>
     </div>
+    <div id="fps" hidden></div>
     <div id="toasts"></div>
     <div id="hint" hidden></div>
     <button id="weapon" class="weapon"></button>
@@ -43,11 +44,13 @@
       <button id="b-inv" class="tb small">🎒</button>
     </div>
     <div class="tbtns">
-      <button id="b-barricade" class="tb mid" hidden>🔨</button>
-      <button id="b-reload" class="tb mid" hidden>⟳</button>
-      <button id="b-run" class="tb mid">🏃</button>
-      <button id="b-action" class="tb mid">✋</button>
-      <button id="b-attack" class="tb big">⚔️</button>
+      <div class="tscale">
+        <button id="b-barricade" class="tb mid" hidden>🔨</button>
+        <button id="b-reload" class="tb mid" hidden>⟳</button>
+        <button id="b-run" class="tb mid">🏃</button>
+        <button id="b-action" class="tb mid">✋</button>
+        <button id="b-attack" class="tb big">⚔️</button>
+      </div>
     </div>
   </div>
 
@@ -59,26 +62,24 @@
 
   <!-- title screen -->
   <div id="title" class="screen">
-    <div class="title-card">
-      <h1>PROJEKT <span>HOPE</span></h1>
-      <p class="sub">Insel Nadeschda · Zombie-Survival</p>
-      <p class="story">Vor drei Tagen erreichte die Seuche die Insel. Die Fähre aus Kaltenmost kommt nicht mehr, das Radio schweigt.
-        Zwischen Fachwerkhäusern, Holzhütten und Zwiebeltürmen wandern die Toten.<br><b>Nadeschda</b> heißt <i>Hoffnung</i>. Mehr hast du nicht.</p>
-      <div class="row col">
-        <button id="btn-continue" class="btn primary" hidden>Weiterspielen</button>
-        <button id="btn-new" class="btn primary">Neues Spiel</button>
+    <div class="menu">
+      <div class="logo">
+        <h1>PROJEKT <span>HOPE</span></h1>
+        <p class="sub">Insel Nadeschda · Zombie-Survival</p>
       </div>
-      <p class="help">PC: WASD · Maus · Klick · E · I · M &nbsp;|&nbsp; Handy: linke Seite ziehen, Buttons rechts.<br>
-        Tipp fürs iPhone: Teilen → „Zum Home-Bildschirm“ für Vollbild.</p>
+      <div id="menu-body"></div>
     </div>
   </div>
 
   <!-- death screen -->
   <div id="death" class="screen" hidden>
-    <div class="title-card">
-      <h1 class="dead">DIE HOFFNUNG IST GESTORBEN</h1>
+    <div class="menu">
+      <div class="logo"><h1 class="dead">DIE HOFFNUNG IST GESTORBEN</h1></div>
       <p id="death-text" class="story"></p>
-      <div class="row col"><button id="btn-again" class="btn primary">Neues Spiel</button></div>
+      <div class="menu-list">
+        <button id="btn-again" class="menu-btn primary" type="button"><b>Nochmal</b><small>Neue Insel, gleiche Einstellungen</small></button>
+        <button id="btn-menu" class="menu-btn" type="button"><b>Hauptmenü</b><small>Schwierigkeit und Optionen ändern</small></button>
+      </div>
     </div>
   </div>
 

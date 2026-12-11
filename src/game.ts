@@ -4,9 +4,8 @@ import { World, O, T, MAX_PLANKS } from './world';
 import { Item, ITEMS, makeItem, addItem, itemWeight, rollLoot, CONTAINER_NAMES } from './items';
 import { Rng, hash2 } from './rng';
 import type { Input } from './input';
+import { GameOptions, DEFAULT_OPTIONS, DIFFICULTY, START_HOURS } from './settings';
 
-export const GAME_MIN_PER_SEC = 1.2; // one in-game day = 20 real minutes
-const START_HOUR = 8;
 
 export interface Zombie {
   x: number; y: number;
@@ -87,7 +86,17 @@ export class Game {
   private flowT = 0;
   private saveT = 0;
 
-  constructor(seed: number) {
+  readonly opts: GameOptions;
+  /** in-game minutes per real second */
+  readonly minPerSec: number;
+  readonly startHour: number;
+  private diff: (typeof DIFFICULTY)[keyof typeof DIFFICULTY];
+
+  constructor(seed: number, opts: GameOptions = DEFAULT_OPTIONS) {
+    this.opts = { ...DEFAULT_OPTIONS, ...opts };
+    this.minPerSec = 1440 / (this.opts.dayMinutes * 60);
+    this.startHour = START_HOURS[this.opts.start];
+    this.diff = DIFFICULTY[this.opts.difficulty];
     this.world = new World(seed);
     this.rng = new Rng(seed ^ 0x5bd1e995);
     const n = this.flowR * 2 + 1;
@@ -101,7 +110,27 @@ export class Game {
       weapon: null,
       atkCd: 0, swing: 0, muzzle: 0, running: false, moving: false, kills: 0, reloadT: 0, hurtT: 0, noiseT: 0, anim: 0,
     };
-    for (const z of this.world.zombieSpawns) this.spawnZombie(z.x, z.y);
+    this.spawnHorde();
+  }
+
+  /** place the island's zombies, more or fewer depending on the difficulty */
+  private spawnHorde() {
+    const want = this.diff.zombies;
+    const w = this.world;
+    for (const z of w.zombieSpawns) {
+      if (want < 1 && this.rng.next() > want) continue;
+      this.spawnZombie(z.x, z.y);
+    }
+    // extra zombies next to the planned ones
+    let extra = Math.round(w.zombieSpawns.length * Math.max(0, want - 1));
+    for (let k = 0; k < extra * 10 && extra > 0; k++) {
+      const base = this.rng.pick(w.zombieSpawns);
+      const x = Math.floor(base.x + this.rng.range(-3, 3)), y = Math.floor(base.y + this.rng.range(-3, 3));
+      if (w.solid(x, y) || !w.isLand(x, y)) continue;
+      if (Math.hypot(x - w.start.x, y - w.start.y) < 16) continue;
+      this.spawnZombie(x + 0.5, y + 0.5);
+      extra--;
+    }
   }
 
   private spawnZombie(x: number, y: number) {
@@ -109,15 +138,15 @@ export class Game {
     const hp = r.range(70, 130);
     this.zombies.push({
       x, y, hp, maxHp: hp, angle: r.range(0, Math.PI * 2), state: 'idle', tx: x, ty: y,
-      speed: r.range(0.75, 1.15), atkCd: 0, stagger: 0, thinkT: r.next(), lostT: 0,
+      speed: r.range(0.75, 1.15) * this.diff.speed * (this.opts.difficulty === 'albtraum' && r.chance(0.15) ? 2 : 1), atkCd: 0, stagger: 0, thinkT: r.next(), lostT: 0,
       look: r.int(0, 1e6), dead: false, deadT: 0, anim: r.next() * 10,
     });
   }
 
   // ------------------------------------------------------------------ time
 
-  get day() { return Math.floor((this.time / 60 + START_HOUR) / 24) + 1; }
-  get hour() { return ((this.time / 60 + START_HOUR) % 24); }
+  get day() { return Math.floor((this.time / 60 + this.startHour) / 24) + 1; }
+  get hour() { return ((this.time / 60 + this.startHour) % 24); }
   clock() {
     const h = Math.floor(this.hour), m = Math.floor((this.hour % 1) * 60);
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
@@ -244,8 +273,8 @@ export class Game {
   update(dt: number, input: Input) {
     if (this.over) return;
     const p = this.player;
-    this.time += dt * GAME_MIN_PER_SEC;
-    const hours = (dt * GAME_MIN_PER_SEC) / 60;
+    this.time += dt * this.minPerSec;
+    const hours = (dt * this.minPerSec) / 60;
 
     // --- movement
     let mx = input.moveX, my = input.moveY;
@@ -661,17 +690,18 @@ export class Game {
     const r = this.rng.next();
     p.hurtT = 0.35;
     this.shake = Math.max(this.shake, 0.5);
-    if (r < 0.06) {
-      this.hurt(this.rng.range(12, 18), 'Zombiebiss');
+    const dmg = this.diff.damage;
+    if (r < this.diff.bite) {
+      this.hurt(this.rng.range(12, 18) * dmg, 'Zombiebiss');
       p.bleeding = true;
       if (!p.infected) { p.infected = true; p.infectedAt = this.time; }
       this.msg('Du wurdest gebissen!', 'bad');
     } else if (r < 0.3) {
-      this.hurt(this.rng.range(6, 10), 'Zombie');
+      this.hurt(this.rng.range(6, 10) * dmg, 'Zombie');
       p.bleeding = true;
       this.msg('Kratzer! Du blutest.', 'bad');
     } else {
-      this.hurt(this.rng.range(3, 7), 'Zombie');
+      this.hurt(this.rng.range(3, 7) * dmg, 'Zombie');
     }
     this.decals.push({ x: p.x, y: p.y, r: 0.15, a: 0, kind: 'blood' });
   }
@@ -774,7 +804,7 @@ export class Game {
         s = (s * 1664525 + 1013904223) >>> 0;
         return s / 4294967296;
       };
-      c.items = rollLoot(c.type, rnd);
+      c.items = rollLoot(c.type, rnd, this.diff.loot);
     }
     return c.items;
   }
@@ -939,9 +969,10 @@ export class Game {
     const data = {
       v: 1,
       seed: w.seed,
+      opts: this.opts,
       time: this.time,
       player: { ...p, inv: p.inv, weapon: p.weapon ? p.inv.indexOf(p.weapon) : -1 },
-      zombies: this.zombies.filter((z) => !z.dead).map((z) => [Math.round(z.x * 10) / 10, Math.round(z.y * 10) / 10, Math.round(z.hp), Math.round(z.maxHp), z.look]),
+      zombies: this.zombies.filter((z) => !z.dead).map((z) => [Math.round(z.x * 10) / 10, Math.round(z.y * 10) / 10, Math.round(z.hp), Math.round(z.maxHp), z.look, Math.round(z.speed * 100) / 100]),
       tiles,
       containers,
       piles: [...this.piles],
@@ -957,17 +988,18 @@ export class Game {
       data = JSON.parse(raw);
     } catch { return null; }
     if (!data || data.v !== 1) return null;
-    const g = new Game(data.seed);
+    const g = new Game(data.seed, data.opts ?? DEFAULT_OPTIONS);
     const w = g.world;
     g.time = data.time;
     const { weapon, ...pp } = data.player;
     Object.assign(g.player, pp);
     g.player.weapon = weapon >= 0 ? g.player.inv[weapon] ?? null : null;
     g.zombies = [];
-    for (const [x, y, hp, maxHp, look] of data.zombies) {
+    for (const [x, y, hp, maxHp, look, speed] of data.zombies) {
       g.spawnZombie(x, y);
       const z = g.zombies[g.zombies.length - 1];
       z.hp = hp; z.maxHp = maxHp; z.look = look;
+      if (speed) z.speed = speed;
     }
     for (const [i, o, hp, planks] of data.tiles) {
       w.obj[i] = o;

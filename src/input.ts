@@ -1,5 +1,7 @@
 // Keyboard + mouse on desktop, virtual joystick + buttons on phones and tablets.
 
+import { settings } from './settings';
+
 export type Action = 'action' | 'barricade' | 'inventory' | 'map' | 'reload' | 'weapon' | 'escape';
 
 export class Input {
@@ -42,7 +44,10 @@ export class Input {
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch' || e.pointerType === 'pen') {
         this.touchMode = true;
-        if (!this.joy && e.clientX < canvas.getBoundingClientRect().width * 0.55) {
+        const wid = canvas.getBoundingClientRect().width;
+        // the joystick lives on the left half, or on the right half for left-handed players
+        const onStickSide = settings.leftHanded ? e.clientX > wid * 0.45 : e.clientX < wid * 0.55;
+        if (!this.joy && onStickSide) {
           this.joy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
           canvas.setPointerCapture(e.pointerId);
         }

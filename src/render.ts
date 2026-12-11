@@ -7,6 +7,10 @@ import { World, T, O, Building } from './world';
 import { hash2 } from './rng';
 import { ITEMS } from './items';
 import type { Input } from './input';
+import { settings, onSettingsChange } from './settings';
+
+const ZOOM = { nah: 1.3, normal: 1, weit: 0.75 };
+const NIGHT = { hell: { dark: 0.7, pool: 5.5 }, normal: { dark: 0.9, pool: 4.5 }, dunkel: { dark: 0.97, pool: 3.3 } };
 
 export const TS = 32; // size of one ground texture tile (drawn flat, then skewed)
 const TW = 64; // width of a tile diamond in world pixels
@@ -83,6 +87,7 @@ export class Renderer {
     this.camY = game.player.y;
     this.resize();
     this.watchSize();
+    onSettingsChange(() => this.resize());
   }
 
   resize() {
@@ -101,6 +106,7 @@ export class Renderer {
     // about 7 tile widths across the short side
     const short = Math.min(w, h);
     this.tilePx = Math.max(40, Math.min(120, short / (short < 430 ? 6 : 7.5)));
+    this.tilePx *= ZOOM[settings.zoom];
     this.zoom = this.tilePx / TW;
   }
 
@@ -158,7 +164,7 @@ export class Renderer {
     const k = 1 - Math.pow(0.0005, dt);
     this.camX += (p.x - this.camX) * k;
     this.camY += (p.y - this.camY) * k;
-    const sh = game.shake * 4;
+    const sh = settings.shake ? game.shake * 4 : 0;
     this.camSX = isoX(this.camX, this.camY) + (Math.random() - 0.5) * sh;
     this.camSY = isoY(this.camX, this.camY) - 20 + (Math.random() - 0.5) * sh;
 
@@ -201,6 +207,7 @@ export class Renderer {
     // flat things on the ground: blood, shells, corpses
     this.groundTransform(ox, oy, z);
     for (const d of game.decals) {
+      if (!settings.blood && d.kind === 'blood') continue;
       if (d.x < x0 || d.x > x1 || d.y < y0 || d.y > y1) continue;
       if (d.kind === 'blood') {
         ctx.fillStyle = 'rgba(110,10,10,0.55)';
@@ -214,7 +221,8 @@ export class Renderer {
     }
     // who can the player see?
     const dark = game.darkness();
-    const lightR = game.hasLight() ? 9 : 4.5;
+    const night = NIGHT[settings.nights];
+    const lightR = game.hasLight() ? 9 : night.pool;
     const viewR = dark > 0.6 ? lightR + 1.5 : 30;
     this.visible.clear();
     for (const zb of game.zombies) {
@@ -359,13 +367,14 @@ export class Renderer {
     const lw = light.width, lh = light.height;
     lctx.globalCompositeOperation = 'source-over';
     lctx.clearRect(0, 0, lw, lh);
-    lctx.fillStyle = `rgba(4,6,18,${0.9 * dark})`;
+    const night = NIGHT[settings.nights];
+    lctx.fillStyle = `rgba(4,6,18,${night.dark * dark})`;
     lctx.fillRect(0, 0, lw, lh);
     lctx.globalCompositeOperation = 'destination-out';
     const ps = this.playerScreen();
     const px = ps.x * s, py = (ps.y + 16 * this.zoom) * s;
     const tile = this.tilePx * 0.75 * s;
-    const r = 4.5 * tile;
+    const r = night.pool * tile;
     // the light pool is a flat ellipse on the ground
     lctx.save();
     lctx.translate(px, py);
@@ -377,7 +386,7 @@ export class Renderer {
     lctx.beginPath();
     lctx.arc(0, 0, r, 0, Math.PI * 2);
     lctx.fill();
-    if (lightR > 5) {
+    if (game.hasLight()) {
       const R = lightR * tile;
       // world angle to screen angle
       const ca = Math.cos(p.angle), sa = Math.sin(p.angle);
@@ -1169,7 +1178,7 @@ export class Renderer {
     });
     const { ctx } = this;
     const cx = isoX(zb.x, zb.y), cy = isoY(zb.x, zb.y);
-    ctx.fillStyle = 'rgba(130,10,10,0.75)';
+    ctx.fillStyle = settings.blood ? 'rgba(130,10,10,0.75)' : 'rgba(0,0,0,0)';
     ctx.beginPath(); ctx.arc(cx + ((look >> 7) % 7) - 3, cy - 28 + ((look >> 9) % 7), 3, 0, Math.PI * 2); ctx.fill();
     if (zb.hp < zb.maxHp) {
       const f = Math.max(0, zb.hp / zb.maxHp);
@@ -1187,7 +1196,7 @@ export class Renderer {
     ctx.translate(zb.x * TS, zb.y * TS);
     ctx.rotate(zb.angle + 1.2);
     ctx.globalAlpha = Math.max(0.35, 1 - zb.deadT / 600);
-    ctx.fillStyle = 'rgba(100,10,10,0.6)';
+    ctx.fillStyle = settings.blood ? 'rgba(100,10,10,0.6)' : 'rgba(0,0,0,0.2)';
     ctx.beginPath(); ctx.ellipse(2, 0, 15, 10, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = ['#5a6b7a', '#7a5a4a', '#4a5a3a', '#6b4a5a'][zb.look % 4];
     ctx.fillRect(-12, -7, 20, 14);
