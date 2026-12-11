@@ -17,6 +17,13 @@ Du wachst auf der **Insel Nadeschda** auf (*Nadeschda* heißt „Hoffnung“). D
 - **Automatisches Speichern** im Browser
 - **Handy-Steuerung** mit Joystick und Buttons, als App auf dem Home-Bildschirm installierbar
 
+## Herunterladen und spielen (PC)
+
+1. Öffne die Datei [`download/Projekt-Hope.html`](download/Projekt-Hope.html) hier auf GitHub und klicke oben rechts auf **Download raw file** (Pfeil nach unten).
+2. Doppelklick auf die heruntergeladene Datei – das Spiel startet in deinem Browser.
+
+Es läuft komplett offline, ohne Installation. Der Spielstand wird im Browser gespeichert.
+
 ## Steuerung
 
 | Aktion | PC | Handy |
@@ -38,6 +45,7 @@ Du brauchst [Node.js](https://nodejs.org) (Version 20 oder neuer).
 npm install
 npm run dev      # startet das Spiel auf http://localhost:5173
 npm run build    # baut die fertige Version in den Ordner dist/
+npm run datei    # baut download/Projekt-Hope.html (eine Datei zum Herunterladen)
 ```
 
 ## Online spielen (GitHub Pages)
