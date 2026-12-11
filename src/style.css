@@ -554,3 +554,10 @@ body.touch-ui #toasts { width: auto; max-width: calc(100vw - 2 * 200px - var(--s
   color: inherit; font: 600 13px system-ui, sans-serif; cursor: pointer;
 }
 .mod-tog.on { background: linear-gradient(180deg, #e0a43a, #b87a1a); color: #1a1408; border-color: var(--amber-hi); }
+
+.secret-note {
+  position: fixed; left: 50%; top: 18px; transform: translateX(-50%); z-index: 60; padding: 10px 18px; border-radius: 14px;
+  background: rgba(20, 16, 10, 0.92); border: 1px solid var(--amber); color: #ffe9b8; font: 600 14px system-ui, sans-serif;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); animation: toast-in 0.35s cubic-bezier(0.2, 1.3, 0.4, 1); transition: opacity 0.7s;
+}
+.secret-note.out { opacity: 0; }

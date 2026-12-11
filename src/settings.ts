@@ -88,3 +88,12 @@ export function resetSettings() {
   try { localStorage.removeItem(KEY); } catch { /* storage blocked */ }
   for (const fn of listeners) fn();
 }
+
+/** the hidden mod menu is unlocked per device */
+export const MOD_KEY = 'projekt-hope-mod';
+export function modsUnlocked() {
+  try { return localStorage.getItem(MOD_KEY) === '1'; } catch { return false; }
+}
+export function setModsUnlocked(on: boolean) {
+  try { localStorage.setItem(MOD_KEY, on ? '1' : '0'); } catch { /* storage blocked */ }
+}

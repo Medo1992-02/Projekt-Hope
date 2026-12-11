@@ -1,7 +1,7 @@
 // Main menu, new-game options, settings and the how-to-play page.
 
 import {
-  settings, setSetting, resetSettings, Settings, GameOptions, DEFAULT_OPTIONS, DIFFICULTY, Difficulty, StartTime,
+  settings, setSetting, resetSettings, modsUnlocked, setModsUnlocked, Settings, GameOptions, DEFAULT_OPTIONS, DIFFICULTY, Difficulty, StartTime,
 } from './settings';
 import { LEVEL_NAMES, currentLevel } from './quality';
 import {
@@ -139,6 +139,37 @@ export class Menu {
     try { saved = JSON.parse(localStorage.getItem('projekt-hope-newgame') || '{}'); } catch { /* none */ }
     this.opts = { ...DEFAULT_OPTIONS, ...saved };
     this.main();
+    this.secretTaps();
+  }
+
+  /** tap the H of HOPE in the logo 15 times to unlock (or hide) the mod menu */
+  private secretTaps() {
+    const logo = this.root.querySelector('.logo-svg') as SVGSVGElement | null;
+    if (!logo) return;
+    let taps = 0, last = 0;
+    logo.addEventListener('pointerdown', (e) => {
+      const r = logo.getBoundingClientRect();
+      // the logo keeps its 600 × 300 shape; HOPE spans x 95–505, the H is the first quarter
+      const k = Math.min(r.width / 600, r.height / 300);
+      const ox = r.left + (r.width - 600 * k) / 2, oy = r.top + (r.height - 300 * k) / 2;
+      const x = (e.clientX - ox) / k, y = (e.clientY - oy) / k;
+      if (x < 90 || x > 205 || y < 150 || y > 275) { taps = 0; return; }
+      const now = performance.now();
+      if (now - last > 2500) taps = 0;
+      last = now;
+      if (++taps < 15) return;
+      taps = 0;
+      const on = !modsUnlocked();
+      setModsUnlocked(on);
+      this.secretNote(on ? 'Mod-Menü freigeschaltet. Du findest es im Spiel im Pausemenü.' : 'Mod-Menü wieder versteckt.');
+    });
+  }
+
+  private secretNote(text: string) {
+    const n = el('div', 'secret-note', text);
+    this.root.querySelector('.menu')?.append(n);
+    setTimeout(() => n.classList.add('out'), 3200);
+    setTimeout(() => n.remove(), 4000);
   }
 
   show() {

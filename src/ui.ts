@@ -9,7 +9,7 @@ import type { Input } from './input';
 export interface View { minimap: HTMLCanvasElement }
 import { buildSettings, buildHelp, VERSION } from './menu';
 import { BIOME_NAMES } from './world';
-import { DIFFICULTY, settings } from './settings';
+import { DIFFICULTY, settings, modsUnlocked } from './settings';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -22,11 +22,6 @@ function el(tag: string, cls = '', html = ''): HTMLElement {
 
 function fmtKg(v: number) {
   return v.toFixed(1).replace('.', ',');
-}
-
-const MOD_KEY = 'projekt-hope-mod';
-function modsUnlocked() {
-  try { return localStorage.getItem(MOD_KEY) === '1'; } catch { return false; }
 }
 
 const TOAST_IC: Record<MsgKind, string> = { info: 'info', good: 'ok', warn: 'warnung', bad: 'blut' };
@@ -489,17 +484,7 @@ export class UI {
         btn('Anleitung', 'Steuerung und Tipps', () => show('help'));
         if (modsUnlocked()) btn('Mod-Menü', 'Nur für dich: Cheats und alle Gegenstände', () => this.openMods());
         btn('Speichern & Hauptmenü', 'Dein Spiel wird gespeichert', () => { g.save(); this.closePanel(); this.onQuit(); });
-        const ver = el('p', 'help', `Dein Spiel wird alle 30 Sekunden automatisch gespeichert. · Version ${VERSION}`);
-        let taps = 0;
-        ver.onclick = () => {
-          if (++taps < 5) return;
-          taps = 0;
-          const on = !modsUnlocked();
-          try { localStorage.setItem(MOD_KEY, on ? '1' : '0'); } catch { /* storage blocked */ }
-          this.toast(on ? 'Mod-Menü freigeschaltet!' : 'Mod-Menü versteckt.', on ? 'good' : 'info');
-          show('menu');
-        };
-        content.append(info, list, ver);
+        content.append(info, list, el('p', 'help', `Dein Spiel wird alle 30 Sekunden automatisch gespeichert. · Version ${VERSION}`));
       }
     };
     for (const [t, label] of [['menu', 'Pause'], ['settings', 'Einstellungen'], ['help', 'Anleitung']] as const) {
