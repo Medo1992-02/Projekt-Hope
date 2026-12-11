@@ -1,8 +1,9 @@
+import { character } from './character';
 // Isometric renderer: the world is seen from above at an angle, like a model railway.
 // Flat ground is cached in chunks; walls, roofs, trees, furniture and people are drawn
 // every frame back to front, so things in front cover things behind.
 
-import { Game, Zombie, Decal, Particle, Prop } from './game';
+import { Game, Zombie, Decal, Particle, Prop, zombieKind } from './game';
 import { World, T, O, B, Building } from './world';
 import { hash2 } from './rng';
 import { groundColor, waterDepth, buildMinimap } from './colors';
@@ -510,7 +511,7 @@ export class Renderer {
   /** a severed zombie head */
   private drawHead(x: number, y: number, r: number, rot: number, look: number) {
     const { ctx } = this;
-    const skins = ['#8fa07f', '#9aa58c', '#7d8f6e', '#a3a88f'];
+    const skins = ['#c4bca8', '#b2b6ac', '#bcb0a0', '#a8aeac', '#c0b494'];
     const hairs = ['#2a2018', '#4a3a28', '#777', '#1a1a1a', '#6b4a2a'];
     ctx.save();
     ctx.translate(x, y);
@@ -2166,13 +2167,19 @@ export class Renderer {
   private zombieLook(look: number) {
     const shirts = ['#5a6b7a', '#7a5a4a', '#4a5a3a', '#6b4a5a', '#8a8a7a', '#3a4a6a', '#7a6a3a', '#5a3a3a', '#8a4a3a', '#3a5a5a'];
     const pants = ['#2f3640', '#3d3326', '#2b3a2b', '#45403a', '#3a2f45'];
-    const skins = ['#8fa07f', '#9aa58c', '#7d8f6e', '#a3a88f'];
+    const skins = ['#c4bca8', '#b2b6ac', '#bcb0a0', '#a8aeac', '#c0b494'];
     const hairs = ['#2a2018', '#4a3a28', '#777', '#1a1a1a', '#6b4a2a'];
-    return {
+    const o = {
       body: shirts[look % shirts.length], pants: pants[(look >> 2) % pants.length],
       skin: skins[(look >> 3) % skins.length], hair: hairs[(look >> 5) % hairs.length],
       oneArm: (look >> 11) % 7 === 0,
     };
+    const kind = zombieKind(look);
+    if (kind === 'polizist') { o.body = '#2c3c5c'; o.pants = '#1e2430'; o.hair = '#1a2236'; }
+    else if (kind === 'arbeiter') { o.body = '#e0761a'; o.pants = '#3a3e44'; }
+    else if (kind === 'arzt') { o.body = '#e6e6e0'; o.pants = '#8aa6ae'; }
+    else if (kind === 'soldat') { o.body = '#5a6040'; o.pants = '#4a5038'; o.hair = '#4a5034'; }
+    return o;
   }
 
   private drawZombie(zb: Zombie) {
@@ -2255,7 +2262,7 @@ export class Renderer {
     const { ctx, game } = this;
     const p = game.player;
     this.drawPerson(isoX(p.x, p.y), isoY(p.x, p.y), p.angle, {
-      body: '#2f5d8a', pants: '#3a3f4a', skin: '#e0b090', hair: '#5a3a1e', anim: p.anim * 0.4, moving: p.moving, zombie: false,
+      body: character.shirt, pants: character.pants, skin: character.skin, hair: character.hair === 'glatze' ? character.skin : character.hairColor, anim: p.anim * 0.4, moving: p.moving, zombie: false,
       weapon: p.weapon ? p.weapon.id : null, swing: p.swing, muzzle: p.muzzle > 0, hit: p.hurtT > 0.2 ? 0.1 : 0,
     });
     const cx = isoX(p.x, p.y), cy = isoY(p.x, p.y);

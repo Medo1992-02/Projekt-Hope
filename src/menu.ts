@@ -4,9 +4,12 @@ import {
   settings, setSetting, resetSettings, Settings, GameOptions, DEFAULT_OPTIONS, DIFFICULTY, Difficulty, StartTime,
 } from './settings';
 import { LEVEL_NAMES, currentLevel } from './quality';
+import {
+  character, setCharacter, drawPreview, SKINS, HAIR_COLORS, SHIRTS, PANTS, HAIR_NAMES, BEARD_NAMES, HairStyle, Beard,
+} from './character';
 
 /** shown in the menus, so you can tell which build you are playing */
-export const VERSION = '1.6 · Pixel-Intro & Verletzungen';
+export const VERSION = '1.7 · Zombie-Typen & Charakter';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -175,6 +178,7 @@ export class Menu {
     };
     if (this.h.hasSave()) btn('Weiterspielen', 'Dein gespeichertes Spiel', () => this.h.onContinue(), true);
     btn('Neues Spiel', 'Schwierigkeit, Startzeit und Insel wählen', () => this.newGame(), !this.h.hasSave());
+    btn('Charakter', character.name ? `${character.name} anpassen` : 'Aussehen deines Überlebenden', () => this.characterPage());
     btn('Einstellungen', 'Bild, Nächte, Handy-Steuerung', () => this.page('Einstellungen', buildSettings()));
     btn('Anleitung', 'Steuerung und Tipps zum Überleben', () => this.page('Anleitung', buildHelp()));
     box.append(story, list);
@@ -182,6 +186,62 @@ export class Menu {
     foot.append(document.createElement('br'), `Version ${VERSION}`);
     box.append(foot);
     this.page(null, box, false);
+  }
+
+  private characterPage() {
+    const box = el('div', 'char');
+    const stage = el('div', 'char-stage');
+    const cv = el('canvas', 'char-preview');
+    stage.append(cv);
+    let alive = true;
+    const t0 = performance.now();
+    const anim = () => {
+      if (!alive || !cv.isConnected) return;
+      drawPreview(cv, character, (performance.now() - t0) / 1000);
+      requestAnimationFrame(anim);
+    };
+    requestAnimationFrame(anim);
+    const opts = el('div', 'settings char-opts');
+    const nameRow = el('div', 'opt');
+    nameRow.append(el('div', 'opt-label', 'Name'));
+    const nameIn = el('input', 'text-in');
+    nameIn.type = 'text';
+    nameIn.maxLength = 18;
+    nameIn.placeholder = 'Wie heißt du?';
+    nameIn.value = character.name;
+    nameIn.oninput = () => setCharacter({ name: nameIn.value.trim() });
+    nameRow.append(nameIn);
+    const swatches = (label: string, value: string, list: string[], pick: (c: string) => void) => {
+      const row = el('div', 'opt');
+      row.append(el('div', 'opt-label', label));
+      const sw = el('div', 'swatches');
+      for (const c of list) {
+        const b = el('button', 'swatch' + (c === value ? ' on' : ''));
+        b.type = 'button';
+        b.style.background = c;
+        b.onclick = () => { pick(c); for (const x of sw.children) x.classList.toggle('on', x === b); };
+        sw.append(b);
+      }
+      row.append(sw);
+      return row;
+    };
+    opts.append(
+      nameRow,
+      swatches('Hautfarbe', character.skin, SKINS, (c) => setCharacter({ skin: c })),
+      segmented<HairStyle>('Frisur', character.hair, (Object.keys(HAIR_NAMES) as HairStyle[]).map((k) => [k, HAIR_NAMES[k]]), (v) => setCharacter({ hair: v })),
+      swatches('Haar- & Mützenfarbe', character.hairColor, HAIR_COLORS, (c) => setCharacter({ hairColor: c })),
+      segmented<Beard>('Bart', character.beard, (Object.keys(BEARD_NAMES) as Beard[]).map((k) => [k, BEARD_NAMES[k]]), (v) => setCharacter({ beard: v })),
+      swatches('T-Shirt', character.shirt, SHIRTS, (c) => setCharacter({ shirt: c })),
+      swatches('Hose', character.pants, PANTS, (c) => setCharacter({ pants: c })),
+    );
+    const done = el('button', 'btn primary big', 'Fertig');
+    done.type = 'button';
+    done.onclick = () => { alive = false; this.main(); };
+    const r = el('div', 'row col');
+    r.append(done);
+    opts.append(r);
+    box.append(stage, opts);
+    this.page('Charakter', box);
   }
 
   private newGame() {

@@ -483,6 +483,7 @@ export class UI {
       case 'med': return 'Benutzen';
       case 'melee': case 'gun': return p.weapon === it ? 'Wegstecken' : 'Ausrüsten';
       case 'ammo': return 'Nachladen';
+      case 'bag': return p.bag === it ? 'Abnehmen' : 'Anlegen';
       default: return '';
     }
   }
@@ -499,7 +500,7 @@ export class UI {
   private tile(it: Item, onTap: () => void, selected = false) {
     const d = ITEMS[it.id];
     const p = this.game.player;
-    const t = el('button', 'tile' + (selected ? ' sel' : '') + (p.weapon === it ? ' equipped' : '')) as HTMLButtonElement;
+    const t = el('button', 'tile' + (selected ? ' sel' : '') + (p.weapon === it || p.bag === it ? ' equipped' : '')) as HTMLButtonElement;
     t.type = 'button';
     t.title = d.name;
     let extra = '';
@@ -536,10 +537,25 @@ export class UI {
   refreshPanels() {
     const g = this.game;
     const p = g.player;
-    this.lastInvKey = JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + (p.weapon ? p.inv.indexOf(p.weapon) : -1);
+    this.lastInvKey = JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + (p.weapon ? p.inv.indexOf(p.weapon) : -1) + '|' + (p.bag ? p.inv.indexOf(p.bag) : -1);
     if (this.selected && !p.inv.includes(this.selected)) this.selected = null;
     if (this.panel === 'inv') {
       const body = el('div', 'inv');
+      // what you wear: weapon in hand and the bag on your back
+      const gear = el('div', 'gear');
+      const slot = (label: string, it: Item | null | undefined, empty: string, sub: string) => {
+        const b = el('button', 'gear-slot' + (it ? '' : ' none') + (it && it === this.selected ? ' sel' : '')) as HTMLButtonElement;
+        b.type = 'button';
+        b.innerHTML = `<span class="gi">${it ? icon(it.id) : icon(label === 'Waffe' ? 'faust' : 'plastiktuete', 'ico ghost')}</span><span class="gt"><small>${label}</small><b>${it ? ITEMS[it.id].name : empty}</b><small>${sub}</small></span>`;
+        if (it) b.onclick = () => { this.selected = it; this.refreshPanels(); };
+        return b;
+      };
+      const w = p.weapon;
+      gear.append(
+        slot('Waffe', w, 'Fäuste', w ? (ITEMS[w.id].kind === 'gun' ? `${w.loaded}/${ITEMS[w.id].magazine} Schuss` : `${Math.round(((w.dur ?? 1) / (ITEMS[w.id].durability ?? 1)) * 100)} % Haltbarkeit`) : 'Keine Waffe'),
+        slot('Tasche', p.bag, 'Keine Tasche', p.bag ? `+${ITEMS[p.bag.id].capacity} kg Platz` : 'Finde eine Tasche: mehr Platz'),
+      );
+      body.append(gear);
       body.append(this.weightBar());
       const cats = el('div', 'cats');
       for (const [k, label] of [['alle', 'Alles'], ['essen', 'Essen & Trinken'], ['medizin', 'Medizin'], ['waffen', 'Waffen'], ['sonst', 'Sonstiges']] as const) {
@@ -547,6 +563,15 @@ export class UI {
         c.onclick = () => { this.invCat = k; this.refreshPanels(); };
         cats.append(c);
       }
+      const sort = el('button', 'btn small sort', 'Sortieren');
+      sort.onclick = () => {
+        const order = { waffen: 0, medizin: 1, essen: 2, sonst: 3 };
+        p.inv.sort((a, b) => order[this.category(a)] - order[this.category(b)] || ITEMS[a.id].name.localeCompare(ITEMS[b.id].name));
+        g.onInvChange();
+        this.refreshPanels();
+      };
+      const wrow = body.lastElementChild as HTMLElement;
+      wrow.append(sort);
       body.append(cats);
       const grid = el('div', 'grid');
       const shown = p.inv.filter((it) => this.invCat === 'alle' || this.category(it) === this.invCat);
@@ -591,7 +616,8 @@ export class UI {
       if (!lt.items.length) lg.append(el('div', 'tip', 'Leer.'));
       left.append(lg);
       const right = el('div', 'loot-col');
-      right.append(el('h3', '', `Rucksack <small>${fmtKg(g.weight())} / ${fmtKg(g.capacity())} kg</small>`));
+      const full = g.weight() > g.capacity();
+      right.append(el('h3', '', `${p.bag ? ITEMS[p.bag.id].name : 'Deine Taschen'} <small class="${full ? 'over' : ''}">${fmtKg(g.weight())} / ${fmtKg(g.capacity())} kg</small>`));
       const rg = el('div', 'grid');
       for (const it of [...p.inv]) rg.append(this.tile(it, () => g.put(lt.items, it)));
       if (!p.inv.length) rg.append(el('div', 'tip', 'Leer.'));

@@ -97,6 +97,13 @@ const P: Record<string, Painter> = {
   naegel: (p) => { for (const [x, y] of [[6, 5], [12, 7], [17, 4]]) { p.rect(x - 1, y, 4, 2, '#9aa0a6'); p.line(x + 1, y + 2, x + 1, y + 13, '#b8bec4'); } },
   rucksack: (p) => { p.disc(12, 13, 8, '#4a6a3a', 1.1); p.rect(7, 13, 10, 6, '#3a5a2a'); p.rect(9, 15, 6, 3, '#5a7a4a'); p.line(9, 4, 15, 4, '#2a3a1a', 2); },
   sporttasche: (p) => { p.disc(12, 14, 9, '#2a4a8a', 0.55); p.rect(4, 13, 17, 5, '#2a4a8a'); p.line(7, 9, 17, 9, '#1a2a4a', 2); p.line(4, 15, 20, 15, '#e8e8e8'); },
+  plastiktuete: (p) => { p.poly([[5, 9], [19, 9], [18, 21], [6, 21]], '#e8e8e0'); p.line(8, 9, 9, 4, '#d0d0c8', 2); p.line(16, 9, 15, 4, '#d0d0c8', 2); p.rect(9, 13, 6, 4, '#c0392b'); p.line(7, 11, 7, 19, '#ffffff'); },
+  wanderrucksack: (p) => { p.disc(12, 12, 8, '#b8561e', 1.3); p.rect(6, 14, 12, 7, '#9a4414'); p.rect(8, 16, 8, 4, '#d87a3a'); p.rect(7, 2, 10, 4, '#3a5a8a'); p.line(6, 10, 18, 10, '#5a2a0a'); },
+  machete: (p) => { p.poly([[4, 19], [16, 5], [20, 3], [19, 7], [7, 21]], '#c8ccd0'); p.line(5, 19, 17, 5, '#eef0f4'); p.line(3, 21, 6, 18, '#222222', 3); },
+  pfanne: (p) => { p.disc(10, 12, 7, '#3a3a40'); p.disc(10, 12, 5, '#56565e'); p.disc(8, 10, 1, '#8a8a92'); p.line(16, 15, 22, 21, '#2a2a2e', 2); },
+  energieriegel: (p) => { p.poly([[3, 14], [17, 6], [21, 10], [7, 18]], '#e8b84a'); p.line(6, 15, 18, 8, '#c08a2a'); p.rect(9, 11, 4, 3, '#7a4a20'); },
+  antibiotika: (p) => { p.rect(6, 4, 12, 4, '#f4f4f4'); p.rect(6, 8, 12, 12, '#3a7ac0'); p.rect(8, 11, 8, 5, '#f4f4f4'); p.rect(9, 12, 3, 3, '#c03030'); p.rect(12, 12, 3, 3, '#f0d040'); },
+  naehzeug: (p) => { p.disc(10, 13, 6, '#c0392b', 0.8); p.line(5, 12, 15, 12, '#8a2018'); p.line(15, 19, 21, 4, '#d0d4d8'); p.set(21, 4, '#14100c'); p.line(14, 10, 18, 16, '#f0e0b0'); },
   taschenlampe: (p) => { p.poly([[14, 6], [22, 2], [22, 14]], '#fff6b0'); p.rect(4, 8, 9, 5, '#3a3e44'); p.rect(12, 7, 3, 7, '#6a6e74'); p.set(7, 10, '#c0302a'); },
   faust: (p) => { p.disc(12, 13, 7, '#e0a880', 0.9); for (const x of [8, 11, 14]) p.line(x, 8, x, 12, '#b07850'); p.rect(15, 13, 4, 3, '#e0a880'); },
   // ---- HUD and buttons

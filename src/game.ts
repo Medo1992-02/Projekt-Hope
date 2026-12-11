@@ -30,7 +30,27 @@ export interface Zombie {
   bleed: boolean; // leaves a blood trail
   dripT: number;
   fallDir: number; // which way the body falls
+  hits?: number; // how often it was hit (shows as wounds)
 }
+
+/** what sort of dead it is, fixed by its look so saves keep it */
+export type ZombieKind = 'normal' | 'duerr' | 'fett' | 'kriecher' | 'polizist' | 'arbeiter' | 'arzt' | 'soldat';
+export function zombieKind(look: number): ZombieKind {
+  const k = look % 100;
+  if (k < 46) return 'normal';
+  if (k < 60) return 'duerr';
+  if (k < 70) return 'fett';
+  if (k < 77) return 'kriecher';
+  if (k < 84) return 'polizist';
+  if (k < 91) return 'arbeiter';
+  if (k < 96) return 'arzt';
+  return 'soldat';
+}
+const KIND_STATS: Record<ZombieKind, { hp: number; speed: number; dmg: number }> = {
+  normal: { hp: 1, speed: 1, dmg: 1 }, duerr: { hp: 0.7, speed: 1.35, dmg: 0.9 }, fett: { hp: 1.8, speed: 0.72, dmg: 1.35 },
+  kriecher: { hp: 0.55, speed: 0.42, dmg: 0.8 }, polizist: { hp: 1.2, speed: 1, dmg: 1 }, arbeiter: { hp: 1.15, speed: 0.95, dmg: 1.1 },
+  arzt: { hp: 0.9, speed: 1.05, dmg: 1 }, soldat: { hp: 1.5, speed: 1.05, dmg: 1.2 },
+};
 
 export type ParticleKind = 'blood' | 'gib' | 'head' | 'bone' | 'splinter' | 'glass' | 'dust' | 'smoke';
 export interface Particle {
@@ -50,6 +70,8 @@ export interface Player {
   bleeding: boolean; infected: boolean; infectedAt: number;
   inv: Item[];
   weapon: Item | null;
+  /** the bag worn on the back (one of the items in inv) */
+  bag?: Item | null;
   atkCd: number; swing: number; muzzle: number;
   running: boolean;
   moving: boolean;
@@ -78,6 +100,8 @@ export interface Decal { x: number; y: number; r: number; a: number; kind: 'bloo
 
 export type Weather = 'klar' | 'wolkig' | 'regen' | 'nebel';
 export const WEATHER_ICON: Record<Weather, string> = { klar: 'sonne', wolkig: 'wolke', regen: 'regen', nebel: 'nebel' };
+
+const fmt = (n: number) => n.toFixed(1).replace('.', ',');
 
 export type MsgKind = 'info' | 'good' | 'bad' | 'warn';
 
@@ -177,11 +201,13 @@ export class Game {
 
   private spawnZombie(x: number, y: number) {
     const r = this.rng;
-    const hp = r.range(70, 130);
+    const look = r.int(0, 1e6);
+    const ks = KIND_STATS[zombieKind(look)];
+    const hp = r.range(70, 130) * ks.hp;
     this.zombies.push({
       x, y, hp, maxHp: hp, angle: r.range(0, Math.PI * 2), state: 'idle', tx: x, ty: y,
-      speed: r.range(0.75, 1.15) * this.diff.speed * (this.opts.difficulty === 'albtraum' && r.chance(0.15) ? 2 : 1), atkCd: 0, stagger: 0, thinkT: r.next(), lostT: 0,
-      look: r.int(0, 1e6), dead: false, deadT: 0, anim: r.next() * 10,
+      speed: r.range(0.75, 1.15) * ks.speed * this.diff.speed * (this.opts.difficulty === 'albtraum' && r.chance(0.15) ? 2 : 1), atkCd: 0, stagger: 0, thinkT: r.next(), lostT: 0,
+      look, dead: false, deadT: 0, anim: r.next() * 10,
       hitT: 0, lunge: 0, headless: false, spurtT: 0, bleed: false, dripT: 0, fallDir: 1,
     });
   }
@@ -227,15 +253,24 @@ export class Game {
     const k = inv.indexOf(it);
     if (k >= 0) inv.splice(k, 1);
     if (this.player.weapon === it) this.player.weapon = null;
+    if (this.player.bag === it) { this.player.bag = null; this.msg(`${ITEMS[it.id].name} abgelegt – weniger Platz.`, 'warn'); }
     this.onInvChange();
   }
   weight() {
     return this.player.inv.reduce((s, i) => s + itemWeight(i), 0);
   }
   capacity() {
-    let bag = 0;
-    for (const it of this.player.inv) bag = Math.max(bag, ITEMS[it.id].capacity ?? 0);
-    return 9 + bag;
+    const b = this.player.bag;
+    return 9 + (b ? ITEMS[b.id].capacity ?? 0 : 0);
+  }
+  /** put on a bag (or take it off when it is already worn) */
+  wearBag(it: Item | null) {
+    const p = this.player;
+    if (it && p.bag === it) it = null;
+    p.bag = it;
+    this.onSound('equip', p.x, p.y);
+    this.msg(it ? `${ITEMS[it.id].name} angelegt: ${fmt(this.capacity())} kg Tragkraft.` : 'Tasche abgenommen.', it ? 'good' : 'info');
+    this.onInvChange();
   }
   hasLight() {
     return this.hasItem('taschenlampe');
@@ -532,6 +567,7 @@ export class Game {
   private hitZombie(z: Zombie, dmg: number, knock: number, weapon: string) {
     const p = this.player;
     z.hp -= dmg;
+    z.hits = (z.hits ?? 0) + 1;
     const a = Math.atan2(z.y - p.y, z.x - p.x);
     this.move(z, Math.cos(a) * knock, Math.sin(a) * knock, 0.28);
     z.stagger = 0.45;
@@ -936,7 +972,7 @@ export class Game {
     }
     p.hurtT = 0.35;
     this.shake = Math.max(this.shake, 0.5);
-    const dmg = this.diff.damage;
+    const dmg = this.diff.damage * KIND_STATS[zombieKind(z.look)].dmg;
     if (r < this.diff.bite) {
       this.hurt(this.rng.range(12, 18) * dmg, 'Zombiebiss');
       p.bleeding = true;
@@ -1163,6 +1199,18 @@ export class Game {
         this.consumeOne(it);
         break;
       case 'med':
+        if (it.id === 'antibiotika') {
+          if (!p.infected) { this.msg('Du hast keine Infektion.'); return; }
+          p.infectedAt += 12 * 60;
+          this.msg('Das Fieber lässt etwas nach … die Infektion schreitet langsamer voran.', 'good');
+          this.onSound('pills', p.x, p.y);
+          this.consumeOne(it);
+          break;
+        }
+        if (it.id === 'naehzeug' && p.wounds?.length) {
+          const k = p.wounds.findIndex((wd) => !wd.bite);
+          if (k >= 0) p.wounds.splice(k, 1);
+        }
         if (d.stopsBleeding && p.bleeding) { p.bleeding = false; this.msg('Die Blutung ist gestoppt.', 'good'); }
         else if (d.stopsBleeding && !d.heal) { this.msg('Du blutest gerade nicht.'); return; }
         if (d.stopsBleeding) for (const wd of p.wounds ?? []) wd.bandaged = true;
@@ -1176,6 +1224,9 @@ export class Game {
         this.onSound('equip', p.x, p.y);
         this.msg(p.weapon ? `${d.name} ausgerüstet.` : 'Waffe weggesteckt.');
         break;
+      case 'bag':
+        this.wearBag(it);
+        return;
       case 'ammo':
         if (!this.startReload()) this.msg('Rüste zuerst eine passende Waffe aus.');
         break;
@@ -1210,6 +1261,9 @@ export class Game {
     if (!this.player.weapon && (d.kind === 'melee' || d.kind === 'gun')) {
       this.player.weapon = this.player.inv.find((x) => x.id === it.id) ?? null;
       this.msg(`${d.name} ausgerüstet.`, 'good');
+    }
+    if (d.kind === 'bag' && (d.capacity ?? 0) > (this.player.bag ? ITEMS[this.player.bag.id].capacity ?? 0 : 0)) {
+      this.wearBag(this.player.inv.find((x) => x.id === it.id && x !== this.player.bag) ?? null);
     }
     if (this.weight() > this.capacity()) this.msg('Du trägst zu viel – du wirst langsamer.', 'warn');
     this.cleanPile(i);
@@ -1253,7 +1307,7 @@ export class Game {
       opts: this.opts,
       weather: [this.weather, this.weatherUntil],
       time: this.time,
-      player: { ...p, inv: p.inv, weapon: p.weapon ? p.inv.indexOf(p.weapon) : -1 },
+      player: { ...p, inv: p.inv, weapon: p.weapon ? p.inv.indexOf(p.weapon) : -1, bag: p.bag ? p.inv.indexOf(p.bag) : -1 },
       zombies: this.zombies.filter((z) => !z.dead).map((z) => [Math.round(z.x * 10) / 10, Math.round(z.y * 10) / 10, Math.round(z.hp), Math.round(z.maxHp), z.look, Math.round(z.speed * 100) / 100]),
       tiles,
       containers,
@@ -1279,9 +1333,17 @@ export class Game {
       g.fog = g.weather === 'nebel' ? 1 : 0;
       g.clouds = g.weather === 'klar' ? 0 : 1;
     }
-    const { weapon, ...pp } = data.player;
+    const { weapon, bag, ...pp } = data.player;
     Object.assign(g.player, pp);
     g.player.weapon = weapon >= 0 ? g.player.inv[weapon] ?? null : null;
+    if (typeof bag === 'number') g.player.bag = bag >= 0 ? g.player.inv[bag] ?? null : null;
+    else {
+      // older saves: wear the biggest bag carried
+      let best: Item | null = null;
+      for (const it of g.player.inv) if ((ITEMS[it.id]?.capacity ?? 0) > (best ? ITEMS[best.id].capacity ?? 0 : 0)) best = it;
+      g.player.bag = best;
+    }
+    g.player.inv = g.player.inv.filter((it: Item) => ITEMS[it.id]);
     g.zombies = [];
     for (const [x, y, hp, maxHp, look, speed] of data.zombies) {
       g.spawnZombie(x, y);

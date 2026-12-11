@@ -464,8 +464,13 @@ export function skinTexture(zombie: boolean) {
       for (let k = 0; k < 30; k++) { g.fillStyle = `rgba(${50 + r() * 40},${40 + r() * 30},${55},${r() * 0.3})`; g.beginPath(); g.arc(r() * 64, r() * 64, 1 + r() * 4, 0, Math.PI * 2); g.fill(); }
       g.strokeStyle = 'rgba(70,40,90,0.4)';
       for (let k = 0; k < 4; k++) { g.beginPath(); g.moveTo(r() * 64, 0); g.bezierCurveTo(r() * 64, 20, r() * 64, 40, r() * 64, 64); g.stroke(); }
+      // dried blood smears and fresh drips
+      for (let k = 0; k < 7; k++) {
+        g.fillStyle = `rgba(${90 + r() * 50},${6 + r() * 10},${6 + r() * 8},${0.45 + r() * 0.4})`;
+        g.beginPath(); g.ellipse(r() * 64, r() * 64, 2 + r() * 6, 1 + r() * 3, r() * 3, 0, Math.PI * 2); g.fill();
+      }
       g.fillStyle = 'rgba(110,8,8,0.8)';
-      g.beginPath(); g.ellipse(20, 40, 6, 3, 0.5, 0, Math.PI * 2); g.fill();
+      for (let k = 0; k < 5; k++) g.fillRect(r() * 64, r() * 40, 1.5, 6 + r() * 14);
     }
   });
 }
@@ -500,7 +505,7 @@ export function headTexture(zombie: boolean) {
       const ex = cx + s * 11, ey = 58;
       if (zombie) {
         g.fillStyle = 'rgba(30,22,20,0.85)'; g.beginPath(); g.ellipse(ex, ey, 7, 5, 0, 0, Math.PI * 2); g.fill();
-        g.fillStyle = '#c81a10'; g.beginPath(); g.ellipse(ex, ey, 4, 2.6, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = '#ffb080'; g.fillRect(ex - 1, ey - 1, 2, 2);
+        g.fillStyle = '#d6d4c4'; g.beginPath(); g.ellipse(ex, ey, 4, 2.6, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = 'rgba(120,120,110,0.6)'; g.beginPath(); g.arc(ex, ey, 1.4, 0, Math.PI * 2); g.fill(); g.fillStyle = 'rgba(140,30,30,0.5)'; g.fillRect(ex - 4, ey + 1, 8, 1);
         g.fillStyle = 'rgba(120,20,20,0.6)'; g.fillRect(ex - 4, ey, 8, 1);
       } else {
         g.fillStyle = 'rgba(80,50,40,0.35)'; g.beginPath(); g.ellipse(ex, ey + 1, 7, 4.5, 0, 0, Math.PI * 2); g.fill();
@@ -518,7 +523,7 @@ export function headTexture(zombie: boolean) {
     if (zombie) {
       g.fillStyle = '#250404'; g.beginPath(); g.ellipse(cx, 85, 9, 5, 0, 0, Math.PI * 2); g.fill();
       g.fillStyle = '#d6cc9c'; for (let k = 0; k < 6; k++) if (k !== 2) g.fillRect(cx - 8 + k * 3, 81, 2, 3);
-      g.fillStyle = 'rgba(130,8,8,0.9)'; g.fillRect(cx - 5, 89, 2, 14); g.fillRect(cx + 4, 89, 1.5, 9);
+      g.fillStyle = 'rgba(130,8,8,0.9)'; g.fillRect(cx - 5, 89, 2, 22); g.fillRect(cx + 4, 89, 1.5, 15); g.fillRect(cx - 1, 90, 2, 28); g.fillStyle = 'rgba(100,6,6,0.45)'; g.beginPath(); g.ellipse(cx, 96, 12, 8, 0, 0, Math.PI * 2); g.fill();
       g.beginPath(); g.ellipse(cx + 26, 46, 7, 4, 0.5, 0, Math.PI * 2); g.fill();
     } else {
       g.fillStyle = 'rgba(150,75,65,0.75)'; g.fillRect(cx - 7, 83, 14, 2.5);

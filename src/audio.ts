@@ -7,7 +7,7 @@ type Sound =
   | 'step' | 'swing' | 'hit' | 'gore' | 'shot' | 'shotgun' | 'reload' | 'door' | 'glass' | 'hammer' | 'bang'
   | 'groan' | 'growl' | 'hurt' | 'eat' | 'drink' | 'pickup' | 'click' | 'death' | 'smash'
   | 'step_gras' | 'step_holz' | 'step_wasser' | 'whoosh' | 'headpop' | 'thud' | 'boom' | 'scream' | 'gurgle'
-  | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
+  | 'intro' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
 
 const VOLUME = { aus: 0, leise: 0.35, normal: 0.7, laut: 1 };
 
@@ -159,6 +159,29 @@ export function play(name: Sound, dist = 0, pan = 0) {
       burst(0.45, 0.7, 'bandpass', 500, out, 2.5, 0.02); burst(0.6, 0.4, 'lowpass', 250, out, 1, 0.05); // the wet part
       setTimeout(() => { if (ctx) burst(0.3, 0.3, 'bandpass', 900, out, 4); }, 120);
       break;
+    case 'intro': {
+      // a low swelling drone, a distant church bell, a heartbeat-like thump
+      const t = ctx.currentTime;
+      for (const [f, d] of [[55, 0], [82.4, 0.4], [110.5, 0.8]] as const) {
+        const o = ctx.createOscillator(); const g = ctx.createGain(); const fl = filtered('lowpass', 400, 0.8);
+        o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t); o.frequency.linearRampToValueAtTime(f * 0.985, t + 7);
+        g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.09, t + d + 2.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 7.5);
+        o.connect(fl).connect(g).connect(out); o.start(t + d); o.stop(t + 7.6);
+      }
+      const bell = (at: number) => {
+        for (const [ratio, vol, dec] of [[1, 0.25, 4], [2.76, 0.1, 2.5], [5.4, 0.05, 1.5], [0.5, 0.12, 5]] as const) {
+          const o = ctx!.createOscillator(); const g = ctx!.createGain();
+          o.type = 'sine'; o.frequency.value = 196 * ratio;
+          g.gain.setValueAtTime(0.0001, t + at); g.gain.exponentialRampToValueAtTime(vol, t + at + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + at + dec);
+          o.connect(g).connect(out); o.start(t + at); o.stop(t + at + dec + 0.1);
+        }
+      };
+      bell(0.6); bell(3.6);
+      const s = noise(6); const f = filtered('bandpass', 500, 0.6); const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 2); g.gain.exponentialRampToValueAtTime(0.0001, t + 6);
+      s.connect(f).connect(g).connect(out);
+      break;
+    }
     case 'thud': tone('sine', 85, 35, 0.4, 0.8, out); burst(0.25, 0.4, 'lowpass', 400, out); break;
     case 'boom': {
       tone('sine', 70, 28, 2.2, 1.0, out); tone('triangle', 140, 50, 1.2, 0.35, out);
