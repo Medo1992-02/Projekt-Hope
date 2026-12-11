@@ -645,90 +645,156 @@ export class World {
 
   private furnish(b: Building, reserved: Set<number>) {
     const r = this.rng;
+    const inner = (x: number, y: number) => x > b.x && y > b.y && x < b.x + b.w - 1 && y < b.y + b.h - 1;
+    const wallNext = (x: number, y: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+      const o = this.o(x + dx, y + dy);
+      return o === O.WALL || o === O.WINDOW;
+    });
+    const windowNext = (x: number, y: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.o(x + dx, y + dy) === O.WINDOW);
     const free: [number, number][] = [];
-    const wallAdj: [number, number][] = [];
     for (let y = b.y + 1; y < b.y + b.h - 1; y++)
       for (let x = b.x + 1; x < b.x + b.w - 1; x++) {
         const i = this.idx(x, y);
-        if (this.obj[i] !== O.NONE || reserved.has(i)) continue;
-        free.push([x, y]);
-        const adj = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
-          const o = this.o(x + dx, y + dy);
-          return o === O.WALL || o === O.WINDOW;
-        });
-        if (adj) wallAdj.push([x, y]);
+        if (this.obj[i] === O.NONE && !reserved.has(i)) free.push([x, y]);
       }
-    r.shuffle(wallAdj);
-    const used = new Set<number>();
-    const put = (o: number, ct?: ContainerType, list = wallAdj) => {
-      for (const [x, y] of list) {
-        const i = this.idx(x, y);
-        if (used.has(i) || this.obj[i] !== O.NONE) continue;
-        // keep corridors: no furniture with furniture on both sides in a line
-        if (this.blocksPath(x, y)) continue;
-        used.add(i);
-        this.obj[i] = o;
-        if (ct) this.containers.set(i, { type: ct, items: null });
-        return true;
+    // where you come in: free tiles inside, right next to an outer door
+    const entrances: number[] = [];
+    for (let y = b.y; y < b.y + b.h; y++)
+      for (let x = b.x; x < b.x + b.w; x++) {
+        if (inner(x, y) || this.o(x, y) !== O.DOOR) continue;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (inner(x + dx, y + dy)) entrances.push(this.idx(x + dx, y + dy));
       }
-      return false;
+    const furniture: number[] = [];
+
+    /** every free tile reachable from a door, every piece usable from a free tile */
+    const allReachable = () => {
+      const seen = new Set<number>();
+      const q = entrances.filter((i) => !this.solid(i % this.W, Math.floor(i / this.W)));
+      for (const i of q) seen.add(i);
+      while (q.length) {
+        const i = q.pop()!;
+        const x = i % this.W, y = Math.floor(i / this.W);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy;
+          if (!inner(nx, ny)) continue;
+          const ni = this.idx(nx, ny);
+          if (seen.has(ni) || this.solid(nx, ny)) continue;
+          seen.add(ni);
+          q.push(ni);
+        }
+      }
+      for (let y = b.y + 1; y < b.y + b.h - 1; y++)
+        for (let x = b.x + 1; x < b.x + b.w - 1; x++)
+          if (!this.solid(x, y) && !seen.has(this.idx(x, y))) return false;
+      for (const i of furniture) {
+        const x = i % this.W, y = Math.floor(i / this.W);
+        if (![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => seen.has(this.idx(x + dx, y + dy)))) return false;
+      }
+      return true;
     };
+
+    /** place one piece on the best free spot that keeps the house walkable */
+    const place = (o: number, ct: ContainerType | undefined, spots: [number, number][], score: (x: number, y: number) => number) => {
+      const ranked = spots.map(([x, y]) => ({ x, y, s: score(x, y) + r.next() * 0.5 })).filter((c) => c.s < 1e5).sort((p, q) => p.s - q.s);
+      for (const { x, y } of ranked) {
+        const i = this.idx(x, y);
+        if (this.obj[i] !== O.NONE || reserved.has(i)) continue;
+        this.obj[i] = o;
+        furniture.push(i);
+        if (allReachable()) {
+          if (ct) this.containers.set(i, { type: ct, items: null });
+          return { x, y };
+        }
+        this.obj[i] = O.NONE;
+        furniture.pop();
+      }
+      return null;
+    };
+    const dist = (x: number, y: number, p: { x: number; y: number } | null) => (p ? Math.abs(x - p.x) + Math.abs(y - p.y) : 0);
+    const againstWall = (tall: boolean) => (x: number, y: number) => (wallNext(x, y) ? 0 : 1e6) + (tall && windowNext(x, y) ? 3 : 0);
     const C = O.CONTAINER;
+
     switch (b.kind) {
-      case 'haus':
-        put(C, 'kuehlschrank'); put(C, 'schrank'); put(C, 'kommode'); put(O.BED);
-        if (b.w * b.h > 40) { put(O.BED); put(C, 'kommode'); put(O.TABLE); }
-        if (r.chance(0.5)) put(C, 'schrank');
+      case 'haus': {
+        // kitchen corner: fridge, cupboards and a table close together
+        const fridge = place(C, 'kuehlschrank', free, againstWall(true));
+        const cup = place(C, 'schrank', free, (x, y) => againstWall(true)(x, y) + dist(x, y, fridge) * 2);
+        if (r.chance(0.5)) place(C, 'schrank', free, (x, y) => againstWall(true)(x, y) + dist(x, y, cup ?? fridge) * 2);
+        const kitchen = cup ?? fridge;
+        // sleeping corner as far away as possible
+        const bed = place(O.BED, undefined, free, (x, y) => againstWall(false)(x, y) - dist(x, y, kitchen) * 2);
+        place(C, 'kommode', free, (x, y) => againstWall(true)(x, y) + dist(x, y, bed) * 2);
+        if (b.w * b.h > 40) {
+          place(O.BED, undefined, free, (x, y) => againstWall(false)(x, y) + dist(x, y, bed) * 1.5);
+          place(C, 'kommode', free, (x, y) => againstWall(true)(x, y) - dist(x, y, bed));
+          // table in the middle of the kitchen side
+          place(O.TABLE, undefined, free, (x, y) => (wallNext(x, y) ? 4 : 0) + dist(x, y, kitchen) * 1.5);
+        }
         break;
-      case 'laden':
-        put(C, 'theke');
+      }
+      case 'laden': {
+        const counter = place(C, 'theke', free, (x, y) => againstWall(false)(x, y) + Math.min(...entrances.map((e) => Math.abs(x - (e % this.W)) + Math.abs(y - Math.floor(e / this.W)))) * 2);
+        // rows of shelves with aisles in between
         for (let y = b.y + 2; y < b.y + b.h - 2; y++)
           for (let x = b.x + 2; x < b.x + b.w - 2; x += 2) {
             if (y === b.y + Math.floor(b.h / 2)) continue;
-            const i = this.idx(x, y);
-            if (this.obj[i] === O.NONE && !reserved.has(i) && !this.blocksPath(x, y)) {
-              this.obj[i] = C;
-              this.containers.set(i, { type: 'regal_essen', items: null });
-            }
+            place(C, 'regal_essen', [[x, y]], () => 0);
           }
-        put(C, 'kuehlschrank'); put(C, 'kuehlschrank');
+        place(C, 'kuehlschrank', free, (x, y) => againstWall(true)(x, y) - dist(x, y, counter));
+        place(C, 'kuehlschrank', free, (x, y) => againstWall(true)(x, y) - dist(x, y, counter));
         break;
-      case 'apotheke':
-        put(C, 'theke'); for (let k = 0; k < 6; k++) put(C, 'regal_medizin'); put(C, 'regal_essen');
+      }
+      case 'apotheke': {
+        const counter = place(C, 'theke', free, againstWall(false));
+        for (let k = 0; k < 6; k++) place(C, 'regal_medizin', free, (x, y) => againstWall(true)(x, y) - dist(x, y, counter) * 0.5);
+        place(C, 'regal_essen', free, againstWall(true));
         break;
-      case 'polizei':
-        put(C, 'waffenschrank'); put(C, 'waffenschrank'); put(C, 'kommode'); put(C, 'schrank'); put(O.TABLE); put(O.TABLE); put(O.BED);
+      }
+      case 'polizei': {
+        const arms = place(C, 'waffenschrank', free, againstWall(true));
+        place(C, 'waffenschrank', free, (x, y) => againstWall(true)(x, y) + dist(x, y, arms) * 2);
+        const desk = place(O.TABLE, undefined, free, (x, y) => (wallNext(x, y) ? 3 : 0) - dist(x, y, arms));
+        place(O.TABLE, undefined, free, (x, y) => (wallNext(x, y) ? 3 : 0) + dist(x, y, desk) * 2);
+        place(C, 'kommode', free, (x, y) => againstWall(true)(x, y) + dist(x, y, desk));
+        place(C, 'schrank', free, againstWall(true));
+        place(O.BED, undefined, free, (x, y) => againstWall(false)(x, y) - dist(x, y, desk));
         break;
-      case 'werkstatt':
-        put(C, 'werkbank'); put(C, 'werkbank'); put(C, 'werkbank'); put(C, 'kiste'); put(C, 'kiste');
+      }
+      case 'werkstatt': {
+        const bench = place(C, 'werkbank', free, againstWall(false));
+        place(C, 'werkbank', free, (x, y) => againstWall(false)(x, y) + dist(x, y, bench));
+        place(C, 'werkbank', free, (x, y) => againstWall(false)(x, y) + dist(x, y, bench));
+        place(C, 'kiste', free, (x, y) => againstWall(false)(x, y) - dist(x, y, bench));
+        place(C, 'kiste', free, (x, y) => againstWall(false)(x, y) - dist(x, y, bench));
         break;
+      }
       case 'kirche': {
         const ax = b.x + Math.floor(b.w / 2);
-        const top = b.y + 1;
-        const ai = this.idx(ax, top);
-        if (this.obj[ai] === O.NONE && !reserved.has(ai)) { this.obj[ai] = C; this.containers.set(ai, { type: 'altar', items: null }); }
-        for (let y = top + 2; y < b.y + b.h - 2; y += 2)
+        place(C, 'altar', [[ax, b.y + 1]], () => 0);
+        // benches in rows, with an aisle down the middle
+        for (let y = b.y + 3; y < b.y + b.h - 2; y += 2)
           for (let x = b.x + 1; x < b.x + b.w - 1; x++) {
-            if (Math.abs(x - ax) <= 0) continue;
-            const i = this.idx(x, y);
-            if (this.obj[i] === O.NONE && !reserved.has(i)) this.obj[i] = O.TABLE;
+            if (x === ax) continue;
+            place(O.TABLE, undefined, [[x, y]], () => 0);
           }
         break;
       }
-      case 'gasthaus':
-        put(C, 'theke'); put(C, 'theke'); put(C, 'kuehlschrank'); put(C, 'schrank'); put(O.BED);
-        for (let k = 0; k < 4; k++) put(O.TABLE, undefined, r.shuffle([...free]));
+      case 'gasthaus': {
+        const bar = place(C, 'theke', free, againstWall(false));
+        place(C, 'theke', free, (x, y) => againstWall(false)(x, y) + dist(x, y, bar));
+        const fr = place(C, 'kuehlschrank', free, (x, y) => againstWall(true)(x, y) + dist(x, y, bar));
+        place(C, 'schrank', free, (x, y) => againstWall(true)(x, y) + dist(x, y, fr));
+        place(O.BED, undefined, free, (x, y) => againstWall(false)(x, y) - dist(x, y, bar) * 2);
+        for (let k = 0; k < 4; k++) place(O.TABLE, undefined, free, (x, y) => (wallNext(x, y) ? 2 : 0) - dist(x, y, bar) * 0.3);
         break;
-      case 'scheune':
-        put(C, 'kiste'); put(C, 'kiste'); put(C, 'werkbank');
+      }
+      case 'scheune': {
+        const crate = place(C, 'kiste', free, againstWall(false));
+        place(C, 'kiste', free, (x, y) => againstWall(false)(x, y) + dist(x, y, crate));
+        place(C, 'werkbank', free, (x, y) => againstWall(false)(x, y) - dist(x, y, crate));
         break;
+      }
     }
-  }
-
-  /** would putting something here cut the room in two? (simple local check) */
-  private blocksPath(x: number, y: number) {
-    const s = (dx: number, dy: number) => this.solid(x + dx, y + dy);
-    return (s(-1, 0) && s(1, 0) && !s(0, -1) && !s(0, 1)) || (s(0, -1) && s(0, 1) && !s(-1, 0) && !s(1, 0));
   }
 
   private scatterNature() {
