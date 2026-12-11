@@ -105,6 +105,9 @@ export class Game {
   onMsg: (text: string, kind: MsgKind) => void = () => {};
   onDeath: () => void = () => {};
   onInvChange: () => void = () => {};
+  /** a sound at a place in the world */
+  onSound: (name: string, x: number, y: number) => void = () => {};
+  private stepT = 0;
   shake = 0;
   /** weather: what it is now, and smooth amounts for drawing */
   weather: Weather = 'klar';
@@ -146,6 +149,7 @@ export class Game {
       atkCd: 0, swing: 0, muzzle: 0, running: false, moving: false, kills: 0, reloadT: 0, hurtT: 0, noiseT: 0, anim: 0,
     };
     this.spawnHorde();
+    for (const b of this.world.startBlood) this.decals.push({ x: b.x, y: b.y, r: b.r, a: b.x * 7, kind: 'blood', seed: (b.x * 1000 + b.y) | 0 });
   }
 
   /** place the island's zombies, more or fewer depending on the difficulty */
@@ -333,6 +337,8 @@ export class Game {
     if (moving) {
       this.move(p, mx * speed * dt, my * speed * dt, 0.3);
       p.anim += dt * speed * 2.2;
+      this.stepT -= dt;
+      if (this.stepT <= 0) { this.stepT = p.running ? 0.28 : 0.42; this.onSound('step', p.x, p.y); }
       p.noiseT -= dt;
       if (p.noiseT <= 0) {
         p.noiseT = 0.5;
@@ -407,6 +413,7 @@ export class Game {
       p.hp = 0;
       this.over = true;
       this.deathCause = cause;
+      this.onSound('death', p.x, p.y);
       clearSave();
       this.onDeath();
     }
@@ -439,6 +446,7 @@ export class Game {
         const t = this.aimTarget(w.reach!);
         if (t) p.angle = Math.atan2(t.y - p.y, t.x - p.x);
       }
+      this.onSound(w.pellets ? 'shotgun' : 'shot', p.x, p.y);
       this.shoot(w.damage!, w.reach!, w.pellets ?? 1);
       p.weapon!.loaded!--;
       p.atkCd = w.cooldown!;
@@ -464,6 +472,7 @@ export class Game {
     p.atkCd = w?.cooldown ?? 0.5;
     if (p.fatigue > 85) p.atkCd *= 1.4;
     p.swing = 0.25;
+    this.onSound('swing', p.x, p.y);
     let hits = 0;
     const cands = this.zombies
       .filter((z) => !z.dead)
@@ -524,7 +533,9 @@ export class Game {
     z.stagger = 0.45;
     z.state = 'chase';
     z.hitT = 0.15;
+    this.onSound('hit', z.x, z.y);
     const gore = settings.gore;
+    if (gore !== 'aus') this.onSound('gore', z.x, z.y);
     const heavy = ['axt', 'schaufel', 'schlaeger', 'brechstange', 'flinte-nah'].includes(weapon);
     if (gore !== 'aus') {
       this.bloodSpray(z.x, z.y, 30, a, gore === 'extrem' ? (heavy ? 16 : 10) : 6, heavy ? 1.4 : 1);
@@ -547,6 +558,7 @@ export class Game {
             life: 0, max: 3, kind: 'head', size: 7, color: '#8fa07f', rot: 0, vr: this.rng.range(-12, 12), look: z.look,
           });
           this.msg('Kopf ab!', 'good');
+          this.onSound('smash', z.x, z.y);
         }
         if (weapon === 'flinte-nah' || (heavy && this.rng.chance(0.35))) {
           const n = weapon === 'flinte-nah' ? this.rng.int(4, 7) : this.rng.int(2, 3);
@@ -705,6 +717,7 @@ export class Game {
     if ((p.weapon.loaded ?? 0) >= w.magazine!) return false;
     if (!this.hasItem(w.ammo!)) return false;
     p.reloadT = w.magazine! > 2 ? 1.6 : 1.2;
+    this.onSound('reload', p.x, p.y);
     this.msg('Lade nach …');
     return true;
   }
@@ -829,6 +842,7 @@ export class Game {
                   z.atkCd = 1.4;
                   const wasWindow = w.obj[ni] === O.WINDOW && !w.planks.get(ni);
                   const broke = w.damage(ni, this.rng.range(4, 9));
+                  this.onSound(broke && wasWindow ? 'glass' : 'bang', nx + 0.5, ny + 0.5);
                   this.puff(w.planks.get(ni) || w.obj[ni] === O.DOOR ? 'splinter' : 'glass', nx + 0.5, ny + 0.5, broke ? 8 : 2);
                   if (broke && wasWindow) this.puff('glass', nx + 0.5, ny + 0.5, 10);
                   this.noise(nx + 0.5, ny + 0.5, 6);
@@ -864,6 +878,8 @@ export class Game {
         if (dd <= 0.3) z.state = 'idle';
       }
 
+      // moaning, more often when they are after you
+      if (z.state !== 'idle' && Math.random() < dt * (z.state === 'chase' ? 0.25 : 0.06)) this.onSound('groan', z.x, z.y);
       // attack the player
       if (dist < 0.78 && z.atkCd <= 0) {
         z.atkCd = 1.3;
@@ -892,6 +908,8 @@ export class Game {
 
   private zombieHits(z: Zombie) {
     const p = this.player;
+    this.onSound('growl', z.x, z.y);
+    this.onSound('hurt', p.x, p.y);
     const r = this.rng.next();
     z.lunge = 0.3;
     if (settings.gore !== 'aus') {
@@ -944,7 +962,7 @@ export class Game {
         let t: Target | null = null;
         const o = w.obj[i];
         const c = w.containers.get(i);
-        if (c && (o === O.CONTAINER || o === O.CAR)) {
+        if (c && (o === O.CONTAINER || o === O.CAR || o === O.CORPSE)) {
           t = { i, x: tx, y: ty, kind: 'container', label: `${CONTAINER_NAMES[c.type]} durchsuchen` };
         } else if (this.piles.has(i)) {
           t = { i, x: tx, y: ty, kind: 'container', label: 'Boden durchsuchen' };
@@ -988,6 +1006,7 @@ export class Game {
           w.set(t.i, O.DOOR);
         } else w.set(t.i, O.DOOR_OPEN);
         this.noise(t.x + 0.5, t.y + 0.5, 3);
+        this.onSound('door', t.x + 0.5, t.y + 0.5);
         return null;
       }
       case 'window': {
@@ -1003,10 +1022,12 @@ export class Game {
           w.set(t.i, O.WINDOW);
         }
         this.noise(t.x + 0.5, t.y + 0.5, 2);
+        this.onSound('click', t.x + 0.5, t.y + 0.5);
         return null;
       }
       case 'well':
         p.thirst = 0;
+        this.onSound('drink', p.x, p.y);
         this.msg('Du trinkst kaltes Brunnenwasser.', 'good');
         return null;
       case 'bed':
@@ -1067,6 +1088,7 @@ export class Game {
         this.consume('bretter', 1);
         this.consume('naegel', 2);
         w.planks.set(t.i, (w.planks.get(t.i) ?? 0) + 1);
+        this.onSound('hammer', t.x + 0.5, t.y + 0.5);
         w.modified.add(t.i);
         w.onChange(t.i);
         this.noise(t.x + 0.5, t.y + 0.5, 12);
@@ -1075,6 +1097,7 @@ export class Game {
       },
     };
     this.noise(t.x + 0.5, t.y + 0.5, 12);
+    for (let k = 0; k < 4; k++) setTimeout(() => this.onSound('hammer', t.x + 0.5, t.y + 0.5), k * 500);
   }
 
   sleep() {
@@ -1103,6 +1126,7 @@ export class Game {
         if (d.hunger) p.hunger = Math.max(0, p.hunger - d.hunger);
         if (d.thirst) p.thirst = Math.max(0, Math.min(100, p.thirst - d.thirst));
         this.msg(`${d.name} ${d.kind === 'food' ? 'gegessen' : 'getrunken'}.`, 'good');
+        this.onSound(d.kind === 'food' ? 'eat' : 'drink', p.x, p.y);
         this.consumeOne(it);
         break;
       case 'med':
@@ -1144,6 +1168,7 @@ export class Game {
     if (k < 0) return;
     list.splice(k, 1);
     addItem(this.player.inv, it);
+    this.onSound('pickup', this.player.x, this.player.y);
     // auto equip the first weapon found
     const d = ITEMS[it.id];
     if (!this.player.weapon && (d.kind === 'melee' || d.kind === 'gun')) {

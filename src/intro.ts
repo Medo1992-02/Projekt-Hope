@@ -1,6 +1,8 @@
 // Opening scene: a zombie head rises out of the dark and rain, a nail bat smashes it,
 // the blood sprays across the screen and the Projekt Hope logo slams in front of it.
 
+import { play } from './audio';
+
 const HIT = 2.6; // seconds until the bat connects
 const LOGO = HIT + 0.45;
 const END = 7.2;
@@ -51,6 +53,8 @@ export function playIntro(): Promise<void> {
     let start = performance.now();
     let done = false;
     let spawned = false;
+    let groaned = false;
+    let swung = false;
     let logoShown = false;
 
     const finish = () => {
@@ -126,8 +130,12 @@ export function playIntro(): Promise<void> {
       if (t > swingStart && t < HIT + 0.35) bat(cx, cy, S, t, swingStart);
 
       // blood and teeth flying
+      if (t > 1.0 && !groaned) { groaned = true; play('groan'); }
+      if (t > HIT - 0.3 && !swung) { swung = true; play('swing'); }
       if (t > HIT && !spawned) {
         spawned = true;
+        play('smash');
+        play('gore');
         const ix = cx + S * 0.38, iy = cy - S * 0.12;
         for (let k = 0; k < 160; k++) {
           const a = Math.PI + (r() - 0.5) * 2.2;

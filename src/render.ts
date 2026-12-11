@@ -5,6 +5,7 @@
 import { Game, Zombie, Decal, Particle, Prop } from './game';
 import { World, T, O, B, Building } from './world';
 import { hash2 } from './rng';
+import { groundColor, waterDepth, buildMinimap } from './colors';
 import { ITEMS } from './items';
 import type { Input } from './input';
 import { settings, onSettingsChange } from './settings';
@@ -569,27 +570,8 @@ export class Renderer {
     return { dx: Math.cos(ang) * len, dy: Math.sin(ang) * len, day: Math.sin(u * Math.PI) };
   }
 
-  /** how far every water tile is from land (for darker deep water) */
   private waterDepth() {
-    const w = this.game.world;
-    const d = new Uint8Array(w.W * w.H).fill(255);
-    const q: number[] = [];
-    for (let i = 0; i < w.W * w.H; i++) {
-      const t = w.terrain[i];
-      if (t !== T.DEEP && t !== T.SHALLOW) { d[i] = 0; q.push(i); }
-    }
-    for (let h = 0; h < q.length; h++) {
-      const i = q[h];
-      if (d[i] >= 12) continue;
-      const x = i % w.W, y = Math.floor(i / w.W);
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nx = x + dx, ny = y + dy;
-        if (!w.inside(nx, ny)) continue;
-        const ni = w.idx(nx, ny);
-        if (d[ni] > d[i] + 1) { d[ni] = d[i] + 1; q.push(ni); }
-      }
-    }
-    return d;
+    return waterDepth(this.game.world);
   }
 
   /** real shadows: buildings, trees, cars and people cast them away from the sun */
@@ -990,26 +972,7 @@ export class Renderer {
 
   /** base colour of natural ground, or null for man-made floors that keep hard edges */
   private groundColor(w: World, x: number, y: number): string | null {
-    if (!w.inside(x, y)) return '#1d5272';
-    const i = w.idx(x, y);
-    const t = w.terrain[i], b = w.biome[i];
-    switch (t) {
-      case T.DEEP:
-      case T.SHALLOW: {
-        // lighter near the shore, dark blue far out
-        const d = Math.min(10, this.depth ? this.depth[i] : 5);
-        const lerp = (a: number, b: number) => Math.round(a + (b - a) * (d / 10));
-        return '#' + [lerp(0x46, 0x12), lerp(0x9a, 0x3c), lerp(0xb0, 0x5a)].map((v) => v.toString(16).padStart(2, '0')).join('');
-      }
-      case T.SAND: return '#d8c68f';
-      case T.SWAMP: return '#3f4a2c';
-      case T.ROCK: return '#8b877d';
-      case T.DIRT: return '#8b6d47';
-      case T.FIELD: return '#6e5534';
-      case T.GRASS: return ['#5b8a3e', '#4f7c36', '#6a9845', '#53704a', '#4e5c36', '#6d7a4a', '#9c9655', '#6e7a58', '#6a9040'][b];
-      case T.FOREST: return b === B.TAIGA ? '#3d5638' : b === B.BIRKENWALD ? '#557f3a' : b === B.STEPPE ? '#6b7a3a' : '#44672f';
-      default: return null;
-    }
+    return groundColor(w, this.depth, x, y);
   }
 
   /** layering order when two kinds of ground meet: the higher one spills over the lower */
@@ -1356,6 +1319,27 @@ export class Renderer {
         break;
       case O.TREE: this.drawTree(w, x, y); break;
       case O.ROCK: case O.REEDS: case O.FLOWERS: case O.LOG: this.drawPlant(w, x, y, o); break;
+      case O.DEBRIS: {
+        const h = hash2(x, y, 31);
+        const c = ['#2a2a2a', '#a8865a', '#3a3a3a', '#d8d4c8', '#6a4a7a'][Math.floor(h * 5)];
+        this.box(x + 0.3, y + 0.35, x + 0.7, y + 0.7, 0, 6 + h * 8, faces(c));
+        break;
+      }
+      case O.BARREL:
+        this.box(x + 0.25, y + 0.25, x + 0.75, y + 0.75, 0, 26, faces('#7a4a2a'));
+        break;
+      case O.BARRIER:
+        this.box(x + 0.05, y + 0.3, x + 0.95, y + 0.7, 0, 14, faces('#b5a47a'));
+        break;
+      case O.CORPSE: {
+        ctx.fillStyle = 'rgba(95,6,6,0.75)';
+        ctx.beginPath(); ctx.ellipse(isoX(x + 0.5, y + 0.5), isoY(x + 0.5, y + 0.5), 22, 10, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#4a4a55';
+        ctx.fillRect(isoX(x + 0.5, y + 0.5) - 14, isoY(x + 0.5, y + 0.5) - 5, 22, 8);
+        ctx.fillStyle = '#d8b090';
+        ctx.beginPath(); ctx.arc(isoX(x + 0.5, y + 0.5) + 11, isoY(x + 0.5, y + 0.5) - 2, 5, 0, Math.PI * 2); ctx.fill();
+        break;
+      }
       case O.BUSH: {
         const h = hash2(x, y, w.seed + 5);
         const cx = isoX(x + 0.5, y + 0.5), cy = isoY(x + 0.5, y + 0.5);
@@ -2301,35 +2285,6 @@ export class Renderer {
   // ------------------------------------------------------------------ minimap
 
   private buildMinimap() {
-    const w = this.game.world;
-    const c = document.createElement('canvas');
-    c.width = w.W;
-    c.height = w.H;
-    const g = c.getContext('2d')!;
-    const img = g.createImageData(w.W, w.H);
-    const col: Record<number, [number, number, number]> = {
-      [T.DEEP]: [29, 82, 114], [T.SHALLOW]: [58, 135, 163], [T.SAND]: [214, 195, 140], [T.GRASS]: [85, 126, 59],
-      [T.FOREST]: [52, 88, 40], [T.DIRT]: [150, 118, 76], [T.ROAD]: [70, 72, 77], [T.COBBLE]: [127, 119, 107],
-      [T.WOOD]: [160, 90, 60], [T.TILE]: [160, 90, 60], [T.FIELD]: [130, 110, 60],
-    };
-    for (let i = 0; i < w.W * w.H; i++) {
-      const gc = this.groundColor(w, i % w.W, Math.floor(i / w.W));
-      let [r, gg, b] = gc ? [parseInt(gc.slice(1, 3), 16), parseInt(gc.slice(3, 5), 16), parseInt(gc.slice(5, 7), 16)] : col[w.terrain[i]] ?? [0, 0, 0];
-      const o = w.obj[i];
-      if (w.bid[i] >= 0) {
-        const roof = w.buildings[w.bid[i]].roof;
-        const n = parseInt(roof.slice(1), 16);
-        r = n >> 16; gg = (n >> 8) & 255; b = n & 255;
-      } else if (o === O.TREE) { r = Math.round(r * 0.6); gg = Math.round(gg * 0.7); b = Math.round(b * 0.6); }
-      else if (o === O.ROCK) { r = 150; gg = 146; b = 138; }
-      else if (o === O.FLOWERS && w.biome[i] === B.STEPPE) { r = 210; gg = 180; b = 60; }
-      img.data[i * 4] = r;
-      img.data[i * 4 + 1] = gg;
-      img.data[i * 4 + 2] = b;
-      img.data[i * 4 + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    return c;
+    return buildMinimap(this.game.world, this.depth);
   }
-
 }

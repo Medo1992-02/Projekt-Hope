@@ -3,7 +3,8 @@
 import { Game, MsgKind, Target, WEATHER_ICON } from './game';
 import { ITEMS, Item, CONTAINER_NAMES } from './items';
 import type { Input } from './input';
-import type { Renderer } from './render';
+/** what the UI needs from a view, 2D or 3D */
+export interface View { minimap: HTMLCanvasElement }
 import { buildSettings, buildHelp } from './menu';
 import { BIOME_NAMES } from './world';
 import { DIFFICULTY, settings } from './settings';
@@ -29,7 +30,7 @@ export class UI {
   private lastInvKey = '';
   onQuit: () => void = () => {};
 
-  constructor(private game: Game, private input: Input, private renderer: Renderer) {
+  constructor(private game: Game, private input: Input, private renderer: View) {
     game.onMsg = (t, k) => this.toast(t, k);
     game.onInvChange = () => this.refreshPanels();
     this.bindButtons();

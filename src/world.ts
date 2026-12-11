@@ -20,6 +20,7 @@ export const BIOME_NAMES = [
 export const O = {
   NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3, WINDOW: 4, WINDOW_BROKEN: 5, TREE: 6, CONTAINER: 7,
   BED: 8, BUSH: 9, FENCE: 10, CAR: 11, TABLE: 12, WELL: 13, CROSS: 14, WINDOW_OPEN: 15, ROCK: 16, REEDS: 17, FLOWERS: 18, LOG: 19,
+  DEBRIS: 20, BARREL: 21, BARRIER: 22, CORPSE: 23,
 } as const;
 
 export type Style = 'fachwerk' | 'holz' | 'putz' | 'ziegel';
@@ -33,6 +34,10 @@ export interface Building {
   roof: string;
   label?: string;
   dome?: 'zwiebel' | 'spitz';
+  /** burnt out: black walls, half the roof gone */
+  ruined?: boolean;
+  /** words sprayed on an outside wall */
+  graffiti?: string;
 }
 
 export interface Settlement {
@@ -57,6 +62,11 @@ const ROOFS: Record<Style, string[]> = {
   putz: ['#6a6a6a', '#7a4a32', '#56606b'],
   ziegel: ['#7d2f24', '#6b2a22', '#8c3a2b'],
 };
+
+const GRAFFITI = [
+  'HILFE', 'SIE SIND DRIN', 'EVAKUIERUNG → FÄHRE', 'NICHT ÖFFNEN', 'KEINE HOFFNUNG', 'POMOCY', 'TOT', 'WIR LEBEN NOCH',
+  'NADESCHDA?', 'KOPF ZIELEN', 'BEISS NICHT', 'GOTT HILF UNS', 'GEHT NACH NORDEN', '3 DRIN – 1 GEBISSEN',
+];
 
 const TOWN_NAMES = ['Weißgrad', 'Kaltenmost'];
 const VILLAGE_NAMES = ['Lipowitz', 'Dobrau', 'Birkenow', 'Zelenbach', 'Sosnitz', 'Hollerbrod', 'Wendisch-Rade'];
@@ -84,6 +94,8 @@ export class World {
   buildings: Building[] = [];
   settlements: Settlement[] = [];
   zombieSpawns: { x: number; y: number }[] = [];
+  /** blood that was already there when you arrived */
+  startBlood: { x: number; y: number; r: number }[] = [];
   start = { x: 0, y: 0 };
   /** tiles changed since generation (for saving) */
   modified = new Set<number>();
@@ -127,7 +139,7 @@ export class World {
     if (this.terrain[i] === T.DEEP) return true;
     if (this.planks.get(i)) return true;
     const o = this.obj[i];
-    return !(o === O.NONE || o === O.DOOR_OPEN || o === O.WINDOW_BROKEN || o === O.WINDOW_OPEN || o === O.BUSH || o === O.REEDS || o === O.FLOWERS);
+    return !(o === O.NONE || o === O.DOOR_OPEN || o === O.WINDOW_BROKEN || o === O.WINDOW_OPEN || o === O.BUSH || o === O.REEDS || o === O.FLOWERS || o === O.DEBRIS || o === O.CORPSE);
   }
 
   /** Blocks sight. */
@@ -195,6 +207,7 @@ export class World {
     }
     this.scatterNature();
     this.scatterCars();
+    this.scatterApocalypse();
     this.placeZombies();
   }
 
@@ -588,6 +601,8 @@ export class World {
       }
     const id = this.buildings.length;
     const b: Building = { id, x, y, w, h, kind, style, roof: r.pick(ROOFS[style]) };
+    if (kind === 'haus' && r.chance(0.14)) b.ruined = true;
+    if (r.chance(0.3)) b.graffiti = r.pick(GRAFFITI);
     if (kind === 'kirche') {
       b.dome = style === 'holz' || r.chance(0.5) ? 'zwiebel' : 'spitz';
       b.roof = b.dome === 'zwiebel' ? r.pick(['#3f6b55', '#4c5d6e']) : '#7d2f24';
@@ -926,7 +941,7 @@ export class World {
   private scatterCars() {
     const r = this.rng;
     let n = 0;
-    for (let k = 0; k < 6000 && n < 28; k++) {
+    for (let k = 0; k < 9000 && n < 48; k++) {
       const x = r.int(2, this.W - 3), y = r.int(2, this.H - 3);
       const i = this.idx(x, y);
       const t = this.terrain[i];
@@ -941,6 +956,72 @@ export class World {
       this.obj[i] = O.CAR;
       this.containers.set(i, { type: 'auto', items: null });
       n++;
+    }
+  }
+
+  /** the end of the world: trash, barrels, roadblocks, bodies and boarded windows */
+  private scatterApocalypse() {
+    const r = this.rng;
+    const { W, H } = this;
+    const free = (x: number, y: number) => this.inside(x, y) && this.obj[this.idx(x, y)] === O.NONE && this.bid[this.idx(x, y)] < 0 && this.isLand(x, y);
+    const nextToDoor = (x: number, y: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { const o = this.o(x + dx, y + dy); return o === O.DOOR || o === O.DOOR_OPEN; });
+    // trash on streets and around houses
+    for (let y = 1; y < H - 1; y++)
+      for (let x = 1; x < W - 1; x++) {
+        if (!free(x, y) || nextToDoor(x, y)) continue;
+        const t = this.terrain[this.idx(x, y)];
+        const town = this.nearSettlement(x, y);
+        const street = t === T.ROAD || t === T.COBBLE || t === T.DIRT;
+        const p = town ? (street ? 0.07 : 0.025) : street ? 0.015 : 0;
+        if (p && r.chance(p)) {
+          // keep a lane free on narrow roads
+          const blocked = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => this.solid(x + dx, y + dy)).length;
+          if (blocked < 2) this.obj[this.idx(x, y)] = O.DEBRIS;
+        }
+      }
+    // rusty barrels in town
+    for (const s of this.settlements) {
+      const rad = s.kind === 'stadt' ? 28 : 15;
+      for (let k = 0, n = 0; k < 400 && n < (s.kind === 'stadt' ? 14 : 4); k++) {
+        const x = s.x + r.int(-rad, rad), y = s.y + r.int(-rad, rad);
+        if (!free(x, y) || nextToDoor(x, y)) continue;
+        if ([[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => this.solid(x + dx, y + dy)).length) continue;
+        this.obj[this.idx(x, y)] = O.BARREL; n++;
+      }
+      // roadblocks where the roads leave town (one lane stays open)
+      if (s.kind === 'stadt') {
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          for (let d = 26; d < 34; d++) {
+            const x = s.x + dx * d, y = s.y + dy * d;
+            const t = this.t(x, y);
+            if ((t === T.ROAD || t === T.DIRT) && free(x, y)) {
+              for (let side = -3; side <= 3; side++) {
+                const bx = x + (dy ? side : 0), by = y + (dx ? side : 0);
+                if (side === 0 || side === 1) continue; // the gap
+                if (free(bx, by) && !nextToDoor(bx, by)) this.obj[this.idx(bx, by)] = O.BARRIER;
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+    // the dead who did not get up again: searchable bodies with blood around them
+    for (let k = 0, n = 0; k < 5000 && n < 70; k++) {
+      const x = r.int(2, W - 3), y = r.int(2, H - 3);
+      if (!free(x, y) || nextToDoor(x, y)) continue;
+      const town = this.nearSettlement(x, y);
+      if (!town && r.chance(0.6)) continue;
+      const i = this.idx(x, y);
+      this.obj[i] = O.CORPSE;
+      this.containers.set(i, { type: 'leiche', items: null });
+      this.startBlood.push({ x: x + 0.5 + r.range(-0.3, 0.3), y: y + 0.5 + r.range(-0.3, 0.3), r: r.range(0.25, 0.45) });
+      n++;
+    }
+    // some windows were boarded up by people who did not make it
+    for (let i = 0; i < W * H; i++) {
+      if (this.obj[i] === O.WINDOW && r.chance(0.18)) this.planks.set(i, r.int(1, 3));
+      if (this.obj[i] === O.WINDOW && r.chance(0.08)) this.obj[i] = O.WINDOW_BROKEN;
     }
   }
 

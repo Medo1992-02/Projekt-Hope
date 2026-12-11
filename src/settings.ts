@@ -2,6 +2,8 @@
 
 export interface Settings {
   quality: 'auto' | 'niedrig' | 'mittel' | 'hoch' | 'ultra';
+  style: '3d' | '2d';
+  sound: 'aus' | 'leise' | 'normal' | 'laut';
   zoom: 'nah' | 'normal' | 'weit';
   nights: 'hell' | 'normal' | 'dunkel';
   shake: boolean;
@@ -15,6 +17,8 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   quality: 'auto',
+  style: '3d',
+  sound: 'normal',
   zoom: 'normal',
   nights: 'normal',
   shake: true,

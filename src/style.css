@@ -6,6 +6,9 @@ html, body {
   overscroll-behavior: none;
 }
 canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+/* effects drawn on top of the 3D view (hurt, screen blood, joystick) */
+canvas#fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
+body.view-3d canvas#fx { display: block; }
 [hidden] { display: none !important; }
 button { font: inherit; color: inherit; touch-action: manipulation; }
 
