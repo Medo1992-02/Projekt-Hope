@@ -5,7 +5,7 @@ import { ITEMS, Item, CONTAINER_NAMES } from './items';
 import type { Input } from './input';
 /** what the UI needs from a view, 2D or 3D */
 export interface View { minimap: HTMLCanvasElement }
-import { buildSettings, buildHelp } from './menu';
+import { buildSettings, buildHelp, VERSION } from './menu';
 import { BIOME_NAMES } from './world';
 import { DIFFICULTY, settings } from './settings';
 
@@ -450,7 +450,7 @@ export class UI {
         btn('Einstellungen', 'Bild, Nächte, Handy-Steuerung', () => show('settings'));
         btn('Anleitung', 'Steuerung und Tipps', () => show('help'));
         btn('Speichern & Hauptmenü', 'Dein Spiel wird gespeichert', () => { g.save(); this.closePanel(); this.onQuit(); });
-        content.append(info, list, el('p', 'help', 'Dein Spiel wird alle 30 Sekunden automatisch gespeichert.'));
+        content.append(info, list, el('p', 'help', `Dein Spiel wird alle 30 Sekunden automatisch gespeichert. · Version ${VERSION}`));
       }
     };
     for (const [t, label] of [['menu', 'Pause'], ['settings', 'Einstellungen'], ['help', 'Anleitung']] as const) {
