@@ -10,6 +10,7 @@ export interface Settings {
   leftHanded: boolean;
   hints: boolean;
   fps: boolean;
+  intro: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -22,6 +23,7 @@ export const DEFAULT_SETTINGS: Settings = {
   leftHanded: false,
   hints: true,
   fps: false,
+  intro: true,
 };
 
 export type Difficulty = 'leicht' | 'normal' | 'schwer' | 'albtraum';

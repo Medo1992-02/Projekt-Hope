@@ -69,6 +69,7 @@ export function buildSettings(): HTMLElement {
   box.append(toggle('Linkshänder', 'Buttons links, Joystick rechts.', settings.leftHanded, set('leftHanded')));
   box.append(el('h3', '', 'Anzeige'));
   box.append(toggle('Hinweise', 'Zeigt, was du gerade benutzen kannst, und Tipps am Anfang.', settings.hints, set('hints')));
+  box.append(toggle('Intro beim Start', 'Die Anfangsszene mit dem Zombie-Kopf zeigen.', settings.intro, set('intro')));
   box.append(toggle('FPS anzeigen', 'Bilder pro Sekunde oben links.', settings.fps, set('fps')));
   const reset = el('button', 'btn small', 'Alles zurücksetzen');
   reset.type = 'button';

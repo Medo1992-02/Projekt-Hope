@@ -4,6 +4,7 @@ import { Input } from './input';
 import { Renderer } from './render';
 import { UI } from './ui';
 import { Menu } from './menu';
+import { playIntro } from './intro';
 import { trackFrame, currentLevel, LEVEL_NAMES } from './quality';
 import { settings, onSettingsChange, GameOptions, DEFAULT_OPTIONS } from './settings';
 
@@ -135,3 +136,6 @@ function loop(now: number) {
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
+
+// the opening scene, once per visit
+if (settings.intro) playIntro();
