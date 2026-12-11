@@ -10,7 +10,7 @@ const $ = (id: string) => document.getElementById(id)!;
 let game: Game | null = null;
 let renderer: Renderer | null = null;
 let ui: UI | null = null;
-const input = new Input(canvas, () => renderer?.playerScreen() ?? { x: innerWidth / 2, y: innerHeight / 2 });
+const input = new Input(canvas, (sx, sy) => renderer?.aimAt(sx, sy) ?? 0);
 
 function start(g: Game) {
   ui?.destroy();

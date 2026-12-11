@@ -225,18 +225,21 @@ export class UI {
     const p = this.game.player;
     const span = 56; // tiles shown
     const s = c.width / span;
+    g.setTransform(1, 0, 0, 1, 0, 0);
     g.imageSmoothingEnabled = false;
     g.fillStyle = '#1d5272';
     g.fillRect(0, 0, c.width, c.height);
-    g.drawImage(this.renderer.minimap, p.x - span / 2, p.y - span / 2, span, span, 0, 0, c.width, c.height);
-    g.save();
+    // turned by 45° so that up on the minimap is up on the screen
     g.translate(c.width / 2, c.height / 2);
+    g.rotate(Math.PI / 4);
+    g.scale(s, s);
+    g.drawImage(this.renderer.minimap, -p.x, -p.y);
     g.rotate(p.angle);
+    g.scale(1 / s, 1 / s);
     g.fillStyle = '#ffdd55';
     g.strokeStyle = '#000';
-    g.beginPath(); g.moveTo(6, 0); g.lineTo(-4, -4); g.lineTo(-4, 4); g.closePath(); g.fill(); g.stroke();
-    g.restore();
-    void s;
+    g.beginPath(); g.moveTo(7, 0); g.lineTo(-4, -4.5); g.lineTo(-4, 4.5); g.closePath(); g.fill(); g.stroke();
+    g.setTransform(1, 0, 0, 1, 0, 0);
   }
 
   private drawMap() {
