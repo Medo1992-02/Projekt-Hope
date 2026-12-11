@@ -1,6 +1,7 @@
 // Player settings (kept in the browser) and the options chosen when starting a new game.
 
 export interface Settings {
+  quality: 'auto' | 'niedrig' | 'mittel' | 'hoch' | 'ultra';
   zoom: 'nah' | 'normal' | 'weit';
   nights: 'hell' | 'normal' | 'dunkel';
   shake: boolean;
@@ -12,6 +13,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  quality: 'auto',
   zoom: 'normal',
   nights: 'normal',
   shake: true,

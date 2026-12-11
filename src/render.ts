@@ -8,6 +8,7 @@ import { hash2 } from './rng';
 import { ITEMS } from './items';
 import type { Input } from './input';
 import { settings, onSettingsChange } from './settings';
+import { quality, onQualityChange, Quality } from './quality';
 
 const ZOOM = { nah: 1.3, normal: 1, weit: 0.75 };
 const NIGHT = { hell: { dark: 0.7, pool: 5.5 }, normal: { dark: 0.9, pool: 4.5 }, dunkel: { dark: 0.97, pool: 3.3 } };
@@ -56,8 +57,20 @@ function isoX(x: number, y: number) { return (x - y) * (TW / 2); }
 function isoY(x: number, y: number) { return (x + y) * (TH / 2); }
 
 type Faces = { top: string; left: string; right: string };
+/** extra light on the two visible wall sides, set every frame from the sun */
+let SUN_L = 0, SUN_R = 0;
 function faces(c: string, light = 0): Faces {
-  return { top: shade(c, 0.06 + light), left: shade(c, -0.04 + light), right: shade(c, -0.14 + light) };
+  return { top: shade(c, 0.06 + light), left: shade(c, -0.04 + light + SUN_L), right: shade(c, -0.14 + light + SUN_R) };
+}
+
+/** convex hull of points (monotone chain) */
+function hull(pts: number[][]) {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: number[][] = [], up: number[][] = [];
+  for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
 }
 
 export class Renderer {
@@ -74,6 +87,14 @@ export class Renderer {
   private chunks = new Map<number, { c: HTMLCanvasElement; used: number }>();
   private frame = 0;
   private time = 0; // seconds, for animations
+  private windTime = 0; // stands still on low quality
+  private q: Quality = quality();
+  private shadowCv: HTMLCanvasElement;
+  private sctx: CanvasRenderingContext2D;
+  private vignette: HTMLCanvasElement | null = null;
+  private grain: CanvasPattern | null = null;
+  private depth: Uint8Array; // distance of water from the shore
+  private fires: { x: number; y: number }[] = [];
   private light: HTMLCanvasElement;
   private lctx: CanvasRenderingContext2D;
   private visible = new Set<Zombie>();
@@ -90,6 +111,9 @@ export class Renderer {
     this.ctx = canvas.getContext('2d')!;
     this.light = document.createElement('canvas');
     this.lctx = this.light.getContext('2d')!;
+    this.shadowCv = document.createElement('canvas');
+    this.sctx = this.shadowCv.getContext('2d')!;
+    this.depth = this.waterDepth();
     this.minimap = this.buildMinimap();
     game.world.onChange = (i) => this.invalidate(i);
     game.onDecal = (d) => this.paintDecal(d);
@@ -97,11 +121,22 @@ export class Renderer {
     this.camY = game.player.y;
     this.resize();
     this.watchSize();
-    onSettingsChange(() => this.resize());
+    onSettingsChange(() => this.applyQuality());
+    onQualityChange(() => this.applyQuality());
+  }
+
+  /** a new quality level: new resolution, and the cached ground is redrawn */
+  private applyQuality() {
+    const q = quality();
+    const textures = q.textures !== this.q.textures;
+    this.q = q;
+    if (textures) this.chunks.clear();
+    this.resize();
   }
 
   resize() {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.q = quality();
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.q.dprCap) * this.q.scale;
     const r = this.canvas.getBoundingClientRect();
     const w = Math.round(r.width) || window.innerWidth, h = Math.round(r.height) || window.innerHeight;
     this.cssW = w;
@@ -113,6 +148,9 @@ export class Renderer {
     }
     this.light.width = Math.ceil(w / 2);
     this.light.height = Math.ceil(h / 2);
+    if (this.q.castShadows) { this.shadowCv.width = bw; this.shadowCv.height = bh; }
+    else { this.shadowCv.width = 1; this.shadowCv.height = 1; }
+    this.vignette = null;
     // about 7 tile widths across the short side
     const short = Math.min(w, h);
     this.tilePx = Math.max(40, Math.min(120, short / (short < 430 ? 6 : 7.5)));
@@ -172,6 +210,12 @@ export class Renderer {
     const p = game.player;
     this.frame++;
     this.time += dt;
+    if (this.q.wind) this.windTime += dt;
+    const sun = this.sun();
+    // walls facing the sun are brighter
+    SUN_L = sun ? Math.max(-0.06, Math.min(0.08, -sun.dy * 0.07 * sun.day)) : 0;
+    SUN_R = sun ? Math.max(-0.06, Math.min(0.1, -sun.dx * 0.08 * sun.day)) : 0;
+    this.fires.length = 0;
     const k = 1 - Math.pow(0.0005, dt);
     this.camX += (p.x - this.camX) * k;
     this.camY += (p.y - this.camY) * k;
@@ -218,6 +262,9 @@ export class Renderer {
     // living ground: glittering water and drifting cloud shadows
     this.groundTransform(ox, oy, z);
     this.drawWaterAndClouds(x0, x1, y0, y1);
+    if (this.q.castShadows && sun) this.drawCastShadows(sun, x0, x1, y0, y1, ox, oy, z);
+    ctx.setTransform(z, 0, 0, z, ox, oy);
+    if (this.q.grass) this.drawGrass(x0, x1, y0, y1, onScreen);
     // who can the player see?
     const dark = game.darkness();
     const night = NIGHT[settings.nights];
@@ -332,6 +379,7 @@ export class Renderer {
     }
     game.tracers = game.tracers.filter((t) => t.t > 0);
 
+    this.drawWeather(x0, x1, y0, y1, ox, oy, z);
     // warm light at dawn and dusk
     const hr = game.hour;
     const warm = hr > 16.5 && hr < 20.5 ? Math.sin(((hr - 16.5) / 4) * Math.PI) : hr > 4.5 && hr < 7.5 ? Math.sin(((hr - 4.5) / 3) * Math.PI) * 0.6 : 0;
@@ -342,6 +390,8 @@ export class Renderer {
       ctx.setTransform(z, 0, 0, z, ox, oy);
     }
     if (dark > 0.02) this.drawLight(dark, lightR);
+    if (this.fires.length && this.q.fireLight) this.drawFireGlow(ox, oy, z, dark);
+    if (this.q.post) this.drawPost(dark);
 
     // screen-space overlays
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -377,6 +427,7 @@ export class Renderer {
     const w = game.world;
     const t = this.time;
     // little waves that come and go
+    if (!this.q.water) return;
     ctx.lineCap = 'round';
     ctx.lineWidth = 1.4;
     for (let y = y0; y <= y1; y++)
@@ -393,8 +444,8 @@ export class Renderer {
         ctx.beginPath(); ctx.moveTo(X, Y); ctx.quadraticCurveTo(X + 5, Y - 3, X + 10, Y); ctx.stroke();
       }
     // cloud shadows drifting over the island in daylight
-    const day = 1 - game.darkness();
-    if (day > 0.1) {
+    const day = (1 - game.darkness()) * (1 - game.clouds * 0.8);
+    if (day > 0.1 && this.q.clouds) {
       for (let k = 0; k < 5; k++) {
         const cxw = ((k * 53 + t * 0.6) % (w.W + 60)) - 30, cyw = ((k * 97 + t * 0.25) % (w.H + 60)) - 30;
         if (cxw < x0 - 25 || cxw > x1 + 25 || cyw < y0 - 25 || cyw > y1 + 25) continue;
@@ -506,6 +557,285 @@ export class Renderer {
     }
   }
 
+  // ------------------------------------------------------------------ light, weather and mood
+
+  /** where the sun is: shadow offset per tile of height, and how strong daylight is */
+  private sun() {
+    const h = this.game.hour;
+    if (h < 5.5 || h > 20.5) return null;
+    const u = (h - 5.5) / 15;
+    const ang = -2.356 + (u - 0.5) * 2.2;
+    const len = 0.45 + Math.pow(Math.abs(u - 0.5) * 2, 2) * 1.8;
+    return { dx: Math.cos(ang) * len, dy: Math.sin(ang) * len, day: Math.sin(u * Math.PI) };
+  }
+
+  /** how far every water tile is from land (for darker deep water) */
+  private waterDepth() {
+    const w = this.game.world;
+    const d = new Uint8Array(w.W * w.H).fill(255);
+    const q: number[] = [];
+    for (let i = 0; i < w.W * w.H; i++) {
+      const t = w.terrain[i];
+      if (t !== T.DEEP && t !== T.SHALLOW) { d[i] = 0; q.push(i); }
+    }
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h];
+      if (d[i] >= 12) continue;
+      const x = i % w.W, y = Math.floor(i / w.W);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (!w.inside(nx, ny)) continue;
+        const ni = w.idx(nx, ny);
+        if (d[ni] > d[i] + 1) { d[ni] = d[i] + 1; q.push(ni); }
+      }
+    }
+    return d;
+  }
+
+  /** real shadows: buildings, trees, cars and people cast them away from the sun */
+  private drawCastShadows(sun: { dx: number; dy: number; day: number }, x0: number, x1: number, y0: number, y1: number, ox: number, oy: number, z: number) {
+    const { sctx, game } = this;
+    const w = game.world;
+    const cv = this.shadowCv;
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.clearRect(0, 0, cv.width, cv.height);
+    const k = z / TS;
+    sctx.setTransform((TW / 2) * k, (TH / 2) * k, -(TW / 2) * k, (TH / 2) * k, ox, oy);
+    sctx.fillStyle = '#000';
+    const { dx, dy } = sun;
+    const poly = (pts: number[][]) => {
+      const h = hull(pts);
+      sctx.beginPath();
+      sctx.moveTo(h[0][0] * TS, h[0][1] * TS);
+      for (let i = 1; i < h.length; i++) sctx.lineTo(h[i][0] * TS, h[i][1] * TS);
+      sctx.closePath();
+      sctx.fill();
+    };
+    const blob = (x: number, y: number, height: number, width: number, start = 0.25) => {
+      // an elongated shadow from (x,y) away from the sun
+      const L = Math.hypot(dx, dy) * height;
+      const ang = Math.atan2(dy, dx);
+      const cx = x + dx * height * (start + (1 - start) / 2), cy = y + dy * height * (start + (1 - start) / 2);
+      sctx.beginPath();
+      sctx.ellipse(cx * TS, cy * TS, Math.max(width, L * (1 - start) * 0.5) * TS, width * TS, ang, 0, Math.PI * 2);
+      sctx.fill();
+    };
+    const box = (ax: number, ay: number, bx: number, by: number, height: number) =>
+      poly([[ax, ay], [bx, ay], [bx, by], [ax, by], [ax + dx * height, ay + dy * height], [bx + dx * height, ay + dy * height], [bx + dx * height, by + dy * height], [ax + dx * height, by + dy * height]]);
+    // buildings: walls plus roof
+    for (const b of w.buildings) {
+      if (b.x > x1 + 4 || b.y > y1 + 4 || b.x + b.w < x0 - 6 || b.y + b.h < y0 - 6) continue;
+      const rise = Math.min(46, Math.min(b.w, b.h) * 7 + 6);
+      box(b.x, b.y, b.x + b.w, b.y + b.h, (WH + rise * 0.55) / 32);
+      if (b.kind === 'kirche') box(b.x + b.w / 2 - 0.9, b.y + 0.6, b.x + b.w / 2 + 0.9, b.y + 2.4, (WH + rise + 90) / 32);
+    }
+    // trees, rocks, cars, crosses
+    for (let y = Math.max(0, y0 - 4); y <= Math.min(w.H - 1, y1 + 2); y++)
+      for (let x = Math.max(0, x0 - 4); x <= Math.min(w.W - 1, x1 + 2); x++) {
+        const o = w.obj[w.idx(x, y)];
+        if (o === O.NONE || w.bid[w.idx(x, y)] >= 0) continue;
+        const cx = x + 0.5, cy = y + 0.5;
+        switch (o) {
+          case O.TREE: {
+            const tall = 0.85 + hash2(x, y, w.seed + 5) * 0.35;
+            const h = 2.6 * tall;
+            // trunk line, then the crown
+            sctx.beginPath();
+            sctx.moveTo((cx - 0.06) * TS, (cy + 0.06) * TS);
+            sctx.lineTo((cx + dx * h * 0.45 - 0.06) * TS, (cy + dy * h * 0.45 + 0.06) * TS);
+            sctx.lineTo((cx + dx * h * 0.45 + 0.06) * TS, (cy + dy * h * 0.45 - 0.06) * TS);
+            sctx.lineTo((cx + 0.06) * TS, (cy - 0.06) * TS);
+            sctx.fill();
+            blob(cx, cy, h, 0.62, 0.45);
+            break;
+          }
+          case O.BUSH: blob(cx, cy, 0.7, 0.42, 0); break;
+          case O.ROCK: blob(cx, cy, 0.7, 0.45, 0); break;
+          case O.CAR: box(x + 0.1, y + 0.15, x + 0.9, y + 0.85, 1); break;
+          case O.WELL: box(x + 0.15, y + 0.15, x + 0.85, y + 0.85, 1.5); break;
+          case O.CROSS: blob(cx, cy, 1.7, 0.12, 0); break;
+          case O.FLOWERS: if (w.biome[w.idx(x, y)] === B.STEPPE) blob(cx, cy, 1, 0.35, 0); break;
+          case O.FENCE: blob(cx, cy, 0.6, 0.12, 0); break;
+        }
+      }
+    // people
+    const p = game.player;
+    if (this.showPlayer) blob(p.x, p.y, 1.5, 0.2, 0);
+    for (const zb of game.zombies) if (!zb.dead && this.visible.has(zb)) blob(zb.x, zb.y, 1.5, 0.2, 0);
+    // put the whole shadow layer down at once, so overlaps do not get darker
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 0.3 * Math.min(1, sun.day * 2) * (1 - game.clouds * 0.75);
+    ctx.drawImage(cv, 0, 0);
+    ctx.restore();
+  }
+
+  /** little tufts of grass standing up and swaying */
+  private drawGrass(x0: number, x1: number, y0: number, y1: number, onScreen: (x: number, y: number) => boolean) {
+    const { ctx, game } = this;
+    const w = game.world;
+    const per = this.q.grass;
+    const light = new Path2D(), dark = new Path2D(), dry = new Path2D();
+    const t = this.windTime;
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const i = w.idx(x, y);
+        const tt = w.terrain[i];
+        if ((tt !== T.GRASS && tt !== T.FOREST) || w.obj[i] !== O.NONE) continue;
+        if (!onScreen(x + 0.5, y + 0.5)) continue;
+        const bio = w.biome[i];
+        for (let c = 0; c < per; c++) {
+          const h = hash2(x * 3 + c, y * 7 - c, w.seed + 123);
+          if (h > 0.6) continue;
+          const gx = x + 0.15 + hash2(x, y + c, 41) * 0.7, gy = y + 0.15 + hash2(y, x - c, 43) * 0.7;
+          const sx = isoX(gx, gy), sy = isoY(gx, gy);
+          const sway = Math.sin(t * 1.8 + gx * 0.8 + gy * 0.5) * 2;
+          const path = bio === B.STEPPE || bio === B.HEIDE ? dry : h < 0.3 ? light : dark;
+          for (let k = -2; k <= 2; k++) {
+            const hgt = 6 + hash2(x + k, y + c, 47) * 6;
+            path.moveTo(sx + k * 1.6, sy);
+            path.quadraticCurveTo(sx + k * 2.2 + sway * 0.5, sy - hgt * 0.6, sx + k * 3 + sway, sy - hgt);
+          }
+        }
+      }
+    ctx.lineWidth = 1.3;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(40,75,25,0.6)';
+    ctx.stroke(dark);
+    ctx.strokeStyle = 'rgba(135,180,80,0.6)';
+    ctx.stroke(light);
+    ctx.strokeStyle = 'rgba(185,165,90,0.65)';
+    ctx.stroke(dry);
+  }
+
+  /** clouds, rain and fog */
+  private drawWeather(x0: number, x1: number, y0: number, y1: number, ox: number, oy: number, z: number) {
+    const { ctx, game } = this;
+    const W = this.canvas.width, H = this.canvas.height;
+    const t = this.time;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // grey, overcast light
+    if (game.clouds > 0.01) {
+      ctx.fillStyle = `rgba(40,50,60,${0.16 * game.clouds + 0.08 * game.rain})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // fog banks drifting through the world
+    if (game.fog > 0.01) {
+      ctx.setTransform(z, 0, 0, z, ox, oy);
+      for (let k = 0; k < 7; k++) {
+        const fx = x0 + ((k * 37 + t * 0.4) % (x1 - x0 + 12)) - 6, fy = y0 + ((k * 23 + t * 0.15) % (y1 - y0 + 12)) - 6;
+        const sx = isoX(fx, fy), sy = isoY(fx, fy);
+        const R = 260 + (k % 3) * 120;
+        const g = ctx.createRadialGradient(sx, sy, R * 0.1, sx, sy, R);
+        g.addColorStop(0, `rgba(215,222,228,${0.45 * game.fog})`);
+        g.addColorStop(1, 'rgba(215,222,228,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(sx, sy, R, R * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = `rgba(200,208,215,${0.28 * game.fog})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // rain: streaks falling at a slant, and little splashes on the ground
+    const n = Math.round(this.q.rain * game.rain);
+    if (n > 0) {
+      const d = this.dpr;
+      ctx.strokeStyle = 'rgba(190,210,230,0.45)';
+      ctx.lineWidth = 1.1 * d;
+      ctx.beginPath();
+      for (let k = 0; k < n; k++) {
+        const h1 = hash2(k, 1, 7), h2 = hash2(k, 2, 7), h3 = hash2(k, 3, 7);
+        const speed = (900 + h3 * 500) * d;
+        const y = ((h2 * H + t * speed) % (H + 40 * d)) - 20 * d;
+        const x = ((h1 * W * 1.3 + t * speed * 0.18) % (W * 1.3)) - W * 0.15;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 4 * d, y + 18 * d);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(210,225,240,0.5)';
+      ctx.lineWidth = 1 * d;
+      ctx.beginPath();
+      const slot = Math.floor(t * 6);
+      for (let k = 0; k < n / 3; k++) {
+        const px = hash2(k, slot, 11) * W, py = hash2(slot, k, 13) * H;
+        const r = (2 + hash2(k, slot, 17) * 4) * d;
+        ctx.moveTo(px + r, py);
+        ctx.ellipse(px, py, r, r * 0.45, 0, 0, Math.PI * 2);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+    void x1; void y1;
+  }
+
+  /** burning wrecks light up the night */
+  private drawFireGlow(ox: number, oy: number, z: number, dark: number) {
+    const { ctx } = this;
+    ctx.save();
+    ctx.setTransform(z, 0, 0, z, ox, oy);
+    ctx.globalCompositeOperation = 'lighter';
+    for (const f of this.fires) {
+      const flick = 0.85 + Math.sin(this.time * 13 + f.x) * 0.08 + Math.sin(this.time * 7.3 + f.y) * 0.07;
+      const sx = isoX(f.x, f.y), sy = isoY(f.x, f.y) - 20;
+      const R = 170 * flick;
+      const g = ctx.createRadialGradient(sx, sy, 5, sx, sy, R);
+      g.addColorStop(0, `rgba(255,150,50,${(0.18 + 0.35 * dark) * flick})`);
+      g.addColorStop(0.5, `rgba(255,90,20,${0.1 + 0.18 * dark})`);
+      g.addColorStop(1, 'rgba(255,60,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(sx, sy, R, R * 0.7, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** vignette, colour mood and (on ultra) film grain */
+  private drawPost(dark: number) {
+    const { ctx } = this;
+    const W = this.canvas.width, H = this.canvas.height;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // colour mood: cooler shadows by day, deep blue at night
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.fillStyle = dark > 0.3 ? `rgba(20,40,90,${0.45 * dark})` : 'rgba(60,70,80,0.35)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+    if (!this.vignette || this.vignette.width !== W || this.vignette.height !== H) {
+      const v = document.createElement('canvas');
+      v.width = W; v.height = H;
+      const g = v.getContext('2d')!;
+      const grad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.6);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(1, 'rgba(0,0,0,0.5)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, W, H);
+      this.vignette = v;
+    }
+    ctx.drawImage(this.vignette, 0, 0);
+    if (this.q.post >= 2) {
+      if (!this.grain) {
+        const c = document.createElement('canvas');
+        c.width = 160; c.height = 160;
+        const g = c.getContext('2d')!;
+        const img = g.createImageData(160, 160);
+        for (let i = 0; i < img.data.length; i += 4) {
+          const v = Math.random() * 255;
+          img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v; img.data[i + 3] = 40;
+        }
+        g.putImageData(img, 0, 0);
+        this.grain = ctx.createPattern(c, 'repeat');
+      }
+      if (this.grain) {
+        ctx.globalCompositeOperation = 'overlay';
+        ctx.translate(Math.random() * 160, Math.random() * 160);
+        ctx.fillStyle = this.grain;
+        ctx.fillRect(-160, -160, W + 320, H + 320);
+      }
+    }
+    ctx.restore();
+  }
+
   /** draw on the ground with the old flat 32px-per-tile coordinates */
   private groundTransform(ox: number, oy: number, z: number) {
     const k = z / TS;
@@ -588,6 +918,7 @@ export class Renderer {
           this.blendGround(g, w, wx, wy);
           this.drawFlat(g, w, wx, wy);
         }
+      if (this.q.textures) this.texture(g, c.width, c.height);
       // blood and shells that already lie here
       this.chunkDecalTransform(g, cx, cy);
       for (const d of this.game.decals)
@@ -597,6 +928,31 @@ export class Renderer {
     }
     ch.used = this.frame;
     return ch.c;
+  }
+
+  private noiseTex: HTMLCanvasElement | null = null;
+  /** fine light-and-dark speckle so surfaces do not look flat */
+  private texture(g: CanvasRenderingContext2D, w: number, h: number) {
+    if (!this.noiseTex) {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 128;
+      const nc = c.getContext('2d')!;
+      const img = nc.createImageData(128, 128);
+      for (let i = 0; i < img.data.length; i += 4) {
+        const v = Math.random();
+        const lightPx = v > 0.5;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = lightPx ? 255 : 0;
+        img.data[i + 3] = Math.abs(v - 0.5) * 70;
+      }
+      nc.putImageData(img, 0, 0);
+      this.noiseTex = c;
+    }
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-atop';
+    const pat = g.createPattern(this.noiseTex, 'repeat');
+    if (pat) { g.fillStyle = pat; g.fillRect(0, 0, w, h); }
+    g.restore();
   }
 
   private evictChunks() {
@@ -638,8 +994,13 @@ export class Renderer {
     const i = w.idx(x, y);
     const t = w.terrain[i], b = w.biome[i];
     switch (t) {
-      case T.DEEP: return '#1d5272';
-      case T.SHALLOW: return '#3a87a3';
+      case T.DEEP:
+      case T.SHALLOW: {
+        // lighter near the shore, dark blue far out
+        const d = Math.min(10, this.depth ? this.depth[i] : 5);
+        const lerp = (a: number, b: number) => Math.round(a + (b - a) * (d / 10));
+        return '#' + [lerp(0x46, 0x12), lerp(0x9a, 0x3c), lerp(0xb0, 0x5a)].map((v) => v.toString(16).padStart(2, '0')).join('');
+      }
       case T.SAND: return '#d8c68f';
       case T.SWAMP: return '#3f4a2c';
       case T.ROCK: return '#8b877d';
@@ -1156,7 +1517,7 @@ export class Renderer {
     const h3 = hash2(x, y, w.seed + 11);
     const cx = isoX(x + 0.5, y + 0.5), cy = isoY(x + 0.5, y + 0.5);
     const tall = 0.85 + h * 0.35;
-    const wind = Math.sin(this.time * 1.1 + x * 0.7 + y * 0.3) * 2.2 + Math.sin(this.time * 2.3 + h * 9) * 0.8;
+    const wind = Math.sin(this.windTime * 1.1 + x * 0.7 + y * 0.3) * 2.2 + Math.sin(this.windTime * 2.3 + h * 9) * 0.8;
     // which kind of tree grows here
     let kind: 'fichte' | 'kiefer' | 'eiche' | 'birke' | 'pappel' | 'tot';
     if (w.terrain[i] === T.SWAMP || (bio === B.MOOR && h3 < 0.6)) kind = 'tot';
@@ -1167,9 +1528,14 @@ export class Renderer {
     else if (bio === B.HEIDE) kind = h3 < 0.5 ? 'kiefer' : 'birke';
     else kind = h3 < 0.4 ? 'fichte' : 'eiche';
     // soft shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.13)';
-    ctx.beginPath(); ctx.ellipse(cx + 14, cy + 4, 34, 15, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(cx + 10, cy + 3, 20, 9, 0, 0, Math.PI * 2); ctx.fill();
+    if (!this.q.castShadows) {
+      ctx.fillStyle = 'rgba(0,0,0,0.13)';
+      ctx.beginPath(); ctx.ellipse(cx + 14, cy + 4, 34, 15, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx + 10, cy + 3, 20, 9, 0, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = 'rgba(0,0,0,0.2)';
+      ctx.beginPath(); ctx.ellipse(cx, cy, 8, 4, 0, 0, Math.PI * 2); ctx.fill();
+    }
     const trunk = (col: string, hgt: number, wdt = 5) => {
       ctx.fillStyle = shade(col, 0.04);
       ctx.beginPath();
@@ -1284,7 +1650,7 @@ export class Renderer {
     const bio = w.biome[i];
     const h = hash2(x, y, w.seed + 5);
     const cx = isoX(x + 0.5, y + 0.5), cy = isoY(x + 0.5, y + 0.5);
-    const wind = (k: number) => Math.sin(this.time * 1.6 + x * 0.9 + y * 0.4 + k) * 1.8;
+    const wind = (k: number) => Math.sin(this.windTime * 1.6 + x * 0.9 + y * 0.4 + k) * 1.8;
     const rnd = (k: number) => hash2(x * 5 + k, y * 3 - k, w.seed + 66);
     ctx.lineCap = 'round';
     if (o === O.REEDS) {
@@ -1369,10 +1735,11 @@ export class Renderer {
 
   private drawCar(w: World, x: number, y: number) {
     const h = hash2(x, y, w.seed + 5);
+    const burning = hash2(x, y, w.seed + 99) < 0.22;
     const colors = ['#8a2d24', '#3d5a80', '#c9c1a8', '#4a6b3a', '#6b6b6b', '#d1a13a'];
-    const c = colors[Math.floor(h * colors.length)];
+    const c = burning ? '#3a3330' : colors[Math.floor(h * colors.length)];
     const along = w.t(x - 1, y) === w.t(x, y) && w.t(x + 1, y) === w.t(x, y);
-    this.shadowAt(x + 0.55, y + 0.55, 40, 20, 0.3);
+    if (!this.q.castShadows) this.shadowAt(x + 0.55, y + 0.55, 40, 20, 0.3);
     const tyre = faces('#202020');
     if (along) {
       this.box(x - 0.15, y + 0.2, x + 0.05, y + 0.32, 0, 9, tyre);
@@ -1392,6 +1759,39 @@ export class Renderer {
     // rust
     this.ctx.fillStyle = 'rgba(90,45,20,0.55)';
     this.ctx.fillRect(isoX(x + 0.5, y + 0.6) - 6, isoY(x + 0.5, y + 0.6) - 16, 9, 5);
+    if (burning) this.drawFire(x + 0.5, y + 0.5, 30);
+  }
+
+  /** flickering flames with a column of smoke */
+  private drawFire(fx: number, fy: number, base: number) {
+    const { ctx } = this;
+    this.fires.push({ x: fx, y: fy });
+    const sx = isoX(fx, fy), sy = isoY(fx, fy) - base;
+    const t = this.time;
+    // smoke rising and drifting
+    for (let k = 0; k < 7; k++) {
+      const ph = (t * 0.35 + k / 7) % 1;
+      const r = 8 + ph * 26;
+      ctx.fillStyle = `rgba(45,42,40,${0.45 * (1 - ph)})`;
+      ctx.beginPath(); ctx.arc(sx + ph * 30 + Math.sin(t + k) * 4, sy - 20 - ph * 130, r, 0, Math.PI * 2); ctx.fill();
+    }
+    // flames
+    for (let k = 0; k < 6; k++) {
+      const fl = Math.sin(t * 11 + k * 1.7) * 0.5 + 0.5;
+      const hgt = 18 + fl * 16 + (k % 3) * 5;
+      const off = (k - 2.5) * 5;
+      const g = ctx.createLinearGradient(sx, sy, sx, sy - hgt);
+      g.addColorStop(0, 'rgba(255,220,120,0.95)');
+      g.addColorStop(0.5, 'rgba(255,120,30,0.85)');
+      g.addColorStop(1, 'rgba(200,40,10,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(sx + off - 6, sy);
+      ctx.quadraticCurveTo(sx + off - 5, sy - hgt * 0.6, sx + off + Math.sin(t * 9 + k) * 3, sy - hgt);
+      ctx.quadraticCurveTo(sx + off + 5, sy - hgt * 0.6, sx + off + 6, sy);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 
   private drawContainer(w: World, x: number, y: number) {
@@ -1633,8 +2033,9 @@ export class Renderer {
     const flash = (c: string) => (o.hit && o.hit > 0 ? shade(c, 0.35) : c);
     const body = flash(o.body), pants = flash(o.pants), skin = flash(o.skin);
     if (o.shadow !== false) {
-      ctx.fillStyle = 'rgba(0,0,0,0.3)';
-      ctx.beginPath(); ctx.ellipse(cx, cy, 13, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+      const big = !this.q.castShadows;
+      ctx.fillStyle = big ? 'rgba(0,0,0,0.3)' : 'rgba(0,0,0,0.28)';
+      ctx.beginPath(); ctx.ellipse(cx, cy, big ? 13 : 9, big ? 6.5 : 4, 0, 0, Math.PI * 2); ctx.fill();
     }
     const ph = o.anim * 5.5;
     const step = o.moving ? Math.sin(ph) : 0;

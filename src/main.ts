@@ -4,6 +4,7 @@ import { Input } from './input';
 import { Renderer } from './render';
 import { UI } from './ui';
 import { Menu } from './menu';
+import { trackFrame, currentLevel, LEVEL_NAMES } from './quality';
 import { settings, onSettingsChange, GameOptions, DEFAULT_OPTIONS } from './settings';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -111,8 +112,9 @@ function loop(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   fpsT += now - last;
   fpsN++;
+  if (game) trackFrame(dt);
   if (fpsT > 500) {
-    if (settings.fps) $('fps').textContent = `${Math.round((fpsN * 1000) / fpsT)} FPS`;
+    if (settings.fps) $('fps').textContent = `${Math.round((fpsN * 1000) / fpsT)} FPS · ${LEVEL_NAMES[currentLevel()]}`;
     fpsT = 0; fpsN = 0;
   }
   last = now;

@@ -1,6 +1,6 @@
 // DOM user interface: HUD, touch buttons, inventory, loot window, map and menus.
 
-import { Game, MsgKind, Target } from './game';
+import { Game, MsgKind, Target, WEATHER_ICON } from './game';
 import { ITEMS, Item, CONTAINER_NAMES } from './items';
 import type { Input } from './input';
 import type { Renderer } from './render';
@@ -146,7 +146,7 @@ export class UI {
     bar('#bar-hunger', p.hunger, true);
     bar('#bar-thirst', p.thirst, true);
     bar('#bar-energy', p.fatigue, true);
-    $('#clock').textContent = `Tag ${g.day} · ${g.clock()}`;
+    $('#clock').textContent = `${WEATHER_ICON[g.weather]} Tag ${g.day} · ${g.clock()}`;
     $('#place').textContent = this.placeName();
     $('#kills').textContent = `☠ ${p.kills}`;
 

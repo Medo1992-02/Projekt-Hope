@@ -5,6 +5,7 @@ import { Item, ITEMS, makeItem, addItem, itemWeight, rollLoot, CONTAINER_NAMES }
 import { Rng, hash2 } from './rng';
 import type { Input } from './input';
 import { GameOptions, DEFAULT_OPTIONS, DIFFICULTY, START_HOURS, settings } from './settings';
+import { quality } from './quality';
 
 
 export interface Zombie {
@@ -73,6 +74,9 @@ export interface Busy {
 
 export interface Decal { x: number; y: number; r: number; a: number; kind: 'blood' | 'shell' | 'drip' | 'pool'; seed: number }
 
+export type Weather = 'klar' | 'wolkig' | 'regen' | 'nebel';
+export const WEATHER_ICON: Record<Weather, string> = { klar: '☀️', wolkig: '☁️', regen: '🌧️', nebel: '🌫️' };
+
 export type MsgKind = 'info' | 'good' | 'bad' | 'warn';
 
 const SAVE_KEY = 'projekt-hope-save-v1';
@@ -102,6 +106,12 @@ export class Game {
   onDeath: () => void = () => {};
   onInvChange: () => void = () => {};
   shake = 0;
+  /** weather: what it is now, and smooth amounts for drawing */
+  weather: Weather = 'klar';
+  weatherUntil = 180; // game minutes
+  rain = 0;
+  fog = 0;
+  clouds = 0;
 
   private rng: Rng;
   private flow: Int16Array;
@@ -282,6 +292,8 @@ export class Game {
   }
 
   noise(x: number, y: number, radius: number) {
+    // rain drowns out sounds
+    radius *= 1 - this.rain * 0.3;
     for (const z of this.zombies) {
       if (z.dead) continue;
       const d = Math.hypot(z.x - x, z.y - y);
@@ -384,6 +396,7 @@ export class Game {
     }
     this.shake = Math.max(0, this.shake - dt * 3);
     this.updateGore(dt);
+    this.updateWeather(dt);
   }
 
   hurt(amount: number, cause: string) {
@@ -561,6 +574,27 @@ export class Game {
     }
   }
 
+  private updateWeather(dt: number) {
+    if (this.time > this.weatherUntil) {
+      const r = this.rng.next();
+      const prev = this.weather;
+      this.weather = r < 0.42 ? 'klar' : r < 0.67 ? 'wolkig' : r < 0.88 ? 'regen' : 'nebel';
+      // fog belongs to cool mornings and evenings
+      if (this.weather === 'nebel' && this.hour > 10 && this.hour < 17) this.weather = 'wolkig';
+      this.weatherUntil = this.time + this.rng.range(120, 420);
+      if (this.weather !== prev) {
+        if (this.weather === 'regen') this.msg('Es fängt an zu regnen. Der Regen übertönt deine Schritte.', 'info');
+        else if (this.weather === 'nebel') this.msg('Nebel zieht auf. Du siehst nicht weit – die Zombies auch nicht.', 'info');
+        else if (prev === 'regen') this.msg('Der Regen hört auf.', 'info');
+      }
+    }
+    const k = Math.min(1, dt * 0.25);
+    const want = (w: Weather) => (this.weather === w ? 1 : 0);
+    this.rain += (want('regen') - this.rain) * k;
+    this.fog += (want('nebel') - this.fog) * k;
+    this.clouds += ((this.weather === 'klar' ? 0 : 1) - this.clouds) * k;
+  }
+
   addDecal(d: Decal) {
     this.decals.push(d);
     if (this.decals.length > 1500) this.decals.splice(0, this.decals.length - 1500);
@@ -627,7 +661,8 @@ export class Game {
       }
       if (q.life < q.max) keep.push(q);
     }
-    this.particles = keep.length > 400 ? keep.slice(keep.length - 400) : keep;
+    const cap = quality().particles;
+    this.particles = keep.length > cap ? keep.slice(keep.length - cap) : keep;
     for (const sb of this.screenBlood) sb.t -= dt;
     this.screenBlood = this.screenBlood.filter((sb) => sb.t > 0);
 
@@ -730,7 +765,7 @@ export class Game {
     const w = this.world;
     const dark = this.darkness();
     const indoorsB = this.playerBuilding();
-    let sight = 13 - dark * 6 + (this.hasLight() && dark > 0.5 ? 2 : 0);
+    let sight = (13 - dark * 6 + (this.hasLight() && dark > 0.5 ? 2 : 0)) * (1 - this.fog * 0.45) * (1 - this.rain * 0.15);
     if (!p.running) sight *= 0.85;
     const active: Zombie[] = [];
     for (const z of this.zombies) {
@@ -1155,6 +1190,7 @@ export class Game {
       v: 1,
       seed: w.seed,
       opts: this.opts,
+      weather: [this.weather, this.weatherUntil],
       time: this.time,
       player: { ...p, inv: p.inv, weapon: p.weapon ? p.inv.indexOf(p.weapon) : -1 },
       zombies: this.zombies.filter((z) => !z.dead).map((z) => [Math.round(z.x * 10) / 10, Math.round(z.y * 10) / 10, Math.round(z.hp), Math.round(z.maxHp), z.look, Math.round(z.speed * 100) / 100]),
@@ -1176,6 +1212,12 @@ export class Game {
     const g = new Game(data.seed, data.opts ?? DEFAULT_OPTIONS);
     const w = g.world;
     g.time = data.time;
+    if (data.weather) {
+      [g.weather, g.weatherUntil] = data.weather;
+      g.rain = g.weather === 'regen' ? 1 : 0;
+      g.fog = g.weather === 'nebel' ? 1 : 0;
+      g.clouds = g.weather === 'klar' ? 0 : 1;
+    }
     const { weapon, ...pp } = data.player;
     Object.assign(g.player, pp);
     g.player.weapon = weapon >= 0 ? g.player.inv[weapon] ?? null : null;

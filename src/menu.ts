@@ -3,6 +3,7 @@
 import {
   settings, setSetting, resetSettings, Settings, GameOptions, DEFAULT_OPTIONS, DIFFICULTY, Difficulty, StartTime,
 } from './settings';
+import { LEVEL_NAMES, currentLevel } from './quality';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -51,6 +52,11 @@ function toggle(label: string, desc: string, value: boolean, onChange: (v: boole
 export function buildSettings(): HTMLElement {
   const box = el('div', 'settings');
   const set = <K extends keyof Settings>(k: K) => (v: Settings[K]) => setSetting(k, v);
+  box.append(el('h3', '', 'Grafik'));
+  box.append(segmented('Qualität', settings.quality, [['auto', 'Auto'], ['niedrig', 'Niedrig'], ['mittel', 'Mittel'], ['hoch', 'Hoch'], ['ultra', 'Ultra']], set('quality'),
+    (v) => v === 'auto'
+      ? `Passt sich deinem Gerät an. Gerade: ${LEVEL_NAMES[currentLevel()]}. Wird automatisch niedriger, wenn es ruckelt.`
+      : { niedrig: 'Für schwache Handys: weniger Pixel, keine Schatten, kein Wind.', mittel: 'Wind, Wasser, Wolken und Regen. Gut für die meisten Handys.', hoch: 'Echte Schatten, Grasbüschel, Feuerschein. Für neue Handys und PCs.', ultra: 'Alles an, dazu Filmkorn und mehr Regen. Für starke PCs.' }[v]));
   box.append(el('h3', '', 'Bild'));
   box.append(segmented('Zoom', settings.zoom, [['nah', 'Nah'], ['normal', 'Normal'], ['weit', 'Weit']], set('zoom')));
   box.append(segmented('Nächte', settings.nights, [['hell', 'Hell'], ['normal', 'Normal'], ['dunkel', 'Stockdunkel']], set('nights'),
