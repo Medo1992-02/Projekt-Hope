@@ -234,8 +234,7 @@ export class UI {
     }
     // keep the inventory/loot view fresh
     if (this.panel === 'inv' || this.panel === 'loot') {
-      const key = JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + (p.weapon ? p.inv.indexOf(p.weapon) : -1);
-      if (key !== this.lastInvKey) this.refreshPanels();
+      if (this.invKey() !== this.lastInvKey) this.refreshPanels();
     }
     if (this.panel === 'map') this.drawMap();
   }
@@ -534,10 +533,16 @@ export class UI {
     return box;
   }
 
+  /** a fingerprint of everything the backpack and loot windows show: they are rebuilt only when it changes */
+  private invKey() {
+    const p = this.game.player;
+    return JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + '|' + (p.weapon ? p.inv.indexOf(p.weapon) : -1) + '|' + (p.bag ? p.inv.indexOf(p.bag) : -1);
+  }
+
   refreshPanels() {
     const g = this.game;
     const p = g.player;
-    this.lastInvKey = JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + (p.weapon ? p.inv.indexOf(p.weapon) : -1) + '|' + (p.bag ? p.inv.indexOf(p.bag) : -1);
+    this.lastInvKey = this.invKey();
     if (this.selected && !p.inv.includes(this.selected)) this.selected = null;
     if (this.panel === 'inv') {
       const body = el('div', 'inv');
