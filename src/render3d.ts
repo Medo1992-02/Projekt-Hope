@@ -109,6 +109,8 @@ export class Renderer3D {
   private dinghy!: THREE.Group;
   private heli!: THREE.Group;
   private rotor!: THREE.Mesh;
+  private cars = new Map<object, THREE.Group>();
+  private snowPts!: THREE.Points;
   private decals!: THREE.InstancedMesh;
   private decalNext = 0;
   private pools!: THREE.InstancedMesh;
@@ -311,6 +313,14 @@ export class Renderer3D {
     this.ash = new THREE.Points(ag, new THREE.PointsMaterial({ color: 0xb8b4ae, size: 0.07, transparent: true, opacity: 0.75, depthWrite: false }));
     this.ash.frustumCulled = false;
     this.scene.add(this.ash);
+    const sg = new THREE.BufferGeometry();
+    const sp = new Float32Array(1200 * 3);
+    for (let k = 0; k < 1200; k++) { sp[k * 3] = Math.random() * 40 - 20; sp[k * 3 + 1] = Math.random() * 12; sp[k * 3 + 2] = Math.random() * 40 - 20; }
+    sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+    this.snowPts = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xf4f8ff, size: 0.09, transparent: true, opacity: 0.9, depthWrite: false }));
+    this.snowPts.frustumCulled = false;
+    this.snowPts.visible = false;
+    this.scene.add(this.snowPts);
 
     game.world.onChange = (i) => this.tileChanged(i);
     onSettingsChange(() => this.resize());
@@ -440,7 +450,9 @@ export class Renderer3D {
     this.updateGore();
     this.updateFires();
     this.updateRescue();
+    this.updateVehicles();
     this.updateRain(dt);
+    this.updateSnow(dt);
     this.updateAsh(dt);
     this.updateHighlight();
     this.gl.render(this.scene, this.camera);
@@ -493,6 +505,36 @@ export class Renderer3D {
     this.heli.add(this.rotor);
     this.heli.visible = false;
     this.scene.add(this.ship, this.dinghy, this.heli);
+  }
+
+  /** cars you can drive, drawn where they are */
+  private updateVehicles() {
+    const g = this.game;
+    const seen = new Set<object>();
+    for (const v of g.vehicles) {
+      seen.add(v);
+      let m = this.cars.get(v);
+      if (!m) {
+        const b = new Batch();
+        b.add(new THREE.BoxGeometry(1.7, 0.45, 0.82).translate(0, 0.42, 0), col(v.color, 0.05, 1));
+        b.add(new THREE.BoxGeometry(0.95, 0.38, 0.74).translate(-0.05, 0.83, 0), col('#2a3a44'));
+        for (const [ox, oz] of [[-0.55, -0.42], [0.55, -0.42], [-0.55, 0.42], [0.55, 0.42]]) b.add(new THREE.CylinderGeometry(0.2, 0.2, 0.14, 10).rotateX(Math.PI / 2).translate(ox, 0.2, oz), col('#1a1a1a'));
+        b.add(new THREE.BoxGeometry(0.04, 0.1, 0.18).translate(0.86, 0.48, 0.28), col('#fff2b0'));
+        b.add(new THREE.BoxGeometry(0.04, 0.1, 0.18).translate(0.86, 0.48, -0.28), col('#fff2b0'));
+        b.add(new THREE.BoxGeometry(0.04, 0.1, 0.16).translate(-0.86, 0.5, 0.3), col('#b01010'));
+        b.add(new THREE.BoxGeometry(0.04, 0.1, 0.16).translate(-0.86, 0.5, -0.3), col('#b01010'));
+        const mesh = b.mesh(this.mat.prop)!;
+        mesh.castShadow = true;
+        m = new THREE.Group();
+        m.add(mesh);
+        this.cars.set(v, m);
+        this.scene.add(m);
+      }
+      const bounce = v === g.driving ? Math.sin(this.time * 30) * 0.008 * Math.min(1, Math.abs(v.speed)) : 0;
+      m.position.set(v.x, bounce, v.y);
+      m.rotation.set(0, -v.a, v === g.driving ? -v.speed * 0.004 : 0);
+    }
+    for (const [v, m] of this.cars) if (!seen.has(v)) { this.scene.remove(m); this.cars.delete(v); }
   }
 
   private updateRescue() {
@@ -1291,7 +1333,7 @@ export class Renderer3D {
     // light around you at night, and the flashlight
     this.nearLight.position.set(p.x, 1.6, p.y);
     this.nearLight.intensity = dark * (settings.nights === 'dunkel' ? 1.5 : 3);
-    const lamp = game.hasLight() && dark > 0.3 && this.showPlayer;
+    const lamp = (game.hasLight() || !!game.driving) && dark > 0.3 && this.showPlayer;
     this.flash.intensity = lamp ? 40 * dark : 0;
     this.flash.position.set(p.x, 1.4, p.y);
     this.flash.target.position.set(p.x + Math.cos(p.angle) * 6, 0, p.y + Math.sin(p.angle) * 6);
@@ -1389,6 +1431,26 @@ export class Renderer3D {
       if (a[k * 6 + 4] < 0 || Math.abs(a[k * 6] - p.x) > 20 || Math.abs(a[k * 6 + 2] - p.y) > 20) this.resetDrop(k);
     }
     (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private updateSnow(dt: number) {
+    const amount = this.game.snow;
+    const n = Math.round((currentLevel() === 'niedrig' ? 400 : 1200) * amount);
+    this.snowPts.visible = n > 0;
+    // snow settles on the ground: a cold, bright cast
+    (this.mat.ground as THREE.MeshLambertMaterial).emissive.setRGB(0.32 * amount, 0.34 * amount, 0.38 * amount);
+    if (!n) return;
+    this.snowPts.geometry.setDrawRange(0, n);
+    const a = (this.snowPts.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
+    const p = this.game.player;
+    for (let k = 0; k < n; k++) {
+      a[k * 3 + 1] -= dt * (1.1 + (k % 5) * 0.15);
+      a[k * 3] += Math.sin(this.time * 0.8 + k) * dt * 0.5;
+      if (a[k * 3 + 1] < 0 || Math.abs(a[k * 3] - p.x) > 20 || Math.abs(a[k * 3 + 2] - p.y) > 20) {
+        a[k * 3] = p.x + (Math.random() - 0.5) * 36; a[k * 3 + 1] = 10 + Math.random() * 4; a[k * 3 + 2] = p.y + (Math.random() - 0.5) * 36;
+      }
+    }
+    (this.snowPts.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   }
 
   private updateAsh(dt: number) {
@@ -1633,6 +1695,7 @@ export class Renderer3D {
     };
     if (kind === 'fett') { o.build = [1.32, 0.98, 1.38]; o.shirt = ['#c8c4b8', '#8a3a32', '#5a4a3a'][look % 3]; }
     else if (kind === 'duerr') o.build = [0.8, 1.05, 0.8];
+    else if (kind === 'schreier') { o.build = [0.82, 1.04, 0.8]; o.shirt = '#d8d2c4'; o.pants = '#cfc8b8'; o.hair = '#b8b4ac'; o.hairStyle = 'lang'; }
     else if (kind === 'kriecher') o.crawl = true;
     else if (kind === 'polizist') { o.shirt = '#2c3c5c'; o.pants = '#1e2430'; o.hair = '#1a2236'; o.hairStyle = 'muetze'; }
     else if (kind === 'arbeiter') { o.shirt = '#e0761a'; o.pants = '#3a3e44'; if (look % 2) { o.hair = '#e8c020'; o.hairStyle = 'muetze'; } }
@@ -1737,7 +1800,7 @@ export class Renderer3D {
     if (this.pools.instanceColor) this.pools.instanceColor.needsUpdate = true;
     // the player, and the weapon in hand
     const wid = p.weapon ? p.weapon.id : '';
-    if (this.showPlayer) {
+    if (this.showPlayer && !game.driving) {
       const melee = !(wid && ITEMS[wid].kind === 'gun');
       const swing = 0;
       const attack = p.swing > 0 && melee && p.swingKind ? { kind: p.swingKind, u: 1 - p.swing / (p.swingMax ?? 0.25) } : undefined;

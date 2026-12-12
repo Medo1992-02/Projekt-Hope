@@ -322,7 +322,8 @@ export class Renderer {
     // corpses first, so the living stand on top of them
     for (const zb of game.zombies) if (zb.dead && this.visible.has(zb)) addAt(zb.x - 0.5, zb.y - 0.5, () => this.drawCorpse(zb));
     for (const zb of game.zombies) if (!zb.dead && this.visible.has(zb)) addAt(zb.x, zb.y, () => this.drawZombie(zb));
-    if (this.showPlayer) addAt(p.x, p.y, () => this.drawPlayer());
+    if (this.showPlayer && !game.driving) addAt(p.x, p.y, () => this.drawPlayer());
+    for (const v of game.vehicles) addAt(v.x, v.y, () => this.drawVehicle(v));
     for (const q of game.particles) {
       if (q.x < x0 || q.x > x1 || q.y < y0 || q.y > y1) continue;
       addAt(q.x, q.y, () => this.drawParticle(q));
@@ -750,6 +751,17 @@ export class Renderer {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = `rgba(200,208,215,${0.28 * game.fog})`;
       ctx.fillRect(0, 0, W, H);
+    }
+    // snow: a white veil over the ground and flakes drifting down
+    if (game.snow > 0.01) {
+      ctx.fillStyle = `rgba(230,236,245,${0.32 * game.snow})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = `rgba(250,252,255,${0.85 * game.snow})`;
+      for (let k = 0; k < 260; k++) {
+        const fx = ((k * 7919 % 1000) / 1000 * W + Math.sin(t * 0.6 + k) * 30 + t * 12) % W;
+        const fy = ((k * 104729 % 1000) / 1000 * H + t * (30 + (k % 5) * 10)) % H;
+        ctx.fillRect(fx, fy, k % 6 === 0 ? 3 : 2, k % 6 === 0 ? 3 : 2);
+      }
     }
     // rain: streaks falling at a slant, and little splashes on the ground
     const n = Math.round(this.q.rain * game.rain);
@@ -2219,7 +2231,8 @@ export class Renderer {
       oneArm: (look >> 11) % 7 === 0,
     };
     const kind = zombieKind(look);
-    if (kind === 'polizist') { o.body = '#2c3c5c'; o.pants = '#1e2430'; o.hair = '#1a2236'; }
+    if (kind === 'schreier') { o.body = '#d8d2c4'; o.pants = '#cfc8b8'; o.hair = '#b8b4ac'; }
+    else if (kind === 'polizist') { o.body = '#2c3c5c'; o.pants = '#1e2430'; o.hair = '#1a2236'; }
     else if (kind === 'arbeiter') { o.body = '#e0761a'; o.pants = '#3a3e44'; }
     else if (kind === 'arzt') { o.body = '#e6e6e0'; o.pants = '#8aa6ae'; }
     else if (kind === 'soldat') { o.body = '#5a6040'; o.pants = '#4a5038'; o.hair = '#4a5034'; }
@@ -2300,6 +2313,25 @@ export class Renderer {
       ctx.beginPath(); ctx.arc(hx + dx * 1.5, hy - 1, 6.2, Math.PI * 1.1, Math.PI * 1.9); ctx.fill();
     }
     ctx.restore();
+  }
+
+  /** a drivable car, turned any way */
+  private drawVehicle(v: { x: number; y: number; a: number; color: string }) {
+    const { ctx } = this;
+    const ca = Math.cos(v.a), sa = Math.sin(v.a);
+    const pt = (lx: number, ly: number, h: number): [number, number] => {
+      const wx = v.x + lx * ca - ly * sa, wy = v.y + lx * sa + ly * ca;
+      return [isoX(wx, wy), isoY(wx, wy) - h];
+    };
+    const quad = (pts: [number, number][], c: string) => { ctx.fillStyle = c; ctx.beginPath(); pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.fill(); };
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(isoX(v.x, v.y), isoY(v.x, v.y), 26, 13, 0, 0, Math.PI * 2); ctx.fill();
+    const L = 0.85, W = 0.41;
+    quad([pt(-L, -W, 4), pt(L, -W, 4), pt(L, W, 4), pt(-L, W, 4)], '#1a1a1a');
+    quad([pt(-L, -W, 18), pt(L, -W, 18), pt(L, W, 18), pt(-L, W, 18)], shade(v.color, 0.1));
+    quad([pt(-L, W, 4), pt(L, W, 4), pt(L, W, 18), pt(-L, W, 18)], shade(v.color, -0.25));
+    quad([pt(-0.5, -0.36, 30), pt(0.4, -0.36, 30), pt(0.4, 0.36, 30), pt(-0.5, 0.36, 30)], '#2a3a44');
+    quad([pt(0.84, -0.3, 12), pt(0.86, -0.3, 16), pt(0.86, -0.18, 16), pt(0.84, -0.18, 12)], '#fff2b0');
   }
 
   private drawPlayer() {

@@ -7,7 +7,7 @@ type Sound =
   | 'step' | 'swing' | 'hit' | 'gore' | 'shot' | 'shotgun' | 'reload' | 'door' | 'glass' | 'hammer' | 'bang'
   | 'groan' | 'growl' | 'hurt' | 'eat' | 'drink' | 'pickup' | 'click' | 'death' | 'smash'
   | 'step_gras' | 'step_holz' | 'step_wasser' | 'whoosh' | 'headpop' | 'thud' | 'boom' | 'scream' | 'gurgle'
-  | 'intro' | 'climb' | 'push' | 'levelup' | 'achieve' | 'radio' | 'heli' | 'horn' | 'fire' | 'throw' | 'ring' | 'glassbreak' | 'craft' | 'plane' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
+  | 'intro' | 'climb' | 'push' | 'levelup' | 'achieve' | 'radio' | 'heli' | 'horn' | 'fire' | 'throw' | 'ring' | 'glassbreak' | 'craft' | 'plane' | 'engine' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
 
 const VOLUME = { aus: 0, leise: 0.35, normal: 0.7, laut: 1 };
 
@@ -236,6 +236,7 @@ export function play(name: Sound, dist = 0, pan = 0) {
     case 'glassbreak': for (let k = 0; k < 7; k++) tone('triangle', 2000 + Math.random() * 4000, 1200, 0.15 + Math.random() * 0.3, 0.1, out); burst(0.25, 0.5, 'highpass', 2500, out); break;
     case 'ring': for (let k = 0; k < 8; k++) setTimeout(() => { if (ctx) tone('square', k % 2 ? 2400 : 2000, k % 2 ? 2400 : 2000, 0.06, 0.07, out); }, k * 70); break;
     case 'craft': burst(0.08, 0.3, 'bandpass', 1500, out, 3); setTimeout(() => { if (ctx) { burst(0.08, 0.3, 'bandpass', 1100, out, 3); tone('triangle', 880, 1320, 0.12, 0.08, out); } }, 160); break;
+    case 'engine': tone('sawtooth', 48 + Math.random() * 6, 44, 0.5, 0.1, out); burst(0.5, 0.12, 'lowpass', 200, out, 1, 0.05); break;
     case 'thud': tone('sine', 85, 35, 0.4, 0.8, out); burst(0.25, 0.4, 'lowpass', 400, out); break;
     case 'boom': {
       tone('sine', 70, 28, 2.2, 1.0, out); tone('triangle', 140, 50, 1.2, 0.35, out);

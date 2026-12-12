@@ -3,6 +3,7 @@
 import { Game, MsgKind, Target, WEATHER_ICON } from './game';
 import { icon } from './icons';
 import { RECIPES } from './crafting';
+import { noteFor } from './notes';
 import { SKILLS, SKILL_IDS, levelOf, levelProgress } from './progress';
 import { play } from './audio';
 import { ITEMS, Item, CONTAINER_NAMES, makeItem, addItem } from './items';
@@ -46,6 +47,7 @@ export class UI {
     game.onMsg = (t, k) => this.toast(t, k);
     game.onAchievement = (name) => this.achievement(name);
     game.onRadio = () => this.openRadio();
+    game.onNote = (n) => this.openNote(n);
     game.onInvChange = () => this.refreshPanels();
     this.bindButtons();
     $('#hud').hidden = false;
@@ -102,6 +104,20 @@ export class UI {
     document.body.append(b);
     setTimeout(() => b.classList.add('out'), 3600);
     setTimeout(() => b.remove(), 4500);
+  }
+
+  /** a scrap of paper someone left behind */
+  openNote(n: number) {
+    const note = noteFor(n);
+    this.panel = 'pause';
+    this.input.releaseAll();
+    const body = el('div', 'note-paper');
+    body.innerHTML = '<h3></h3><p></p><em></em>';
+    body.querySelector('h3')!.textContent = note.title;
+    body.querySelector('p')!.textContent = note.text;
+    body.querySelector('em')!.textContent = note.sign;
+    $('#panel').className = 'panel';
+    this.showPanel('Notiz', body);
   }
 
   private radioOpen = false;
@@ -180,7 +196,8 @@ export class UI {
     for (let k = 0; k < 5; k++) if (inp.consume(`slot${k + 1}` as 'slot1')) this.useHot(k);
     this.target = g.findTarget();
     if (inp.consume('action')) {
-      if (this.panel === 'loot') this.closePanel();
+      if (g.driving) g.exitVehicle();
+      else if (this.panel === 'loot') this.closePanel();
       else if (this.target) {
         const items = g.interact(this.target);
         if (items) this.openLoot(this.target, items);
@@ -258,11 +275,15 @@ export class UI {
       }
     }
 
-    // weapon card: durability bar or bullets
+    // weapon card: durability bar or bullets, or the car you drive
     const w = p.weapon;
     const ws = $('#weapon');
     let wkey = 'none';
-    if (w) {
+    const car = g.driving;
+    if (car) {
+      wkey = `car|${Math.round(car.fuel * 100)}|${Math.round(car.hp)}|${Math.round(Math.abs(car.speed) * 3.6 * 2)}`;
+      if (ws.dataset.key !== wkey) ws.innerHTML = `<span class="wi">${icon('auto')}</span><span class="wn"><b>${Math.round(Math.abs(car.speed) * 7.2)} km/h</b><small>Benzin ${Math.round(car.fuel * 100)} % · Zustand ${Math.round(car.hp)} %</small><span class="dur"><i class="${car.fuel < 0.15 ? 'bad' : car.fuel < 0.35 ? 'mid' : ''}" style="width:${Math.round(car.fuel * 100)}%"></i></span></span>`;
+    } else if (w) {
       const d = ITEMS[w.id];
       if (d.kind === 'gun') {
         const pips = Array.from({ length: d.magazine! }, (_, k) => `<i class="${k < (w.loaded ?? 0) ? '' : 'off'}"></i>`).join('');
@@ -290,19 +311,22 @@ export class UI {
     const hint = $('#hint');
     let hkey = '';
     if (g.busy) hkey = `busy|${g.busy.label}`;
+    else if (g.driving) hkey = `drive|${touch}`;
     else if (t && t.label) hkey = `${t.label}|${t.barricade ?? ''}|${touch}`;
     if (hint.dataset.key !== hkey) {
       hint.dataset.key = hkey;
       if (!hkey) hint.hidden = true;
       else {
         hint.hidden = false;
-        if (g.busy) hint.innerHTML = `🔨 ${g.busy.label}`;
+        if (g.busy) hint.innerHTML = `${icon('hammer')} ${g.busy.label}`;
+        else if (g.driving) hint.innerHTML = touch ? `${icon('hand')} Aussteigen <span class="sep">|</span> ${icon('laden')} Hupe` : `<kbd>E</kbd> Aussteigen <span class="sep">|</span> <kbd>R</kbd> Hupe <span class="sep">|</span> Lenken mit WASD`;
         else hint.innerHTML = touch
           ? `${icon('hand')} ${t!.label}${t!.barricade ? ` <span class="sep">|</span> ${icon(t!.alt === 'force' ? 'brechstange' : t!.alt === 'push' ? 'hand' : 'hammer')} ${t!.barricade}` : ''}`
           : `<kbd>E</kbd> ${t!.label}${t!.barricade ? ` <span class="sep">|</span> <kbd>B</kbd> ${t!.barricade}` : ''}`;
       }
     }
-    $('#b-action').classList.toggle('ready', !!t);
+    $('#b-action').classList.toggle('ready', !!t || !!g.driving);
+    $('#b-reload').hidden = !(g.driving || (p.weapon && ITEMS[p.weapon.id].kind === 'gun'));
     $('#b-barricade').hidden = !t?.barricade;
     if (t?.alt) {
       const bb = $('#b-barricade');
@@ -729,7 +753,7 @@ export class UI {
       case 'melee': case 'gun': return p.weapon === it ? 'Wegstecken' : 'Ausrüsten';
       case 'ammo': return 'Nachladen';
       case 'bag': return p.bag === it ? 'Abnehmen' : 'Anlegen';
-      case 'tool': return it.id === 'geschenk' ? 'Auspacken' : it.id === 'funkgeraet' ? 'Zuhören' : '';
+      case 'tool': return it.id === 'geschenk' ? 'Auspacken' : it.id === 'funkgeraet' ? 'Zuhören' : it.id === 'notiz' ? 'Lesen' : it.id === 'benzin' ? 'Tanken' : '';
       case 'throw': return 'Werfen';
       default: return '';
     }

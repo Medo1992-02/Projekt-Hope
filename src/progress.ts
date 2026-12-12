@@ -32,7 +32,7 @@ export interface Stats {
   kills: number; decaps: number; shots: number; hits: number; meleeKills: number; gunKills: number; fireKills: number;
   searched: number; looted: number; barricades: number; doorsForced: number; pushed: number; crafted: number;
   thrown: number; bandaged: number; ate: number; drank: number; climbed: number; distance: number; slept: number;
-  bitten: number; radio: number; drops: number;
+  bitten: number; radio: number; drops: number; notes?: number;
 }
 export const EMPTY_STATS: Stats = {
   kills: 0, decaps: 0, shots: 0, hits: 0, meleeKills: 0, gunKills: 0, fireKills: 0,
@@ -61,6 +61,7 @@ export const ACHIEVEMENTS: { id: string; name: string; desc: string; test: (c: A
   { id: 'pluenderer', name: 'Plünderer', desc: 'Durchsuche 100 Behälter.', test: (c) => c.s.searched >= 100 },
   { id: 'marathon', name: 'Marathon', desc: 'Lege 5 km zurück.', test: (c) => c.s.distance >= 5000 },
   { id: 'meister', name: 'Meister', desc: 'Bring eine Fähigkeit auf Stufe 5.', test: (c) => c.maxSkill >= 5 },
+  { id: 'leser', name: 'Leseratte', desc: 'Lies 5 Notizen.', test: (c) => (c.s.notes ?? 0) >= 5 },
   { id: 'funker', name: 'Auf Empfang', desc: 'Höre 5 Funkmeldungen.', test: (c) => c.s.radio >= 5 },
   { id: 'abwurf', name: 'Vom Himmel gefallen', desc: 'Öffne eine Versorgungskiste.', test: (c) => c.s.drops >= 1 },
   { id: 'weihnachten', name: 'Frohe Weihnachten', desc: 'Finde den abgestürzten Schlitten.', test: (c) => c.sleigh },

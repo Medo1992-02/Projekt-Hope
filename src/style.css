@@ -655,3 +655,12 @@ body.touch-ui #toasts { width: auto; max-width: calc(100vw - 2 * 200px - var(--s
   .objective { max-width: 230px; white-space: nowrap; }
   .objective .obj-txt { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 }
+
+.note-paper {
+  padding: 18px 20px 16px; border-radius: 4px; color: #2a2620; transform: rotate(-0.6deg);
+  background: linear-gradient(180deg, #f1e9d2, #e4d9bc); box-shadow: inset 0 0 40px rgba(120, 90, 40, 0.25), 0 6px 18px rgba(0, 0, 0, 0.4);
+  background-image: repeating-linear-gradient(180deg, transparent 0 25px, rgba(60, 80, 140, 0.18) 25px 26px), linear-gradient(180deg, #f1e9d2, #e4d9bc);
+}
+.note-paper h3 { margin: 0 0 8px; font: italic 700 20px Georgia, serif; color: #3a2a1a; }
+.note-paper p { margin: 0 0 10px; font: italic 16px/26px 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive; }
+.note-paper em { display: block; text-align: right; font: italic 15px Georgia, serif; color: #5a4a3a; }
