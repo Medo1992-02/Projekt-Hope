@@ -110,6 +110,8 @@ export class Renderer3D {
   private ship!: THREE.Group;
   private dinghy!: THREE.Group;
   private heli!: THREE.Group;
+  /** the blur of a swing */
+  private trail!: THREE.Mesh;
   private rotor!: THREE.Mesh;
   private cars = new Map<object, THREE.Group>();
   private fishBoat: THREE.Mesh | null = null;
@@ -534,6 +536,12 @@ export class Renderer3D {
     this.heli.add(this.rotor);
     this.heli.visible = false;
     this.scene.add(this.ship, this.dinghy, this.heli);
+    this.trail = new THREE.Mesh(
+      new THREE.RingGeometry(0.95, 1.4, 18, 1, -0.85, 1.7).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xfff4e0, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    this.trail.visible = false;
+    this.scene.add(this.trail);
   }
 
   /** deer and hares: one shared shape each, moved around */
@@ -1981,8 +1989,26 @@ export class Renderer3D {
       const lk = this.looks(z.look);
       if (z.burnt) { lk.shirt = '#1e1a18'; lk.pants = '#1a1816'; lk.skin = '#3a2e28'; lk.hair = 'bald'; }
       if (z.dead) {
-        const fall = Math.min(1, z.deadT / 0.45);
-        this.person('z', z.x, z.y, z.angle, { ...lk, phase: 0, moving: false, zombie: true, headless: z.headless, fall: fall * fall, fallDir: z.fallDir, wounds: this.zombieWounds(z.look, z.hits ?? 0) });
+        // four ways to go down: sideways, flat on the face, thrown on the back, or to the knees first
+        const variant = ((z.look >> 4) + (z.hits ?? 0)) % 4;
+        const wounds = this.zombieWounds(z.look, z.hits ?? 0);
+        const base = { ...lk, phase: 0, moving: false, zombie: true, headless: z.headless, wounds };
+        if (variant === 0 || lk.crawl) {
+          const fall = Math.min(1, z.deadT / 0.45);
+          this.person('z', z.x, z.y, z.angle, { ...base, fall: fall * fall, fallDir: z.fallDir });
+        } else if (variant === 1) {
+          const k = Math.min(1, z.deadT / 0.5);
+          this.person('z', z.x, z.y, z.angle, { ...base, prone: k * k, hit: z.deadT < 0.15 ? 0.6 : 0 });
+        } else if (variant === 2) {
+          // knocked backwards a step, then down
+          const k = Math.min(1, z.deadT / 0.4);
+          const back = Math.min(1, z.deadT / 0.3) * 0.35;
+          this.person('z', z.x - Math.cos(z.angle) * back, z.y - Math.sin(z.angle) * back, z.angle, { ...base, prone: -k * k, lunge: -0.4 * (1 - k) });
+        } else {
+          const kn = Math.min(1, z.deadT / 0.5);
+          const k = Math.max(0, Math.min(1, (z.deadT - 0.55) / 0.45));
+          this.person('z', z.x, z.y, z.angle, { ...base, kneel: kn, prone: k * k });
+        }
         pool(z.x + Math.cos(z.angle) * 0.2, z.y + Math.sin(z.angle) * 0.2, Math.min(1.6, 0.4 + z.deadT * 0.35) * (settings.gore === 'extrem' ? 1.3 : 1), z.look);
         continue;
       }
@@ -1990,7 +2016,7 @@ export class Renderer3D {
       if (z.armOff) lk.oneArm = true;
       this.person('z', z.x, z.y, z.angle, {
         ...lk, phase: z.anim * (lk.crawl ? 2 : 3.2), moving: z.state !== 'idle' && !down && !z.eat, zombie: true, headless: z.headless, wounds: this.zombieWounds(z.look, z.hits ?? 0),
-        hit: z.hitT > 0 ? 0.6 : 0, lunge: z.lunge > 0 ? Math.sin((z.lunge / 0.3) * Math.PI) * 0.35 : 0,
+        hit: z.hitT > 0 ? 0.6 : 0, lunge: z.lunge > 0 ? Math.sin((z.lunge / 0.3) * Math.PI) * 0.35 : z.hitT > 0 ? -0.45 * (z.hitT / 0.15) : 0,
         prone: down ? down * down * (3 - 2 * down) : 0, kneel: z.eat ? 1 : 0, eat: !!z.eat, crawl: lk.crawl && !down,
       });
       blobAt(z.x, z.y, 0.75);
@@ -2140,11 +2166,21 @@ export class Renderer3D {
         ...(p.worn?.kopf ? { hair: ITEMS[p.worn.kopf.id].color ?? '#222', hairStyle: 'muetze' } : {}),
         phase: p.anim * 2.2, moving: p.moving, zombie: false,
         hit: p.hurtT > 0.2 ? 0.5 : 0, weapon: !!wid, swing, recoil: p.muzzle > 0,
+        lunge: p.hurtT > 0 && !game.over ? -0.32 * (p.hurtT / 0.35) : 0,
         hurt: p.hp < 40 ? (40 - p.hp) / 40 : 0, wounds: p.wounds,
       });
       blobAt(p.x, p.y, 0.8);
+      // a pale arc follows the blade through the air
+      if (attack && attack.kind !== 'stich' && settings.shake !== false) {
+        const u = attack.u;
+        const mat = this.trail.material as THREE.MeshBasicMaterial;
+        mat.opacity = Math.max(0, Math.sin(Math.min(1, u * 1.4) * Math.PI)) * 0.22;
+        this.trail.visible = mat.opacity > 0.01;
+        this.trail.position.set(p.x, attack.kind === 'hieb' ? 1.25 : 0.95, p.y);
+        this.trail.rotation.set(attack.kind === 'hieb' ? 0.5 : 0, -p.angle + (0.5 - u) * 1.4, 0);
+      } else this.trail.visible = false;
       this.updateWeapon(wid, this.mHand, swing, p.muzzle > 0);
-    } else this.weapon.visible = false;
+    } else { this.weapon.visible = false; this.trail.visible = false; }
     for (const rig of ['p', 'z'] as Rig[])
       for (const k of PART_NAMES) {
         const m = this.parts[rig][k];

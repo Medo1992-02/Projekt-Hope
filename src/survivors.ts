@@ -86,6 +86,9 @@ export class Survivors {
     }
   }
 
+  /** the next people show up soon */
+  hurry() { this.spawnT = 5; }
+
   near(r = 1.8) {
     const p = this.g.player;
     return this.list.find((s) => !s.dead && !s.hostile && Math.hypot(s.x - p.x, s.y - p.y) < r) ?? null;

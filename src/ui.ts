@@ -1,6 +1,6 @@
 // DOM user interface: HUD, touch buttons, inventory, loot window, map and menus.
 
-import { Game, MsgKind, Target, WEATHER_ICON } from './game';
+import { Game, MsgKind, Target, WEATHER_ICON, DAY_EVENTS } from './game';
 import { icon } from './icons';
 import { RECIPES } from './crafting';
 import { noteFor } from './notes';
@@ -112,9 +112,18 @@ export class UI {
   }
 
   private bindButtons() {
+    // a short buzz and a ring that spreads from where the thumb landed
+    const feel = (b: HTMLElement, e: PointerEvent, strong = false) => {
+      try { navigator.vibrate?.(strong ? 18 : 9); } catch { /* not on every phone */ }
+      const r = b.getBoundingClientRect();
+      const ring = el('span', 'ripple');
+      ring.style.left = `${e.clientX - r.left}px`; ring.style.top = `${e.clientY - r.top}px`;
+      b.append(ring);
+      setTimeout(() => ring.remove(), 450);
+    };
     const hold = (id: string, on: () => void, off: () => void) => {
       const b = $(id);
-      b.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); on(); b.classList.add('down'); };
+      b.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); on(); b.classList.add('down'); feel(b, e, id === '#b-attack'); };
       const up = (e: PointerEvent) => { e.preventDefault(); off(); b.classList.remove('down'); };
       b.onpointerup = up;
       b.onpointercancel = up;
@@ -122,7 +131,7 @@ export class UI {
     };
     const tap = (id: string, fn: () => void) => {
       const b = $(id);
-      b.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); fn(); };
+      b.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); fn(); b.classList.add('down'); feel(b, e); setTimeout(() => b.classList.remove('down'), 120); };
     };
     hold('#b-attack', () => (this.input.attackHeld = true), () => (this.input.attackHeld = false));
     tap('#b-action', () => this.input.press('action'));
@@ -146,11 +155,15 @@ export class UI {
   dayCard(day: number) {
     const lines = ['Die Insel schweigt.', 'Das Radio rauscht.', 'Die Toten werden mehr.', 'Hoffnung ist ein Wort.', 'Noch atmest du.', 'Der Nebel kommt vom Meer.', 'Niemand kommt zurück.'];
     const c = el('div', 'day-card');
-    c.innerHTML = `<b>Tag ${day}</b><small></small>`;
-    c.querySelector('small')!.textContent = lines[(day - 1) % lines.length];
+    const ev = this.game.dayEvent;
+    const special = ev !== 'normal' ? DAY_EVENTS[ev] : null;
+    if (special) c.classList.add(ev === 'glueck' ? 'luck' : 'danger');
+    c.innerHTML = `<b>Tag ${day}</b>${special ? '<em></em>' : ''}<small></small>`;
+    if (special) c.querySelector('em')!.textContent = special.name;
+    c.querySelector('small')!.textContent = special ? special.text : lines[(day - 1) % lines.length];
     document.body.append(c);
-    setTimeout(() => c.classList.add('out'), 2600);
-    setTimeout(() => c.remove(), 3800);
+    setTimeout(() => c.classList.add('out'), special ? 4200 : 2600);
+    setTimeout(() => c.remove(), special ? 5400 : 3800);
   }
 
   /** a big golden banner for an achievement */

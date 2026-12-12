@@ -48,6 +48,15 @@ export interface Zombie {
 
 /** what sort of dead it is, fixed by its look so saves keep it */
 export type DayEvent = 'normal' | 'keinehoffnung' | 'nebel' | 'hitze' | 'kaelte' | 'pluenderer' | 'glueck';
+/** what each kind of day is called and what it does */
+export const DAY_EVENTS: Record<Exclude<DayEvent, 'normal'>, { name: string; text: string }> = {
+  keinehoffnung: { name: 'KEINE HOFFNUNG', text: 'Eine Horde zieht über die Insel. Die Toten sind heute schneller.' },
+  nebel: { name: 'Nebeltag', text: 'Dichter Nebel den ganzen Tag. Du siehst sie erst spät – sie dich auch.' },
+  hitze: { name: 'Hitzewelle', text: 'Brütende Hitze: Du bekommst viel schneller Durst.' },
+  kaelte: { name: 'Kältewelle', text: 'Eisiger Wind und Schnee: Hunger und Müdigkeit steigen schneller.' },
+  pluenderer: { name: 'Plünderer-Tag', text: 'Bewaffnete Banden sind unterwegs. Trau niemandem.' },
+  glueck: { name: 'Glückstag', text: 'Heute findest du mehr in Schränken und Kisten.' },
+};
 export type ZombieKind = 'normal' | 'sprinter' | 'spucker' | 'aufgedunsen' | 'brennend' | 'feuerwehr' | 'sturm' | 'braut' | 'priester' | 'riese' | 'schreier' | 'duerr' | 'fett' | 'kriecher' | 'polizist' | 'arbeiter' | 'arzt' | 'soldat';
 export function zombieKind(look: number): ZombieKind {
   const k = look % 100;
@@ -1273,6 +1282,19 @@ export class Game {
     this.onWin();
   }
 
+  /** every morning: what kind of day it will be */
+  rollDayEvent(force?: DayEvent) {
+    const r = this.rng.next();
+    const ev: DayEvent = force ?? (r < 0.5 ? 'normal' : r < 0.63 ? 'keinehoffnung' : r < 0.72 ? 'nebel' : r < 0.8 ? 'hitze' : r < 0.88 ? 'kaelte' : r < 0.95 ? 'pluenderer' : 'glueck');
+    this.dayEvent = ev;
+    if (ev === 'keinehoffnung') { this.spawnHordeAround(10, 18, 30); this.onSound('horn', this.player.x, this.player.y); }
+    else if (ev === 'nebel') { this.setWeather('nebel'); this.weatherUntil = this.time + 900; }
+    else if (ev === 'kaelte') { this.setWeather('schnee'); this.weatherUntil = this.time + 600; }
+    else if (ev === 'hitze') { this.setWeather('klar'); this.weatherUntil = this.time + 900; }
+    else if (ev === 'pluenderer') this.survivors.hurry();
+    if (ev !== 'normal') this.msg(`${DAY_EVENTS[ev].name}: ${DAY_EVENTS[ev].text}`, ev === 'glueck' ? 'good' : 'bad');
+  }
+
   /** a group of the dead appears out of sight and comes for you */
   spawnHordeAround(n: number, dmin: number, dmax: number) {
     const p = this.player;
@@ -1754,8 +1776,10 @@ export class Game {
     const runMul = p.running ? 1.8 * (1 - this.skill('fitness') * 0.05) : 1;
     if (!this.mods.needs) {
       p.hunger = Math.min(100, p.hunger + 3.2 * hours);
-      p.thirst = Math.min(100, p.thirst + 4.6 * hours * runMul);
-      p.fatigue = Math.min(100, p.fatigue + 3.4 * hours * runMul);
+      const ev = this.dayEvent;
+      if (ev === 'kaelte') p.hunger = Math.min(100, p.hunger + 1.3 * hours);
+      p.thirst = Math.min(100, p.thirst + 4.6 * hours * runMul * (ev === 'hitze' ? 1.8 : 1));
+      p.fatigue = Math.min(100, p.fatigue + 3.4 * hours * runMul * (ev === 'kaelte' ? 1.4 : 1));
     }
     if (p.hunger >= 100) this.hurt(6 * hours, 'Hunger');
     if (p.thirst >= 100) this.hurt(9 * hours, 'Durst');
@@ -1787,7 +1811,7 @@ export class Game {
     this.updateBurning(dt);
     this.updateCorpses(dt);
     this.story.update(dt);
-    if (this.day !== this.lastDay) { if (this.lastDay) this.onNewDay(this.day); this.lastDay = this.day; }
+    if (this.day !== this.lastDay) { if (this.lastDay) { this.rollDayEvent(); this.onNewDay(this.day); } this.lastDay = this.day; }
     this.updateAnimals(dt);
     this.updateDog(dt);
     this.updateCrows(dt);
@@ -2289,7 +2313,7 @@ export class Game {
       }
 
       let tx = z.tx, ty = z.ty;
-      let spd = z.speed * (1 - this.snow * 0.15);
+      let spd = z.speed * (1 - this.snow * 0.15) * (this.dayEvent === 'keinehoffnung' ? 1.25 : 1);
       if (z.state === 'chase') {
         const zx = Math.floor(z.x), zy = Math.floor(z.y);
         const here = this.flowAt(zx, zy);
@@ -2915,7 +2939,7 @@ export class Game {
         s = (s * 1664525 + 1013904223) >>> 0;
         return s / 4294967296;
       };
-      c.items = rollLoot(c.type, rnd, this.diff.loot + (this.luck && rnd() < 0.35 ? 1 : 0));
+      c.items = rollLoot(c.type, rnd, this.diff.loot + (this.luck && rnd() < 0.35 ? 1 : 0) + (this.dayEvent === 'glueck' ? 1 : 0));
     }
     return c.items;
   }

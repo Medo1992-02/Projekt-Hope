@@ -11,7 +11,7 @@ import {
 } from './character';
 
 /** shown in the menus, so you can tell which build you are playing */
-export const VERSION = '2.8 · Das große Update';
+export const VERSION = '3.0 · Feuer, Rüstung & Überlebende';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -242,6 +242,18 @@ export class Menu {
   private newsPage() {
     const box = el('div', 'help-page news');
     box.innerHTML = `
+      <h3>Neu in 3.0</h3>
+      <ul>
+        <li><b>Feuer:</b> Benzinkanister ausschütten (ohne Auto in der Nähe benutzen) und mit dem <b>Feuerzeug</b> anzünden. Möbel, Türen und ganze <b>Häuser brennen nieder</b> – zurück bleibt eine Ruine.</li>
+        <li><b>Leichen:</b> Manche Tote zucken und <b>stehen wieder auf</b>. Mit B kannst du ihnen vorher den <b>Kopf zertrümmern</b>. Mehr Blut, blutige Fußspuren.</li>
+        <li><b>Neue Zombies:</b> Sprinter, Spucker (Säure), Aufgedunsene (platzen), Brennende, Feuerwehrleute (feuerfest), Sturmpolizei (gepanzert – nur Schüsse helfen), Braut und Priester.</li>
+        <li><b>Rüstung:</b> Helme, Lederjacke, Feldjacke, Cargohose, Schutzweste und <b>Plattenträger mit Panzerplatten</b>. Rüstung fängt Bisse ab, nutzt sich ab und ist am Charakter zu sehen.</li>
+        <li><b>Taschen wie in DayZ:</b> Jedes Kleidungsstück hat eigene Taschen. Im Rucksack siehst du jedes Fach mit seinem Platz.</li>
+        <li><b>Andere Überlebende:</b> Freundliche Leute kämpfen gegen Zombies, tauschen und verraten dir Orte. <b>Plünderer</b> schießen auf dich. Wer gebissen stirbt, steht wieder auf.</li>
+        <li><b>Neue Orte:</b> Feldlazarett, Hubschrauberwrack und Hochsitze mit eigener Beute.</li>
+        <li><b>Besondere Tage:</b> KEINE HOFFNUNG (Horde, schnellere Tote), Nebeltag, Hitzewelle, Kältewelle, Plünderer-Tag und Glückstag.</li>
+        <li><b>Animationen:</b> vier Arten zu sterben, Zombies taumeln bei Treffern zurück, du zuckst bei Schaden zusammen, Schlag-Spur bei Schwüngen. Knöpfe am Handy vibrieren und reagieren beim Drücken.</li>
+      </ul>
       <h3>Ein Ziel: die Rettung</h3>
       <ul>
         <li><b>Kurbelradio:</b> Der Notfunk meldet sich über die Tage – mit einem Evakuierungsschiff und einer letzten Chance per Hubschrauber. Ziel-Anzeige oben rechts, Taste N.</li>
