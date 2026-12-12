@@ -7,7 +7,7 @@ import { LEVEL_NAMES, currentLevel } from './quality';
 import { ACHIEVEMENTS, unlockedAchievements } from './progress';
 import { icon } from './icons';
 import {
-  character, setCharacter, drawPreview, SKINS, HAIR_COLORS, SHIRTS, PANTS, HAIR_NAMES, BEARD_NAMES, HairStyle, Beard,
+  character, setCharacter, drawPreview, SKINS, HAIR_COLORS, SHIRTS, PANTS, HAIR_NAMES, BEARD_NAMES, HairStyle, Beard, JOBS, Job,
 } from './character';
 
 /** shown in the menus, so you can tell which build you are playing */
@@ -125,6 +125,14 @@ export function buildHelp(): HTMLElement {
       <li>Fähigkeiten werden durch Benutzen besser: Kämpfe, baue, verbinde dich, renne und schleiche.</li>
       <li>Alle drei Nächte zieht eine Horde umher. Sei vor 23 Uhr in Sicherheit.</li>
       <li>Roter Rauch bedeutet eine Versorgungskiste.</li>
+      <li>Manche Autos springen noch an: einsteigen mit B, tanken mit Benzinkanistern – Zapfsäulen stehen in den Städten. Überfahren hilft, Hupen lockt an.</li>
+      <li>Ein streunender Hund lässt sich mit Fleisch oder Wurst zähmen. Er beißt Zombies und knurrt, wenn Gefahr naht.</li>
+      <li>Mirek, ein Überlebender im Dorf, tauscht Vorräte – und braucht Antibiotika für seine Enkelin.</li>
+      <li>Der Militärposten hat Waffen und Granaten, aber auch viele tote Soldaten.</li>
+      <li>Tiere jagen, zerlegen, am Lagerfeuer braten; Saatkartoffeln auf Feldern pflanzen und nach zwei Tagen ernten.</li>
+      <li>Krähen fliegen kreischend auf, wenn du ihnen zu nah kommst – das lockt Zombies an.</li>
+      <li>Ein Bett kannst du mit B als Zuhause markieren. Klebeband flickt kaputte Waffen.</li>
+      <li>Wähle im Charakter-Editor einen Beruf: Er bringt Fähigkeiten und Ausrüstung mit.</li>
     </ul>`;
   return box;
 }
@@ -279,8 +287,17 @@ export class Menu {
       row.append(sw);
       return row;
     };
+    const jobRow = el('div', 'opt');
+    jobRow.append(el('div', 'opt-label', 'Beruf'));
+    const jobSel = el('select', 'text-in') as HTMLSelectElement;
+    for (const k of Object.keys(JOBS) as Job[]) { const o = el('option', '', JOBS[k].name); o.value = k; jobSel.append(o); }
+    jobSel.value = character.job;
+    const jobNote = el('div', 'opt-note', JOBS[character.job].desc);
+    jobSel.onchange = () => { setCharacter({ job: jobSel.value as Job }); jobNote.textContent = JOBS[jobSel.value as Job].desc; };
+    jobRow.append(jobSel, jobNote);
     opts.append(
       nameRow,
+      jobRow,
       swatches('Hautfarbe', character.skin, SKINS, (c) => setCharacter({ skin: c })),
       segmented<HairStyle>('Frisur', character.hair, (Object.keys(HAIR_NAMES) as HairStyle[]).map((k) => [k, HAIR_NAMES[k]]), (v) => setCharacter({ hair: v })),
       swatches('Haar- & Mützenfarbe', character.hairColor, HAIR_COLORS, (c) => setCharacter({ hairColor: c })),

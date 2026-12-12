@@ -1,3 +1,4 @@
+import { character, JOBS } from './character';
 import { Trader } from './trader';
 import { Story } from './story';
 import { Recipe } from './crafting';
@@ -300,6 +301,7 @@ export class Game {
     this.spawnAnimals();
     this.spawnCrows();
     this.spawnDog();
+    this.applyJob();
     this.trader = new Trader(this);
     this.story = new Story(this);
     for (const b of this.world.startBlood) this.decals.push({ x: b.x, y: b.y, r: b.r, a: b.x * 7, kind: 'blood', seed: (b.x * 1000 + b.y) | 0 });
@@ -324,6 +326,23 @@ export class Game {
       extra--;
     }
   }
+
+  /** your job: starting skills and what you carry */
+  private applyJob() {
+    const job = JOBS[character.job] ?? JOBS.arbeitslos;
+    const p = this.player;
+    p.skills = { ...(job.skills as Partial<Record<SkillId, number>>) };
+    for (const [id, n] of job.items) {
+      const it = makeItem(id, n);
+      if (ITEMS[id].kind === 'gun') it.loaded = ITEMS[id].magazine;
+      addItem(p.inv, it);
+    }
+    const w = p.inv.find((i) => ITEMS[i.id].kind === 'melee' || ITEMS[i.id].kind === 'gun');
+    if (w) p.weapon = w;
+    if (character.job === 'arbeitslos') this.luck = 1;
+  }
+  /** extra loot rolls for the lucky */
+  luck = 0;
 
   // ------------------------------------------------------------------ skills and progress
 
@@ -2346,7 +2365,7 @@ export class Game {
         s = (s * 1664525 + 1013904223) >>> 0;
         return s / 4294967296;
       };
-      c.items = rollLoot(c.type, rnd, this.diff.loot);
+      c.items = rollLoot(c.type, rnd, this.diff.loot + (this.luck && rnd() < 0.35 ? 1 : 0));
     }
     return c.items;
   }
@@ -2635,7 +2654,7 @@ export class Game {
       unlocked: [...w.unlocked],
       stats: this.stats,
       achieved: [...this.achieved],
-      flags: { sleigh: this.sleighFound, notes: [...this.notesRead] },
+      flags: { sleigh: this.sleighFound, notes: [...this.notesRead], luck: this.luck },
       story: this.story.save(),
       vehicles: this.vehicles,
       animals: this.animals.filter((a) => !a.dead || a.meat > 0).map((a) => [a.kind === 'hirsch' ? 1 : 0, Math.round(a.x * 10) / 10, Math.round(a.y * 10) / 10, a.dead ? 1 : 0, a.meat]),
@@ -2700,6 +2719,7 @@ export class Game {
     for (const a of data.achieved ?? []) g.achieved.add(a);
     g.sleighFound = !!data.flags?.sleigh;
     for (const n of data.flags?.notes ?? []) g.notesRead.add(n);
+    g.luck = data.flags?.luck ?? 0;
     if (data.vehicles) g.vehicles = data.vehicles;
     if (data.animals) g.animals = data.animals.map(([k, x, y, dead, meat]: number[]) => ({ kind: k ? 'hirsch' : 'hase', x, y, a: 0, hp: dead ? 0 : k ? 60 : 12, flee: 0, tx: x, ty: y, anim: 0, dead: !!dead, deadT: 9, meat }));
     if (data.campfires) g.campfires = data.campfires;

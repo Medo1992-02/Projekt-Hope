@@ -2,6 +2,18 @@
 
 export type HairStyle = 'glatze' | 'kurz' | 'lang' | 'muetze';
 export type Beard = 'stoppeln' | 'vollbart';
+export type Job = 'arbeitslos' | 'polizist' | 'zimmermann' | 'sanitaeter' | 'jaeger' | 'sportler' | 'koch';
+
+/** what each job brings: skills to start with, and a few things in your pockets */
+export const JOBS: Record<Job, { name: string; desc: string; skills: Partial<Record<string, number>>; items: [string, number][] }> = {
+  arbeitslos: { name: 'Arbeitslos', desc: 'Keine Vorteile – aber mehr Glück beim Plündern.', skills: {}, items: [['schokolade', 1]] },
+  polizist: { name: 'Polizist', desc: 'Schießen Stufe 2. Dienstpistole mit 12 Schuss.', skills: { schiessen: 80 }, items: [['pistole', 1], ['mun9', 12]] },
+  zimmermann: { name: 'Zimmermann', desc: 'Zimmern Stufe 2. Hammer, Nägel und Bretter.', skills: { zimmern: 80 }, items: [['hammer', 1], ['naegel', 10], ['bretter', 2]] },
+  sanitaeter: { name: 'Sanitäterin', desc: 'Erste Hilfe Stufe 2. Verbände und Nähzeug.', skills: { medizin: 80 }, items: [['verband', 3], ['naehzeug', 1], ['schmerzmittel', 1]] },
+  jaeger: { name: 'Jäger', desc: 'Schleichen und Schießen Stufe 1. Bogen, Pfeile und Messer.', skills: { schleichen: 30, schiessen: 30 }, items: [['bogen', 1], ['pfeil', 6], ['messer', 1]] },
+  sportler: { name: 'Sportlerin', desc: 'Fitness Stufe 3 und Nahkampf Stufe 1. Baseballschläger.', skills: { fitness: 160, kampf: 30 }, items: [['schlaeger', 1]] },
+  koch: { name: 'Koch', desc: 'Startet mit Vorräten, einem Messer und einem Lagerfeuer-Set.', skills: { medizin: 30 }, items: [['konserve', 2], ['messer', 1], ['lagerfeuer', 1], ['wodka', 1]] },
+};
 
 export interface Character {
   name: string;
@@ -11,6 +23,7 @@ export interface Character {
   beard: Beard;
   shirt: string;
   pants: string;
+  job: Job;
 }
 
 export const SKINS = ['#f0c8a8', '#e2ae8c', '#c88c64', '#a06a44', '#6e4a30'];
@@ -21,7 +34,7 @@ export const HAIR_NAMES: Record<HairStyle, string> = { glatze: 'Glatze', kurz: '
 export const BEARD_NAMES: Record<Beard, string> = { stoppeln: 'Stoppeln', vollbart: 'Vollbart' };
 
 export const DEFAULT_CHARACTER: Character = {
-  name: '', skin: '#e2ae8c', hair: 'glatze', hairColor: '#4a3220', beard: 'stoppeln', shirt: '#7a8448', pants: '#7c9cc4',
+  name: '', skin: '#e2ae8c', hair: 'glatze', hairColor: '#4a3220', beard: 'stoppeln', shirt: '#7a8448', pants: '#7c9cc4', job: 'arbeitslos',
 };
 
 const KEY = 'projekt-hope-character-v1';
