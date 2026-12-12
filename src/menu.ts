@@ -11,7 +11,7 @@ import {
 } from './character';
 
 /** shown in the menus, so you can tell which build you are playing */
-export const VERSION = '2.3 · Händler & Riesen';
+export const VERSION = '2.4 · Militärposten & Granaten';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);

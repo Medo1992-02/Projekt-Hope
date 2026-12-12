@@ -142,7 +142,7 @@ export interface Player {
 
 export interface Target {
   i: number; x: number; y: number;
-  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop' | 'trader';
+  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop' | 'trader' | 'pump';
   label: string;
   barricade?: string; // label of the second action (barricade, break open, push)
   alt?: 'barricade' | 'force' | 'push' | 'drive' | 'close';
@@ -201,6 +201,7 @@ export class Game {
   projectiles: { id: string; x: number; y: number; x0: number; y0: number; x1: number; y1: number; t: number; dur: number }[] = [];
   fires: { x: number; y: number; r: number; t: number; dur: number }[] = [];
   alarms: { x: number; y: number; t: number; dur: number; next: number }[] = [];
+  fuses: { x: number; y: number; t: number }[] = [];
   vehicles: Vehicle[] = [];
   animals: Animal[] = [];
   dog: Dog | null = null;
@@ -217,6 +218,8 @@ export class Game {
   achieved = new Set<string>();
   sleighFound = false;
   notesRead = new Set<number>();
+  /** pumps already drained */
+  pumpsUsed = new Set<number>();
   rescued = false;
   onLevelUp: (id: SkillId, level: number) => void = () => {};
   onAchievement: (name: string) => void = () => {};
@@ -283,6 +286,7 @@ export class Game {
     };
     this.explored = new Uint8Array(this.world.W * this.world.H);
     this.spawnHorde();
+    this.spawnOutpost();
     this.spawnAnimals();
     this.spawnDog();
     this.trader = new Trader(this);
@@ -744,6 +748,28 @@ export class Game {
     this.onSound('throw', p.x, p.y);
   }
 
+  /** a grenade goes off */
+  private explode(x: number, y: number) {
+    const p = this.player;
+    this.onSound('boom', x, y);
+    this.onSound('shotgun', x, y);
+    this.noise(x, y, 35);
+    this.shake = Math.max(this.shake, Math.max(0.4, 2 - Math.hypot(p.x - x, p.y - y) * 0.15));
+    this.puff('smoke', x, y, 14);
+    this.puff('dust', x, y, 16);
+    for (let n = 0; n < 6; n++) this.addDecal({ x: x + this.rng.range(-1.4, 1.4), y: y + this.rng.range(-1.4, 1.4), r: this.rng.range(0.3, 0.7), a: this.rng.range(0, 6), kind: 'scorch', seed: this.rng.int(0, 1e6) });
+    this.fires.push({ x, y, r: 1.1, t: 0, dur: 2.5 });
+    for (const z of this.zombies) {
+      if (z.dead) continue;
+      const d = Math.hypot(z.x - x, z.y - y);
+      if (d > 3.2) continue;
+      this.hitZombie(z, 160 * (1 - d / 3.4), 1.2 * (1 - d / 3.4), d < 1.5 ? 'flinte-nah' : 'flinte');
+    }
+    const pd = Math.hypot(p.x - x, p.y - y);
+    if (pd < 3.2) { this.hurt(70 * (1 - pd / 3.4), 'Eigene Granate'); this.msg('Viel zu nah dran!', 'bad'); }
+    for (const an of this.animals) if (!an.dead && Math.hypot(an.x - x, an.y - y) < 3) { an.hp = 0; an.dead = true; an.deadT = 0; }
+  }
+
   private updateThrown(dt: number) {
     const p = this.player;
     for (let k = this.projectiles.length - 1; k >= 0; k--) {
@@ -760,6 +786,9 @@ export class Game {
         this.puff('glass', q.x1, q.y1, 8);
         this.noise(q.x1, q.y1, 12);
         for (let n = 0; n < 5; n++) this.addDecal({ x: q.x1 + this.rng.range(-1, 1), y: q.y1 + this.rng.range(-1, 1), r: this.rng.range(0.3, 0.6), a: this.rng.range(0, 6), kind: 'scorch', seed: this.rng.int(0, 1e6) });
+      } else if (q.id === 'granate') {
+        this.fuses.push({ x: q.x1, y: q.y1, t: 1.3 });
+        this.onSound('thud', q.x1, q.y1);
       } else if (q.id === 'wecker') {
         this.alarms.push({ x: q.x1, y: q.y1, t: 0, dur: 15, next: 0.3 });
         this.onSound('thud', q.x1, q.y1);
@@ -776,6 +805,11 @@ export class Game {
         if (Math.random() < dt * 2) this.msg('Du stehst im Feuer!', 'bad');
       }
       if (Math.random() < dt * 4) this.puff('smoke', fz.x + this.rng.range(-1, 1), fz.y + this.rng.range(-1, 1), 1);
+    }
+    for (let k = this.fuses.length - 1; k >= 0; k--) {
+      const f = this.fuses[k];
+      f.t -= dt;
+      if (f.t <= 0) { this.fuses.splice(k, 1); this.explode(f.x, f.y); }
     }
     for (let k = this.alarms.length - 1; k >= 0; k--) {
       const a = this.alarms[k];
@@ -887,6 +921,15 @@ export class Game {
     this.snow = wt === 'schnee' ? 1 : 0;
     this.fog = wt === 'nebel' ? 1 : 0;
     this.clouds = wt === 'klar' ? 0 : 1;
+  }
+
+  private spawnOutpost() {
+    for (const s of this.world.outpostSpawns) {
+      this.spawnZombie(s.x, s.y);
+      const z = this.zombies[this.zombies.length - 1];
+      z.look = this.rng.int(0, 9999) * 100 + 97;
+      z.hp = z.maxHp = this.rng.range(110, 170);
+    }
   }
 
   private spawnZombie(x: number, y: number) {
@@ -1851,7 +1894,7 @@ export class Game {
         let t: Target | null = null;
         const o = w.obj[i];
         const c = w.containers.get(i);
-        if (c && (o === O.CONTAINER || o === O.CAR || o === O.CORPSE || o === O.SLEIGH || o === O.CRATE)) {
+        if (c && (o === O.CONTAINER || o === O.CAR || o === O.CORPSE || o === O.SLEIGH || o === O.CRATE || o === O.MILCRATE)) {
           t = { i, x: tx, y: ty, kind: 'container', label: `${CONTAINER_NAMES[c.type]} durchsuchen` };
           if (o === O.CAR && this.carRuns(tx, ty)) { t.label = 'Auto durchsuchen'; t.barricade = 'Einsteigen'; t.alt = 'drive'; }
         } else if (this.piles.has(i)) {
@@ -1874,6 +1917,8 @@ export class Game {
           t = { i, x: tx, y: ty, kind: 'bed', label: 'Schlafen' };
         } else if (o === O.TABLE) {
           t = { i, x: tx, y: ty, kind: 'furniture', label: 'Tisch' };
+        } else if (o === O.PUMP) {
+          t = { i, x: tx, y: ty, kind: 'pump', label: this.pumpsUsed.has(i) ? 'Zapfsäule (leer)' : 'Benzin zapfen' };
         } else if (o === O.TREE && this.hasItem('axt')) {
           t = { i, x: tx, y: ty, kind: 'tree', label: 'Baum fällen (Bretter)' };
         }
@@ -1983,6 +2028,21 @@ export class Game {
       case 'furniture':
         this.msg('Ein schwerer Tisch. Du kannst ihn schieben – zum Beispiel vor eine Tür.');
         return null;
+      case 'pump': {
+        if (this.pumpsUsed.has(t.i)) { this.msg('Die Säule ist leer gepumpt.'); return null; }
+        this.busy = {
+          t: 0, total: 3, label: 'Pumpe Benzin von Hand …',
+          done: () => {
+            this.pumpsUsed.add(t.i);
+            addItem(p.inv, makeItem('benzin', 2));
+            this.msg('2 Benzinkanister gefüllt.', 'good');
+            this.onInvChange();
+          },
+        };
+        for (let k = 0; k < 4; k++) setTimeout(() => { if (this.busy) this.onSound('click', t.x + 0.5, t.y + 0.5); }, k * 700);
+        this.noise(t.x + 0.5, t.y + 0.5, 5);
+        return null;
+      }
       case 'trader':
         this.onTrade();
         return null;
@@ -2495,6 +2555,7 @@ export class Game {
       dog: this.dog,
       crops: this.crops,
       trader: this.trader.save(),
+      pumps: [...this.pumpsUsed],
       explored: packBits(this.explored),
       driving: this.driving ? this.vehicles.indexOf(this.driving) : -1,
     };
@@ -2556,6 +2617,7 @@ export class Game {
     if (data.dog !== undefined) g.dog = data.dog;
     if (data.crops) g.crops = data.crops;
     if (data.trader) g.trader.load(data.trader);
+    for (const i of data.pumps ?? []) g.pumpsUsed.add(i);
     if (data.explored) unpackBits(data.explored, g.explored);
     if (data.driving >= 0) g.driving = g.vehicles[data.driving] ?? null;
     if (data.story) g.story.load(data.story);

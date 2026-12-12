@@ -450,7 +450,7 @@ export class Renderer {
     }
     for (const q of game.projectiles) {
       const f = Math.min(1, q.t / q.dur);
-      ctx.fillStyle = q.id === 'molotow' ? '#6a8a4a' : '#c0392b';
+      ctx.fillStyle = q.id === 'molotow' ? '#6a8a4a' : q.id === 'granate' ? '#3a4820' : '#c0392b';
       ctx.fillRect(isoX(q.x, q.y) - 3, isoY(q.x, q.y) - 26 - Math.sin(f * Math.PI) * 40, 6, 8);
     }
     for (const a of game.alarms) {
@@ -714,6 +714,7 @@ export class Renderer {
           case O.CAR: box(x + 0.1, y + 0.15, x + 0.9, y + 0.85, 1); break;
           case O.SLEIGH: box(x - 0.3, y + 0.1, x + 1.2, y + 0.9, 1.2); break;
           case O.CRATE: box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 1); break;
+          case O.PUMP: case O.TENT: case O.MILCRATE: case O.SANDBAG: box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 1); break;
           case O.WELL: box(x + 0.15, y + 0.15, x + 0.85, y + 0.85, 1.5); break;
           case O.CROSS: blob(cx, cy, 1.7, 0.12, 0); break;
           case O.FLOWERS: if (w.biome[w.idx(x, y)] === B.STEPPE) blob(cx, cy, 1, 0.35, 0); break;
@@ -1458,6 +1459,10 @@ export class Renderer {
         break;
       }
       case O.CAR: this.drawCar(w, x, y); break;
+      case O.PUMP: this.box(x + 0.25, y + 0.3, x + 0.75, y + 0.7, 0, 30, faces('#c0392b')); break;
+      case O.TENT: this.box(x - 0.3, y + 0.05, x + 1.3, y + 0.95, 0, 22, faces('#5a6440')); break;
+      case O.MILCRATE: this.box(x + 0.1, y + 0.2, x + 0.9, y + 0.8, 0, 11, faces('#4a5434')); break;
+      case O.SANDBAG: this.box(x + 0.05, y + 0.3, x + 0.95, y + 0.7, 0, 12, faces('#7a7450')); break;
       case O.CRATE: {
         this.box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 0, 14, faces('#5a6a3a'));
         this.box(x + 0.08, y + 0.08, x + 0.92, y + 0.92, 9, 11, faces('#2a2a2a'));

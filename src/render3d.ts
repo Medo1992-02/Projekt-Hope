@@ -940,6 +940,38 @@ export class Renderer3D {
         if (burning) fires.push({ x: cx, y: cz, flame: true });
         break;
       }
+      case O.PUMP: {
+        // an old fuel pump with a little roof
+        blob(0.6);
+        b.box(cx - 0.22, 0, cz - 0.16, cx + 0.22, 1.25, cz + 0.16, col('#c0392b', 0.05, x));
+        b.box(cx - 0.16, 0.8, cz + 0.16, cx + 0.16, 1.1, cz + 0.18, '#e8f0e0');
+        b.box(cx - 0.24, 1.25, cz - 0.18, cx + 0.24, 1.33, cz + 0.18, '#f0f0ec');
+        b.box(cx + 0.22, 0.45, cz - 0.04, cx + 0.28, 0.85, cz + 0.04, '#1a1a1a');
+        b.box(cx - 0.3, 0, cz - 0.3, cx + 0.3, 0.06, cz + 0.3, '#9a9a96');
+        break;
+      }
+      case O.TENT: {
+        // an olive army tent
+        blob(1.4);
+        b.add(new THREE.CylinderGeometry(0.95, 0.95, 1.9, 3, 1).rotateZ(Math.PI / 2).rotateX(Math.PI / 2).rotateY(Math.PI / 2).scale(1, 0.85, 1).translate(cx, 0.48, cz), col('#5a6440', 0.05, x));
+        b.box(cx - 0.05, 0, cz - 0.98, cx + 0.05, 1.3, cz - 0.9, '#3a3a2a');
+        b.box(cx - 0.3, 0.02, cz + 0.88, cx + 0.3, 0.75, cz + 0.92, '#2a2e1e');
+        break;
+      }
+      case O.MILCRATE: {
+        b.box(cx - 0.42, 0, cz - 0.28, cx + 0.42, 0.46, cz + 0.28, col('#4a5434', 0.05, x));
+        b.box(cx - 0.44, 0.38, cz - 0.3, cx + 0.44, 0.46, cz + 0.3, '#3a4228');
+        b.box(cx - 0.2, 0.15, cz + 0.28, cx + 0.2, 0.3, cz + 0.3, '#e8e4d8');
+        break;
+      }
+      case O.SANDBAG: {
+        blob(0.6);
+        for (let row = 0; row < 3; row++) for (let k = 0; k < 3 - (row === 2 ? 1 : 0); k++) {
+          const g2 = new THREE.SphereGeometry(0.2, 6, 4).scale(1.5, 0.55, 0.9).translate(cx - 0.33 + k * 0.33 + (row % 2) * 0.16, 0.11 + row * 0.2, cz);
+          b.add(g2, col('#7a7450', 0.15, row * 3 + k));
+        }
+        break;
+      }
       case O.CRATE: {
         // a supply crate under a spent parachute, red smoke curling up
         blob(1.2);
@@ -1882,7 +1914,7 @@ export class Renderer3D {
       const h = 1.3 + Math.sin(f * Math.PI) * 2.2 - f * 1.2;
       this.m4.makeRotationY(this.time * 12).multiply(this.mT.makeRotationZ(this.time * 9)).scale(new THREE.Vector3(0.12, 0.26, 0.12)).setPosition(q.x, h, q.y);
       this.things.setMatrixAt(tn, this.m4);
-      this.things.setColorAt(tn++, this.c3.set(q.id === 'molotow' ? '#6a8a4a' : '#c0392b'));
+      this.things.setColorAt(tn++, this.c3.set(q.id === 'molotow' ? '#6a8a4a' : q.id === 'granate' ? '#3a4820' : '#c0392b'));
     }
     for (const c of game.campfires) {
       for (const rot of [0.4, -0.5, 1.6]) {
@@ -1891,6 +1923,12 @@ export class Renderer3D {
         this.things.setMatrixAt(tn, this.m4);
         this.things.setColorAt(tn++, this.c3.set('#4a2e18'));
       }
+    }
+    for (const f of game.fuses) {
+      if (tn >= 30) break;
+      this.m4.makeScale(0.16, 0.16, 0.16).setPosition(f.x, 0.08, f.y);
+      this.things.setMatrixAt(tn, this.m4);
+      this.things.setColorAt(tn++, this.c3.set(Math.floor(this.time * 8) % 2 ? '#ff3020' : '#3a4820'));
     }
     for (const a of game.alarms) {
       if (tn >= 30) break;

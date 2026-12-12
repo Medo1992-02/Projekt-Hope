@@ -20,7 +20,7 @@ export const BIOME_NAMES = [
 export const O = {
   NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3, WINDOW: 4, WINDOW_BROKEN: 5, TREE: 6, CONTAINER: 7,
   BED: 8, BUSH: 9, FENCE: 10, CAR: 11, TABLE: 12, WELL: 13, CROSS: 14, WINDOW_OPEN: 15, ROCK: 16, REEDS: 17, FLOWERS: 18, LOG: 19,
-  DEBRIS: 20, BARREL: 21, BARRIER: 22, CORPSE: 23, SLEIGH: 24, CRATE: 25,
+  DEBRIS: 20, BARREL: 21, BARRIER: 22, CORPSE: 23, SLEIGH: 24, CRATE: 25, PUMP: 26, TENT: 27, MILCRATE: 28, SANDBAG: 29,
 } as const;
 
 export type Style = 'fachwerk' | 'holz' | 'putz' | 'ziegel';
@@ -100,6 +100,9 @@ export class World {
   start = { x: 0, y: 0 };
   /** where Santa's sleigh came down */
   sleigh: { x: number; y: number } | null = null;
+  /** an overrun army post: where it is and where its dead soldiers stand */
+  outpost: { x: number; y: number; near: string } | null = null;
+  outpostSpawns: { x: number; y: number }[] = [];
   /** tiles changed since generation (for saving) */
   modified = new Set<number>();
   /** locked doors that were opened from inside or levered open */
@@ -238,6 +241,65 @@ export class World {
     this.scatterApocalypse();
     this.placeZombies();
     this.placeSleigh();
+    this.placePumps();
+    this.placeOutpost();
+  }
+
+  /** fuel pumps at the roadside in the towns */
+  private placePumps() {
+    const r = new Rng(this.seed + 818);
+    for (const s of this.settlements.filter((q) => q.kind === 'stadt')) {
+      let n = 0;
+      for (let k = 0; k < 3000 && n < 2; k++) {
+        const x = s.x + r.int(-22, 22), y = s.y + r.int(-22, 22);
+        if (!this.inside(x, y) || this.t(x, y) !== T.ROAD || this.o(x, y) !== O.NONE || this.nearDoor(x, y, 2)) continue;
+        const free = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => this.t(x + dx, y + dy) === T.ROAD && this.o(x + dx, y + dy) === O.NONE).length;
+        if (free < 3) continue;
+        this.obj[this.idx(x, y)] = O.PUMP;
+        n++;
+      }
+    }
+  }
+
+  /** an army post on open ground, overrun: tents, sandbags, crates of weapons */
+  private placeOutpost() {
+    const r = new Rng(this.seed + 4711);
+    const plants: number[] = [O.NONE, O.TREE, O.BUSH, O.FLOWERS, O.ROCK, O.REEDS, O.LOG, O.DEBRIS];
+    const ok = (cx: number, cy: number, far: number) => {
+      for (let dy = -5; dy <= 5; dy++)
+        for (let dx = -5; dx <= 5; dx++) {
+          if (!this.inside(cx + dx, cy + dy)) return false;
+          const i = this.idx(cx + dx, cy + dy), t = this.terrain[i];
+          if ((t !== T.GRASS && t !== T.FIELD && t !== T.DIRT && t !== T.FOREST) || !plants.includes(this.obj[i]) || this.bid[i] >= 0 || this.containers.has(i)) return false;
+        }
+      if (Math.hypot(cx - this.start.x, cy - this.start.y) < far) return false;
+      return !this.settlements.some((s) => Math.hypot(s.x - cx, s.y - cy) < far * 0.4);
+    };
+    for (let k = 0; k < 40000; k++) {
+      const cx = r.int(8, this.W - 9), cy = r.int(8, this.H - 9);
+      if (!ok(cx, cy, k < 20000 ? 45 : 25)) continue;
+      // clear the ground
+      for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) { const i = this.idx(cx + dx, cy + dy); this.obj[i] = O.NONE; if (this.terrain[i] === T.FOREST) this.terrain[i] = T.DIRT; }
+      const set = (x: number, y: number, o: number) => { this.obj[this.idx(x, y)] = o; };
+      // a ring of sandbags with a gap on two sides
+      for (let d = -4; d <= 4; d++) {
+        if (Math.abs(d) > 1) { set(cx + d, cy - 4, O.SANDBAG); set(cx + d, cy + 4, O.SANDBAG); }
+        if (Math.abs(d) < 4) { set(cx - 4, cy + d, O.SANDBAG); set(cx + 4, cy + d, O.SANDBAG); }
+      }
+      set(cx - 2, cy - 1, O.TENT); set(cx + 2, cy - 1, O.TENT);
+      for (const [x, y] of [[cx - 1, cy + 2], [cx + 1, cy + 2], [cx + 2, cy + 2]]) {
+        set(x, y, O.MILCRATE);
+        this.containers.set(this.idx(x, y), { type: 'militaer', items: null });
+      }
+      const near = this.settlements.slice().sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))[0];
+      this.outpost = { x: cx + 0.5, y: cy + 0.5, near: near?.name ?? '' };
+      for (let n = 0; n < 9; n++) {
+        const x = cx + r.int(-6, 6), y = cy + r.int(-6, 6);
+        if (!this.solid(x, y) && this.isLand(x, y)) this.outpostSpawns.push({ x: x + 0.5, y: y + 0.5 });
+      }
+      this.zombieSpawns = this.zombieSpawns.filter((z) => Math.hypot(z.x - cx, z.y - cy) > 6);
+      return;
+    }
   }
 
   /** a crashed sleigh full of presents, somewhere out on a meadow */

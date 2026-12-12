@@ -86,6 +86,7 @@ export class Story {
       { day: 1, hour: 14, title: 'Eine fremde Stimme', tag: 'trader', text: `…hört mich jemand? Hier ist Mirek aus ${this.g.trader.place}. Ich habe mich verschanzt und habe Vorräte zum Tauschen. Kommt tagsüber vorbei, ich stehe vor meinem Haus am Dorfplatz. Und bitte … meine Enkelin hat Fieber. Wer Antibiotika hat, wird belohnt.` },
       { day: 1, hour: 19, title: 'Lage auf der Insel', text: 'Die Fähre nach Kaltenmost verkehrt nicht mehr. Die Brücke zum Festland ist gesperrt. Militärische Hilfe ist angefordert. Hören Sie weiter auf dieser Frequenz.' },
       { day: 2, hour: 9, title: 'EVAKUIERUNG', tag: 'rescue', text: `Ein Schiff der Marine kommt am Tag ${D} zwischen 6 und 10 Uhr morgens zum Strand bei ${town}. Ein Schlauchboot holt Überlebende ab. Der Treffpunkt ist auf Ihrer Karte markiert.` },
+      { day: 2, hour: 15, title: 'Militärposten', tag: 'outpost', text: `Achtung: Der Militärposten bei ${this.g.world.outpost?.near ?? 'der Insel'} wurde überrannt. Die Soldaten sind … nicht mehr sie selbst. Dort lagern Waffen und Munition. Wer hingeht, tut es auf eigene Gefahr.` },
       { day: 2, hour: 21, title: 'Hinweis', text: 'Die Toten reagieren auf Lärm. Schüsse, zerbrechendes Glas und Hämmern locken sie an. Im Dunkeln sehen sie schlecht – aber sie hören Sie.' },
       { day: 3, hour: 10, title: 'Versorgungsflug', tag: 'drop', text: 'Ein Flugzeug wirft heute Mittag Versorgungskisten über der Insel ab. Achten Sie auf roten Rauch.' },
       { day: 3, hour: 18, title: 'Warnung', text: 'Große Gruppen der Toten ziehen nachts umher. Sichern Sie Ihr Versteck vor Einbruch der Dunkelheit.' },
@@ -127,6 +128,8 @@ export class Story {
     if (known('rescue') && !known('heli')) out.push({ x: this.rescue.x, y: this.rescue.y, label: 'Rettung', color: '#3a9aff' });
     if (known('heli') && !known('last')) out.push({ x: this.heli.x, y: this.heli.y, label: 'Hubschrauber', color: '#3a9aff' });
     for (const d of this.drops) out.push({ x: d.x, y: d.y, label: 'Abwurf', color: '#ff5a3a' });
+    const op = this.g.world.outpost;
+    if (op && known('outpost')) out.push({ x: op.x, y: op.y, label: 'Militärposten', color: '#c8a040' });
     if (known('trader')) out.push({ x: this.g.trader.x, y: this.g.trader.y, label: 'Mirek (Händler)', color: '#4ad07a' });
     return out;
   }
