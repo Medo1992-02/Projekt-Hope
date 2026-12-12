@@ -32,7 +32,7 @@ export interface Stats {
   kills: number; decaps: number; shots: number; hits: number; meleeKills: number; gunKills: number; fireKills: number;
   searched: number; looted: number; barricades: number; doorsForced: number; pushed: number; crafted: number;
   thrown: number; bandaged: number; ate: number; drank: number; climbed: number; distance: number; slept: number;
-  bitten: number; radio: number; drops: number; notes?: number; dog?: number; roadkill?: number; hunted?: number; harvested?: number; quest?: number; boat?: number;
+  bitten: number; radio: number; drops: number; notes?: number; dog?: number; roadkill?: number; hunted?: number; harvested?: number; quest?: number; boat?: number; people?: number;
 }
 export const EMPTY_STATS: Stats = {
   kills: 0, decaps: 0, shots: 0, hits: 0, meleeKills: 0, gunKills: 0, fireKills: 0,

@@ -91,6 +91,7 @@ export class UI {
     game.onRadio = () => this.openRadio();
     game.onNote = (n) => this.openNote(n);
     game.onTrade = () => this.openTrade();
+    game.onTalk = (id) => this.openTalk(id);
     game.onNewDay = (d) => this.dayCard(d);
     setTimeout(() => this.dayCard(game.day), 400);
     game.onInvChange = () => this.refreshPanels();
@@ -204,6 +205,36 @@ export class UI {
     }
     $('#panel').className = 'panel wide';
     this.showPanel('Mirek – Tauschhandel', body);
+  }
+
+  /** a stranger who is still alive: a word, a tip, maybe a swap */
+  openTalk(id: number, said?: string) {
+    const g = this.game, sv = g.survivors.list.find((s) => s.id === id);
+    if (!sv || sv.dead) return;
+    this.panel = 'pause';
+    this.input.releaseAll();
+    const body = el('div', 'trade');
+    body.append(el('p', 'trade-intro', said ?? `${sv.name}: „${g.survivors.line(sv)}“`));
+    const o = sv.offer;
+    if (o) {
+      const row = el('div', 'trade-row' + (o.left <= 0 ? ' gone' : ''));
+      const side = (list: [string, number][], cls: string) => list.map(([iid, n]) => `<span class="${cls} ${cls === 'give' ? (g.hasItem(iid, n) ? 'have' : 'miss') : ''}" title="${ITEMS[iid].name}">${icon(iid)}${n > 1 ? `×${n}` : ''}</span>`).join('');
+      row.innerHTML = `<span class="tr-side">${side(o.give, 'give')}</span><span class="arrow">→</span><span class="tr-side">${side(o.get, 'get')}</span><span class="left">${o.left > 0 ? 'einmal' : 'getauscht'}</span>`;
+      const b = el('button', 'btn small' + (g.survivors.canTrade(o) ? ' primary' : ''), 'Tauschen') as HTMLButtonElement;
+      b.disabled = !g.survivors.canTrade(o);
+      b.onclick = () => { g.survivors.trade(sv); this.openTalk(id); };
+      row.append(b);
+      body.append(row);
+    }
+    const acts = el('div', 'talk-acts');
+    const ask = el('button', 'btn small', 'Nach Orten fragen');
+    ask.onclick = () => this.openTalk(id, g.survivors.rumor(sv));
+    const bye = el('button', 'btn small', 'Tschüss');
+    bye.onclick = () => this.closePanel();
+    acts.append(ask, bye);
+    body.append(acts);
+    $('#panel').className = 'panel wide';
+    this.showPanel(`${sv.name} – Überlebende${['Ewa', 'Katrin', 'Lena', 'Greta', 'Anja', 'Zofia', 'Marta'].includes(sv.name) ? '' : 'r'}`, body);
   }
 
   private radioOpen = false;
@@ -603,6 +634,25 @@ export class UI {
       g.fillRect(x - tw / 2 - 4 * dpr, y - 26 * dpr, tw + 8 * dpr, 16 * dpr);
       g.fillStyle = '#fff';
       g.fillText(m.label, x, y - 14 * dpr);
+    }
+    w.pois.forEach((q, k) => {
+      if (!this.game.knownPois.has(k)) return;
+      const x = q.x * s, y = q.y * s;
+      g.fillStyle = q.kind === 'lazarett' ? '#e8e4d8' : q.kind === 'heli' ? '#6a7a4a' : '#8a5a2a';
+      g.strokeStyle = q.kind === 'lazarett' ? '#c0201a' : '#111'; g.lineWidth = 2 * dpr;
+      g.beginPath(); g.rect(x - 5 * dpr, y - 5 * dpr, 10 * dpr, 10 * dpr); g.fill(); g.stroke();
+      if (q.kind === 'lazarett') { g.fillStyle = '#c0201a'; g.fillRect(x - 1 * dpr, y - 4 * dpr, 2 * dpr, 8 * dpr); g.fillRect(x - 4 * dpr, y - 1 * dpr, 8 * dpr, 2 * dpr); }
+      const label = q.kind === 'jagd' ? 'Hochsitz' : q.name;
+      g.fillStyle = 'rgba(0,0,0,0.55)';
+      const tw = g.measureText(label).width;
+      g.fillRect(x - tw / 2 - 4 * dpr, y + 8 * dpr, tw + 8 * dpr, 16 * dpr);
+      g.fillStyle = '#f0ead8';
+      g.fillText(label, x, y + 20 * dpr);
+    });
+    for (const sv of this.game.survivors.list) {
+      if (sv.dead || Math.hypot(sv.x - this.game.player.x, sv.y - this.game.player.y) > 30) continue;
+      g.fillStyle = sv.hostile ? '#ff3030' : '#40c0ff';
+      g.beginPath(); g.arc(sv.x * s, sv.y * s, 4 * dpr, 0, Math.PI * 2); g.fill();
     }
     if (w.sleigh) {
       const x = w.sleigh.x * s, y = w.sleigh.y * s;

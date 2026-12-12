@@ -259,7 +259,7 @@ export class Renderer3D {
       };
       for (const name of PART_NAMES) {
         const count = PART_COUNT[name] ?? 1;
-        const m = new THREE.InstancedMesh(geo[name], matFor[name], (rig === 'p' ? 2 : MAX_PEOPLE) * count);
+        const m = new THREE.InstancedMesh(geo[name], matFor[name], (rig === 'p' ? 10 : MAX_PEOPLE) * count);
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         m.setColorAt(0, new THREE.Color(1, 1, 1));
         m.count = 0;
@@ -993,11 +993,48 @@ export class Renderer3D {
         break;
       }
       case O.TENT: {
-        // an olive army tent
+        // an olive army tent, or a white one with a red cross at the field hospital
         blob(1.4);
-        b.add(new THREE.CylinderGeometry(0.95, 0.95, 1.9, 3, 1).rotateZ(Math.PI / 2).rotateX(Math.PI / 2).rotateY(Math.PI / 2).scale(1, 0.85, 1).translate(cx, 0.48, cz), col('#5a6440', 0.05, x));
+        const med = w.pois.some((q) => q.kind === 'lazarett' && Math.hypot(q.x - cx, q.y - cz) < 7);
+        b.add(new THREE.CylinderGeometry(0.95, 0.95, 1.9, 3, 1).rotateZ(Math.PI / 2).rotateX(Math.PI / 2).rotateY(Math.PI / 2).scale(1, 0.85, 1).translate(cx, 0.48, cz), col(med ? '#d8d4c8' : '#5a6440', 0.05, x));
+        if (med) {
+          // a red cross on the flap
+          b.box(cx - 0.12, 0.25, cz + 0.93, cx + 0.12, 0.33, cz + 0.95, '#c0201a');
+          b.box(cx - 0.04, 0.17, cz + 0.93, cx + 0.04, 0.41, cz + 0.95, '#c0201a');
+        }
         b.box(cx - 0.05, 0, cz - 0.98, cx + 0.05, 1.3, cz - 0.9, '#3a3a2a');
         b.box(cx - 0.3, 0.02, cz + 0.88, cx + 0.3, 0.75, cz + 0.92, '#2a2e1e');
+        break;
+      }
+      case O.HELIWRECK: {
+        // an army helicopter on its side, tail broken off, burning
+        blob(2.6);
+        const rot = h * Math.PI * 2;
+        const put = (g: THREE.BufferGeometry, c: string) => b.add(g.rotateX(0.5).rotateY(rot).translate(cx, 0, cz), col(c, 0.05, x));
+        put(new THREE.SphereGeometry(0.8, 10, 8).scale(1.6, 0.85, 0.9).translate(0, 0.72, 0), '#4a5236');
+        put(new THREE.BoxGeometry(0.9, 0.5, 0.95).translate(0.95, 0.75, 0), '#2a3a4a');
+        put(new THREE.BoxGeometry(1.8, 0.22, 0.22).translate(-1.9, 0.85, 0), '#454c32');
+        put(new THREE.BoxGeometry(0.1, 0.7, 0.4).translate(-2.7, 1.05, 0), '#454c32');
+        put(new THREE.BoxGeometry(3.6, 0.05, 0.18).rotateY(0.7).translate(0, 1.42, 0), '#2a2a2a');
+        for (const z of [-0.6, 0.6]) put(new THREE.BoxGeometry(1.8, 0.06, 0.08).translate(0.1, 0.06, z), '#2a2a2a');
+        // a rotor blade lying in the grass
+        b.add(new THREE.BoxGeometry(2.4, 0.04, 0.2).rotateY(rot + 1.2).translate(cx + Math.cos(rot + 2) * 2.4, 0.03, cz + Math.sin(rot + 2) * 2.4), col('#2a2a2a'));
+        b.add(new THREE.CylinderGeometry(1.4, 1.6, 0.04, 12).translate(cx, 0.02, cz), col('#1a1612'));
+        fires.push({ x: cx, y: cz, flame: true });
+        break;
+      }
+      case O.HOCHSITZ: {
+        // a wooden hunting stand on four legs, a ladder and a box for the hunter
+        blob(1.0);
+        for (const [dx, dz] of [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) b.box(cx + dx - 0.05, 0, cz + dz - 0.05, cx + dx + 0.05, 2.3, cz + dz + 0.05, col('#6a4a2a', 0.08, x));
+        b.box(cx - 0.5, 2.2, cz - 0.5, cx + 0.5, 2.28, cz + 0.5, '#7a5a34');
+        b.box(cx - 0.5, 2.28, cz - 0.5, cx + 0.5, 2.75, cz - 0.44, '#6a4a2a');
+        b.box(cx - 0.5, 2.28, cz + 0.44, cx + 0.5, 2.75, cz + 0.5, '#6a4a2a');
+        b.box(cx - 0.5, 2.28, cz - 0.5, cx - 0.44, 2.75, cz + 0.5, '#6a4a2a');
+        b.box(cx - 0.58, 3.1, cz - 0.58, cx + 0.58, 3.18, cz + 0.58, '#4a3a2a');
+        for (const dz of [-0.45, 0.45]) b.box(cx - 0.45, 2.75, cz + dz - 0.03, cx - 0.4, 3.1, cz + dz + 0.03, '#6a4a2a');
+        for (const dz of [-0.2, 0.2]) b.add(new THREE.BoxGeometry(0.05, 2.6, 0.05).rotateZ(-0.3).translate(cx + 0.82, 1.15, cz + dz), col('#7a5a34'));
+        for (let k = 0; k < 6; k++) b.box(cx + 0.5 + k * 0.1, 0.25 + k * 0.38, cz - 0.2, cx + 0.56 + k * 0.1, 0.29 + k * 0.38, cz + 0.2, '#8a6a40');
         break;
       }
       case O.MILCRATE: {
@@ -2069,6 +2106,19 @@ export class Renderer3D {
         phase: 0, moving: false, zombie: false, weapon: true, swing: 0,
       });
       blobAt(tr.x, tr.y, 0.8);
+    }
+    // other survivors, alive or dead
+    for (const sv of game.survivors.list) {
+      if (Math.abs(sv.x - p.x) > 30 || Math.abs(sv.y - p.y) > 30) continue;
+      this.person('p', sv.x, sv.y, sv.a, {
+        shirt: sv.look.shirt, pants: sv.look.pants, skin: sv.look.skin, hair: sv.look.hair, hairStyle: sv.look.hairStyle, beard: sv.look.beard,
+        vest: sv.look.vest ? { color: sv.look.vest, plates: 1 } : null,
+        phase: sv.anim, moving: sv.moving && !sv.dead, zombie: false, weapon: true, hit: sv.hitT > 0 ? 0.5 : 0,
+        attack: sv.swing > 0 ? { kind: 'schwung', u: 1 - sv.swing / 0.4 } : undefined,
+        prone: sv.dead ? -Math.min(1, sv.deadT / 0.6) : 0,
+        hurt: sv.hp < 35 && !sv.dead ? 0.6 : 0,
+      });
+      blobAt(sv.x, sv.y, 0.8);
     }
     if (this.showPlayer && !game.driving) {
       const melee = !(wid && ITEMS[wid].kind === 'gun');

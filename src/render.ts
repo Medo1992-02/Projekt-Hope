@@ -366,6 +366,20 @@ export class Renderer {
     if (tr && Math.abs(tr.x - p.x) < 30 && Math.abs(tr.y - p.y) < 30) addAt(tr.x, tr.y, () => this.drawPerson(isoX(tr.x, tr.y), isoY(tr.x, tr.y), tr.a, {
       body: '#5a4a3a', pants: '#3a3a40', skin: '#d8b090', hair: '#3a4a2a', anim: 0, moving: false, zombie: false, weapon: 'flinte',
     }));
+    for (const sv of game.survivors.list) {
+      if (Math.abs(sv.x - p.x) > 30 || Math.abs(sv.y - p.y) > 30) continue;
+      addAt(sv.x, sv.y, () => {
+        if (sv.dead) {
+          ctx.fillStyle = sv.look.shirt;
+          ctx.beginPath(); ctx.ellipse(isoX(sv.x, sv.y), isoY(sv.x, sv.y) - 3, 14, 5, 0.3, 0, Math.PI * 2); ctx.fill();
+          return;
+        }
+        this.drawPerson(isoX(sv.x, sv.y), isoY(sv.x, sv.y), sv.a, {
+          body: sv.look.vest ?? sv.look.shirt, pants: sv.look.pants, skin: sv.look.skin, hair: sv.look.hair, anim: sv.anim, moving: sv.moving, zombie: false, weapon: sv.gun ? 'pistole' : 'axt', hit: sv.hitT,
+        });
+        if (sv.hostile) { ctx.fillStyle = '#ff3030'; ctx.beginPath(); ctx.moveTo(isoX(sv.x, sv.y) - 4, isoY(sv.x, sv.y) - 66); ctx.lineTo(isoX(sv.x, sv.y) + 4, isoY(sv.x, sv.y) - 66); ctx.lineTo(isoX(sv.x, sv.y), isoY(sv.x, sv.y) - 60); ctx.fill(); }
+      });
+    }
     const dg = game.dog;
     if (dg) addAt(dg.x, dg.y, () => {
       const sx = isoX(dg.x, dg.y), sy = isoY(dg.x, dg.y);
@@ -750,7 +764,8 @@ export class Renderer {
           case O.CAR: box(x + 0.1, y + 0.15, x + 0.9, y + 0.85, 1); break;
           case O.SLEIGH: box(x - 0.3, y + 0.1, x + 1.2, y + 0.9, 1.2); break;
           case O.CRATE: box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 1); break;
-          case O.PUMP: case O.TENT: case O.MILCRATE: case O.SANDBAG: box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 1); break;
+          case O.PUMP: case O.TENT: case O.MILCRATE: case O.SANDBAG: case O.HOCHSITZ: box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 1); break;
+          case O.HELIWRECK: box(x - 1, y - 0.3, x + 2, y + 1.3, 1); break;
           case O.WELL: box(x + 0.15, y + 0.15, x + 0.85, y + 0.85, 1.5); break;
           case O.CROSS: blob(cx, cy, 1.7, 0.12, 0); break;
           case O.FLOWERS: if (w.biome[w.idx(x, y)] === B.STEPPE) blob(cx, cy, 1, 0.35, 0); break;
@@ -1507,6 +1522,18 @@ export class Renderer {
       case O.PUMP: this.box(x + 0.25, y + 0.3, x + 0.75, y + 0.7, 0, 30, faces('#c0392b')); break;
       case O.TENT: this.box(x - 0.3, y + 0.05, x + 1.3, y + 0.95, 0, 22, faces('#5a6440')); break;
       case O.MILCRATE: this.box(x + 0.1, y + 0.2, x + 0.9, y + 0.8, 0, 11, faces('#4a5434')); break;
+      case O.HELIWRECK: {
+        this.box(x - 0.9, y + 0.1, x + 1.6, y + 0.9, 0, 26, faces('#4a5236'));
+        this.box(x + 1.1, y + 0.2, x + 1.6, y + 0.8, 10, 24, faces('#2a3a4a'));
+        this.box(x - 2.2, y + 0.4, x - 0.9, y + 0.6, 12, 18, faces('#454c32'));
+        break;
+      }
+      case O.HOCHSITZ: {
+        for (const [dx, dy] of [[0.1, 0.1], [0.8, 0.1], [0.1, 0.8], [0.8, 0.8]]) this.box(x + dx, y + dy, x + dx + 0.1, y + dy + 0.1, 0, 46, faces('#6a4a2a'));
+        this.box(x + 0.05, y + 0.05, x + 0.95, y + 0.95, 46, 60, faces('#7a5a34'));
+        this.box(x, y, x + 1, y + 1, 66, 69, faces('#4a3a2a'));
+        break;
+      }
       case O.SANDBAG: this.box(x + 0.05, y + 0.3, x + 0.95, y + 0.7, 0, 12, faces('#7a7450')); break;
       case O.CRATE: {
         this.box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 0, 14, faces('#5a6a3a'));

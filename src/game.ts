@@ -1,6 +1,7 @@
 import { noteIndex } from './notes';
 import { character, JOBS } from './character';
 import { Trader } from './trader';
+import { Survivors } from './survivors';
 import { Story } from './story';
 import { Recipe } from './crafting';
 import { SkillId, SKILLS, Stats, EMPTY_STATS, levelOf, ACHIEVEMENTS, saveAchievement, SKILL_IDS } from './progress';
@@ -46,6 +47,7 @@ export interface Zombie {
 }
 
 /** what sort of dead it is, fixed by its look so saves keep it */
+export type DayEvent = 'normal' | 'keinehoffnung' | 'nebel' | 'hitze' | 'kaelte' | 'pluenderer' | 'glueck';
 export type ZombieKind = 'normal' | 'sprinter' | 'spucker' | 'aufgedunsen' | 'brennend' | 'feuerwehr' | 'sturm' | 'braut' | 'priester' | 'riese' | 'schreier' | 'duerr' | 'fett' | 'kriecher' | 'polizist' | 'arbeiter' | 'arzt' | 'soldat';
 export function zombieKind(look: number): ZombieKind {
   const k = look % 100;
@@ -177,7 +179,7 @@ export interface Player {
 
 export interface Target {
   i: number; x: number; y: number;
-  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop' | 'trader' | 'pump' | 'boat';
+  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop' | 'trader' | 'pump' | 'boat' | 'survivor';
   label: string;
   barricade?: string; // label of the second action (barricade, break open, push)
   alt?: 'barricade' | 'force' | 'push' | 'drive' | 'close' | 'home' | 'crush';
@@ -293,7 +295,13 @@ export class Game {
   winText = '';
   story!: Story;
   trader!: Trader;
+  survivors!: Survivors;
+  /** places on the map you found or were told about (index into world.pois) */
+  knownPois = new Set<number>();
+  /** what kind of day it is */
+  dayEvent: DayEvent = 'normal';
   onTrade: () => void = () => {};
+  onTalk: (id: number) => void = () => {};
   onNewDay: (day: number) => void = () => {};
   private lastDay = 0;
   private achT = 0;
@@ -349,11 +357,13 @@ export class Game {
     this.explored = new Uint8Array(this.world.W * this.world.H);
     this.spawnHorde();
     this.spawnOutpost();
+    this.spawnPois();
     this.spawnAnimals();
     this.spawnCrows();
     this.spawnDog();
     this.applyJob();
     this.trader = new Trader(this);
+    this.survivors = new Survivors(this);
     this.story = new Story(this);
     // the boat lies on the beach a little way from the rescue point
     {
@@ -1085,7 +1095,7 @@ export class Game {
       this.rising.splice(k, 1);
       const x = r.i % w.W, y = Math.floor(r.i / w.W);
       const c = w.containers.get(r.i);
-      if (c) { for (const it of this.openContainer(r.i)) this.dropAt(x, y, it); w.containers.delete(r.i); }
+      if (c) { const items = [...this.openContainer(r.i)]; w.containers.delete(r.i); for (const it of items) this.dropAt(x, y, it); }
       w.set(r.i, O.NONE);
       this.spawnZombie(x + 0.5, y + 0.5);
       const z = this.zombies[this.zombies.length - 1];
@@ -1335,6 +1345,46 @@ export class Game {
     this.snow = wt === 'schnee' ? 1 : 0;
     this.fog = wt === 'nebel' ? 1 : 0;
     this.clouds = wt === 'klar' ? 0 : 1;
+  }
+
+  /** the dead around the field hospital and the wreck */
+  private spawnPois() {
+    for (const s of this.world.poiSpawns) {
+      if (this.world.solid(Math.floor(s.x), Math.floor(s.y))) continue;
+      this.spawnZombie(s.x, s.y);
+      const z = this.zombies[this.zombies.length - 1];
+      z.look = s.look;
+      const ks = KIND_STATS[zombieKind(z.look)];
+      z.hp = z.maxHp = this.rng.range(70, 130) * ks.hp;
+      z.speed = this.rng.range(0.75, 1.15) * ks.speed * this.diff.speed;
+    }
+  }
+
+  spawnZombieAt(x: number, y: number) { this.spawnZombie(x, y); }
+
+  /** someone else's bullet or blade */
+  npcHitZombie(z: Zombie, dmg: number, a: number) {
+    z.hp -= dmg;
+    z.hitT = 0.15;
+    z.stagger = 0.4;
+    if (settings.gore !== 'aus') this.bloodSpray(z.x, z.y, 30, a, settings.gore === 'extrem' ? 10 : 5, 1);
+    this.onSound(z.hp <= 0 ? 'hit' : 'zombiehit', z.x, z.y);
+    if (z.hp <= 0 && !z.dead) { z.dead = true; z.deadT = 0; z.fallDir = Math.cos(a) > 0 ? 1 : -1; this.addDecal({ x: z.x, y: z.y, r: 0.4, a: 0, kind: 'pool', seed: this.rng.int(0, 1e6) }); }
+  }
+
+  /** a looter's bullet (or club) finds you */
+  shotByLooter(name: string, melee = false) {
+    const p = this.player;
+    if (this.mods.god || this.over) return;
+    const arm = this.armor();
+    if (arm > 0) this.wearDownArmor(this.rng.range(4, 9));
+    this.hurt(this.rng.range(10, 18) * (1 - arm) * this.diff.damage, melee ? `Plünderer ${name}` : `Erschossen von ${name}`);
+    p.hurtT = 0.35;
+    this.shake = Math.max(this.shake, 0.6);
+    this.onSound('hurt', p.x, p.y);
+    this.bloodSpray(p.x, p.y, 30, this.rng.range(0, 6.28), 8, 1);
+    if (this.rng.chance(0.5 * (1 - arm))) { p.bleeding = true; this.wound(false); }
+    this.msg(arm > 0.3 ? 'Treffer! Deine Weste hat das Schlimmste abgefangen.' : melee ? `${name} schlägt zu!` : 'Du wurdest angeschossen!', 'bad');
   }
 
   private spawnOutpost() {
@@ -1747,6 +1797,13 @@ export class Game {
     }
     this.updateSky(dt);
     this.trader.update(dt);
+    this.survivors.update(dt);
+    // places you stumble upon
+    for (let k = 0; k < this.world.pois.length; k++) {
+      if (this.knownPois.has(k)) continue;
+      const q = this.world.pois[k];
+      if (Math.hypot(q.x - this.player.x, q.y - this.player.y) < 14) { this.knownPois.add(k); this.msg(`Entdeckt: ${q.name}`, 'good'); this.onSound('achieve', q.x, q.y); }
+    }
     this.exploreT -= dt;
     if (this.exploreT <= 0) { this.exploreT = 0.4; this.explore(); }
     this.achT += dt;
@@ -1850,6 +1907,7 @@ export class Game {
       hits++;
       if (hits >= (w ? 2 : 1)) break;
     }
+    if (!hits && this.survivors.hitRay(p.x, p.y, p.angle, reach + 0.35, dmg * (1 + this.skill('kampf') * 0.06), 0.95)) hits++;
     if (!hits && this.hitAnimal(p.x, p.y, p.angle, reach, dmg * (1 + this.skill('kampf') * 0.06), 0.95)) hits++;
     this.noise(p.x, p.y, w?.noise ?? 2);
     if (hits && p.weapon && p.weapon.dur !== undefined && !this.rng.chance(this.skill('kampf') * 0.05)) {
@@ -1884,7 +1942,7 @@ export class Game {
         const perp = Math.abs(rx * dy - ry * dx);
         if (perp < 0.38) { best = z; bt = t; }
       }
-      if (!best) this.hitAnimal(p.x, p.y, a, Math.min(wall, 10), dmg, 0.06);
+      if (!best && !this.survivors.hitRay(p.x, p.y, a, Math.min(wall, 10), dmg, 0)) this.hitAnimal(p.x, p.y, a, Math.min(wall, 10), dmg, 0.06);
       if (best) {
         this.hitZombie(best, dmg * this.rng.range(0.85, 1.2) * (1 + this.skill('schiessen') * 0.05), 0.25, id === 'bogen' ? 'bogen' : pellets > 1 && bt < 3 ? 'flinte-nah' : pellets > 1 ? 'flinte' : 'pistole');
         // arrows can often be pulled out again
@@ -2434,7 +2492,7 @@ export class Game {
         let t: Target | null = null;
         const o = w.obj[i];
         const c = w.containers.get(i);
-        if (c && (o === O.CONTAINER || o === O.CAR || o === O.CORPSE || o === O.SLEIGH || o === O.CRATE || o === O.MILCRATE)) {
+        if (c && (o === O.CONTAINER || o === O.CAR || o === O.CORPSE || o === O.SLEIGH || o === O.CRATE || o === O.MILCRATE || o === O.HELIWRECK || o === O.HOCHSITZ)) {
           t = { i, x: tx, y: ty, kind: 'container', label: `${CONTAINER_NAMES[c.type]} durchsuchen` };
           if (o === O.CORPSE && !this.crushed.has(i)) { t.barricade = 'Kopf zertrümmern'; t.alt = 'crush'; }
           if (o === O.CAR && this.carRuns(tx, ty)) { t.label = 'Auto durchsuchen'; t.barricade = 'Einsteigen'; t.alt = 'drive'; }
@@ -2477,6 +2535,9 @@ export class Game {
       const bx = Math.floor(this.boat.x), by = Math.floor(this.boat.y);
       best = { i: w.idx(bx, by), x: bx, y: by, kind: 'boat', label: 'Fischerboot reparieren' };
     }
+    // someone alive to talk to
+    const sv = this.survivors.near(1.8);
+    if (sv) return { i: w.idx(Math.floor(sv.x), Math.floor(sv.y)), x: Math.floor(sv.x), y: Math.floor(sv.y), kind: 'survivor', label: `Mit ${sv.name} reden` };
     // the trader
     if (this.trader.near(1.8)) {
       const tx = Math.floor(this.trader.x), ty = Math.floor(this.trader.y);
@@ -2616,6 +2677,11 @@ export class Game {
       case 'trader':
         this.onTrade();
         return null;
+      case 'survivor': {
+        const sv = this.survivors.near(2.2);
+        if (sv) this.onTalk(sv.id);
+        return null;
+      }
       case 'crop': {
         const k = this.crops.findIndex((c) => c.x === t.x && c.y === t.y);
         if (k < 0) return null;
@@ -3166,6 +3232,9 @@ export class Game {
       boatSeen: this.boat.seen,
       burned: [...this.burned],
       crushed: [...this.crushed],
+      survivors: this.survivors.save(),
+      knownPois: [...this.knownPois],
+      dayEvent: this.dayEvent,
       fuel: [...this.fuel.keys()],
       explored: packBits(this.explored),
       driving: this.driving ? this.vehicles.indexOf(this.driving) : -1,
@@ -3236,6 +3305,9 @@ export class Game {
     g.boat.seen = !!data.boatSeen;
     for (const b of data.burned ?? []) { g.burned.add(b); if (w.buildings[b]) w.buildings[b].ruined = true; }
     for (const c of data.crushed ?? []) g.crushed.add(c);
+    if (data.survivors) g.survivors.load(data.survivors);
+    for (const k of data.knownPois ?? []) g.knownPois.add(k);
+    if (data.dayEvent) g.dayEvent = data.dayEvent;
     for (const f of data.fuel ?? []) g.fuel.set(f, 1);
     if (data.explored) unpackBits(data.explored, g.explored);
     if (data.driving >= 0) g.driving = g.vehicles[data.driving] ?? null;
