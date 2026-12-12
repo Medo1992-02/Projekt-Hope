@@ -690,3 +690,21 @@ body.touch-ui #toasts { width: auto; max-width: calc(100vw - 2 * 200px - var(--s
 .day-card small { display: block; margin-top: 6px; font: italic 16px Georgia, serif; color: rgba(240, 230, 208, 0.8); text-shadow: 0 2px 10px #000; letter-spacing: 2px; }
 .day-card.out { opacity: 0; }
 @keyframes day-in { from { opacity: 0; letter-spacing: 30px; } to { opacity: 1; } }
+
+/* ---------- very flat windows (iPad with browser bars, embedded viewers) ---------- */
+@media (max-height: 340px) {
+  .tbtns-top { top: calc(6px + var(--safe-t)); right: calc(232px + var(--safe-r)); }
+  .objective { display: none !important; }
+  .tb.mid { width: 42px; height: 42px; font-size: 16px; }
+  .tb.mid small { display: none; }
+  .tb.big { width: 60px; height: 60px; }
+  #b-run { bottom: calc(76px + var(--safe-b)); right: calc(14px + var(--safe-r)); }
+  #b-action { right: calc(78px + var(--safe-r)); }
+  #b-barricade { right: calc(126px + var(--safe-r)); }
+  #b-reload { right: calc(126px + var(--safe-r)); bottom: calc(58px + var(--safe-b)); }
+  .status { transform: scale(0.85); transform-origin: top left; }
+  #moodles { max-height: 64px; overflow: hidden; }
+}
+@media (max-height: 340px) {
+  #toasts { top: calc(44px + var(--safe-t)) !important; }
+}
