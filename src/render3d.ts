@@ -39,7 +39,7 @@ function attackPose(kind: SwingKind, u: number): number[] {
   return mix(hit, idle, ease((u - 0.55) / 0.45));
 }
 
-const PART_COUNT: Partial<Record<string, number>> = { sleeve: 2, upper: 2, fore: 2, hand: 2, thigh: 2, shin: 2, foot: 2, wound: 10, band: 6, pack: 3 };
+const PART_COUNT: Partial<Record<string, number>> = { sleeve: 2, upper: 2, fore: 2, hand: 2, thigh: 2, shin: 2, foot: 2, wound: 10, band: 6, pack: 9 };
 type PartName = typeof PART_NAMES[number];
 interface Fire { x: number; y: number; flame: boolean }
 
@@ -313,6 +313,7 @@ export class Renderer3D {
     this.buildRescueModels();
     for (const d of game.decals) this.addDecal(d);
     game.onDecal = (d) => this.addDecal(d);
+    game.onBuildingBurned = (bid) => { const b = game.world.buildings[bid]; this.rebuildChunkAt(b.x, b.y); this.rebuildChunkAt(b.x + b.w - 1, b.y + b.h - 1); };
 
     this.weapon = new THREE.Mesh(new THREE.BufferGeometry(), this.mat.prop);
     this.weapon.visible = false;
@@ -1516,6 +1517,17 @@ export class Renderer3D {
       all.unshift({ x: fz.x, y: fz.y, d: 0, flame: true });
     }
     for (const z of this.visible) if (!z.dead && z.burn && z.burn > 0) live.push({ x: z.x, y: z.y, h: 0.9, s: 0.9 });
+    // flames licking out of the roof of a burning house
+    for (const [bid, bf] of this.game.buildingFires) {
+      const b = this.game.world.buildings[bid];
+      const k = Math.min(1, bf.t / 20) * (bf.t > bf.dur - 8 ? Math.max(0.3, (bf.dur - bf.t) / 8) : 1);
+      const n = 2 + Math.floor(Math.min(1, bf.t / 30) * 5);
+      for (let m = 0; m < n; m++) {
+        const fx = b.x + 0.8 + ((m * 37 + bid) % 10) / 10 * (b.w - 1.6), fy = b.y + 0.8 + ((m * 53 + bid * 7) % 10) / 10 * (b.h - 1.6);
+        live.push({ x: fx, y: fy, h: 2.6 + (m % 3) * 0.3, s: 1.3 * k });
+      }
+      all.unshift({ x: b.x + b.w / 2, y: b.y + b.h / 2, d: 0, flame: true });
+    }
     for (const c of this.game.campfires) {
       const k = Math.min(1, (c.dur - c.t) / 20);
       live.push({ x: c.x, y: c.y, h: 0.3, s: 0.6 * k }, { x: c.x + 0.08, y: c.y - 0.06, h: 0.25, s: 0.45 * k });
@@ -1718,7 +1730,7 @@ export class Renderer3D {
     headless?: boolean; oneArm?: boolean; hit?: number; lunge?: number; fall?: number; fallDir?: number;
     weapon?: boolean; swing?: number; recoil?: boolean;
     hurt?: number; wounds?: { part: number; bandaged: boolean }[];
-    hairStyle?: string; beard?: string; bag?: string | null; build?: [number, number, number]; crawl?: boolean;
+    hairStyle?: string; beard?: string; bag?: string | null; vest?: { color: string; plates: number } | null; build?: [number, number, number]; crawl?: boolean;
     attack?: { kind: SwingKind; u: number }; prone?: number; kneel?: number; climb?: number; eat?: boolean;
   }) {
     const flash = o.hit ?? 0;
@@ -1784,6 +1796,14 @@ export class Renderer3D {
       this.putAt(rig, 'pack', this.mA, 0.02, 0.32, 0.02, 0.32, 0.03, 0.34, '#1a2a4a');
     } else if (o.bag === 'plastiktuete') {
       this.putAt(rig, 'pack', this.mA, 0.02, 0.02, 0.22, 0.14, 0.18, 0.07, '#e8e8e0');
+    }
+    // a vest over the shirt, plates front and back
+    if (o.vest) {
+      this.putAt(rig, 'pack', this.mA, 0.01, 0.28, 0, 0.25, 0.3, 0.36, o.vest.color);
+      if (o.vest.plates > 0) this.putAt(rig, 'pack', this.mA, 0.13, 0.3, 0, 0.03, 0.22, 0.26, '#2e3226');
+      if (o.vest.plates > 1) this.putAt(rig, 'pack', this.mA, -0.12, 0.3, 0, 0.03, 0.22, 0.26, '#2e3226');
+      this.putAt(rig, 'pack', this.mA, 0.14, 0.17, 0.08, 0.04, 0.08, 0.07, '#24281e');
+      this.putAt(rig, 'pack', this.mA, 0.14, 0.17, -0.08, 0.04, 0.08, 0.07, '#24281e');
     }
     if (o.headless) {
       this.joint(this.mA, this.mTorso, 0.01, 0.58, 0, 0);
@@ -1869,6 +1889,14 @@ export class Renderer3D {
     else if (kind === 'riese') { o.build = [1.55, 1.45, 1.6]; o.shirt = '#3a2a22'; o.pants = '#2a2a2e'; o.hair = 'bald'; }
     else if (kind === 'schreier') { o.build = [0.82, 1.04, 0.8]; o.shirt = '#d8d2c4'; o.pants = '#cfc8b8'; o.hair = '#b8b4ac'; o.hairStyle = 'lang'; }
     else if (kind === 'kriecher') o.crawl = true;
+    else if (kind === 'sprinter') { o.build = [0.86, 1.03, 0.84]; o.shirt = ['#2a6ab0', '#c03030', '#e0e0e0'][look % 3]; o.pants = '#2a2a30'; }
+    else if (kind === 'spucker') { o.skin = '#a8b072'; o.shirt = '#6a6a5a'; o.build = [0.95, 1, 0.95]; }
+    else if (kind === 'aufgedunsen') { o.build = [1.55, 0.95, 1.6]; o.skin = '#9e92a0'; o.shirt = '#bcb4a0'; o.hair = 'bald'; }
+    else if (kind === 'brennend') { o.skin = '#3a2a20'; o.shirt = '#1c1612'; o.pants = '#1c1612'; o.hair = 'bald'; }
+    else if (kind === 'feuerwehr') { o.shirt = '#b89a4a'; o.pants = '#a88a40'; o.hair = '#c02020'; o.hairStyle = 'muetze'; o.build = [1.12, 1.02, 1.12]; }
+    else if (kind === 'sturm') { o.shirt = '#1a1c20'; o.pants = '#22252a'; o.hair = '#0e1012'; o.hairStyle = 'muetze'; o.build = [1.16, 1.03, 1.16]; }
+    else if (kind === 'braut') { o.shirt = '#ece6da'; o.pants = '#e4ddd0'; o.hair = '#4a3020'; o.hairStyle = 'lang'; o.build = [0.86, 0.98, 0.86]; }
+    else if (kind === 'priester') { o.shirt = '#151515'; o.pants = '#151515'; o.hair = '#8a8a8a'; }
     else if (kind === 'polizist') { o.shirt = '#2c3c5c'; o.pants = '#1e2430'; o.hair = '#1a2236'; o.hairStyle = 'muetze'; }
     else if (kind === 'arbeiter') { o.shirt = '#e0761a'; o.pants = '#3a3e44'; if (look % 2) { o.hair = '#e8c020'; o.hairStyle = 'muetze'; } }
     else if (kind === 'arzt') { o.shirt = '#e6e6e0'; o.pants = '#8aa6ae'; }
@@ -1996,6 +2024,13 @@ export class Renderer3D {
         this.things.setColorAt(tn++, this.c3.set('#4a2e18'));
       }
     }
+    for (const sp of game.spits) {
+      if (tn >= 30) break;
+      const f = Math.min(1, sp.t / sp.dur);
+      this.m4.makeScale(0.14, 0.14, 0.14).setPosition(sp.x, 1.3 + Math.sin(f * Math.PI) * 0.7 - f * 1.2, sp.y);
+      this.things.setMatrixAt(tn, this.m4);
+      this.things.setColorAt(tn++, this.c3.set('#9ac21a'));
+    }
     for (const f of game.fuses) {
       if (tn >= 30) break;
       this.m4.makeScale(0.16, 0.16, 0.16).setPosition(f.x, 0.08, f.y);
@@ -2048,9 +2083,11 @@ export class Renderer3D {
       }
       this.person('p', p.x, p.y, p.angle, {
         attack, prone, kneel, fall, fallDir: game.deathDir, climb: game.climb ? Math.min(1, game.climb.t / game.climb.dur) : undefined,
-        shirt: this.bloodied(character.shirt, p.hp), pants: this.bloodied(character.pants, p.hp + 25), skin: character.skin,
+        shirt: this.bloodied(p.worn?.jacke ? ITEMS[p.worn.jacke.id].color ?? character.shirt : character.shirt, p.hp), pants: this.bloodied(p.worn?.hose ? ITEMS[p.worn.hose.id].color ?? character.pants : character.pants, p.hp + 25), skin: character.skin,
         hair: character.hair === 'glatze' ? 'bald' : character.hairColor, hairStyle: character.hair,
         beard: character.beard === 'vollbart' ? character.hairColor : undefined, bag: p.bag ? p.bag.id : null,
+        vest: p.worn?.weste ? { color: ITEMS[p.worn.weste.id].color ?? '#333', plates: p.worn.weste.plates?.length ?? 0 } : null,
+        ...(p.worn?.kopf ? { hair: ITEMS[p.worn.kopf.id].color ?? '#222', hairStyle: 'muetze' } : {}),
         phase: p.anim * 2.2, moving: p.moving, zombie: false,
         hit: p.hurtT > 0.2 ? 0.5 : 0, weapon: !!wid, swing, recoil: p.muzzle > 0,
         hurt: p.hp < 40 ? (40 - p.hp) / 40 : 0, wounds: p.wounds,
@@ -2105,13 +2142,13 @@ export class Renderer3D {
   // ------------------------------------------------------------------ blood
 
   private addDecal(d: { x: number; y: number; r: number; a: number; kind: string; seed: number }) {
-    if (d.kind !== 'shell' && d.kind !== 'scorch' && settings.gore === 'aus') return;
+    if (d.kind !== 'shell' && d.kind !== 'scorch' && d.kind !== 'fuel' && d.kind !== 'acid' && settings.gore === 'aus') return;
     const i = this.decalNext;
     this.decalNext = (this.decalNext + 1) % this.decals.instanceMatrix.count;
     const s = d.kind === 'shell' ? 0.08 : d.kind === 'drip' ? Math.max(0.12, d.r * 2.5) : d.r * 3.2;
     this.m4.makeRotationY(d.a + d.seed).scale(new THREE.Vector3(s, 1, s)).setPosition(d.x, 0.015 + (i % 7) * 0.0006, d.y);
     this.decals.setMatrixAt(i, this.m4);
-    this.decals.setColorAt(i, this.c3.set(d.kind === 'shell' ? '#c9a227' : d.kind === 'scorch' ? '#14110e' : d.seed % 2 ? '#5a0505' : '#760a0a'));
+    this.decals.setColorAt(i, this.c3.set(d.kind === 'shell' ? '#c9a227' : d.kind === 'scorch' ? '#14110e' : d.kind === 'fuel' ? '#3a3630' : d.kind === 'acid' ? '#6a8a1a' : d.seed % 2 ? '#5a0505' : '#760a0a'));
     this.decals.count = Math.max(this.decals.count, i + 1);
     this.decals.instanceMatrix.needsUpdate = true;
     if (this.decals.instanceColor) this.decals.instanceColor.needsUpdate = true;

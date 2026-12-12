@@ -1,6 +1,8 @@
 // Item definitions and loot tables.
 
-export type ItemKind = 'food' | 'drink' | 'med' | 'melee' | 'gun' | 'ammo' | 'tool' | 'material' | 'bag' | 'light' | 'throw';
+export type ItemKind = 'food' | 'drink' | 'med' | 'melee' | 'gun' | 'ammo' | 'tool' | 'material' | 'bag' | 'light' | 'throw' | 'wear';
+export type WearSlot = 'kopf' | 'weste' | 'jacke' | 'hose';
+export const SLOT_NAMES: Record<WearSlot, string> = { kopf: 'Kopf', weste: 'Weste', jacke: 'Jacke', hose: 'Hose' };
 
 export interface ItemDef {
   id: string;
@@ -23,6 +25,10 @@ export interface ItemDef {
   noise?: number; // tiles
   pellets?: number;
   capacity?: number; // bag bonus
+  slot?: WearSlot; // clothing and armour
+  armor?: number; // 0..1 share of damage stopped
+  plates?: number; // plate slots of a carrier
+  color?: string; // how it looks on you
   desc?: string;
 }
 
@@ -77,10 +83,21 @@ export const ITEMS: Record<string, ItemDef> = {
   kartoffel: { id: 'kartoffel', name: 'Kartoffeln', icon: '🥔', kind: 'food', weight: 0.3, hunger: 10, desc: 'Gebraten viel nahrhafter' },
   bratkartoffeln: { id: 'bratkartoffeln', name: 'Bratkartoffeln', icon: '🍟', kind: 'food', weight: 0.3, hunger: 32 },
   lagerfeuer: { id: 'lagerfeuer', name: 'Lagerfeuer-Set', icon: '🔥', kind: 'tool', weight: 1.5, desc: 'Benutzen: ein Lagerfeuer anzünden – zum Braten und Wärmen' },
+  motorradhelm: { id: 'motorradhelm', name: 'Motorradhelm', icon: '⛑', kind: 'wear', slot: 'kopf', weight: 1.2, armor: 0.18, durability: 60, color: '#1a1a1e', desc: 'Schützt den Kopf vor Bissen' },
+  bauhelm: { id: 'bauhelm', name: 'Bauhelm', icon: '⛑', kind: 'wear', slot: 'kopf', weight: 0.5, armor: 0.1, durability: 40, color: '#e8c020' },
+  militaerhelm: { id: 'militaerhelm', name: 'Gefechtshelm', icon: '⛑', kind: 'wear', slot: 'kopf', weight: 1.4, armor: 0.25, durability: 100, color: '#4a5034' },
+  lederjacke: { id: 'lederjacke', name: 'Lederjacke', icon: '🧥', kind: 'wear', slot: 'jacke', weight: 1.6, armor: 0.14, capacity: 3, durability: 90, color: '#2a1e18', desc: 'Zähne kommen schwer durch Leder · +3 kg Taschen' },
+  armeejacke: { id: 'armeejacke', name: 'Feldjacke', icon: '🧥', kind: 'wear', slot: 'jacke', weight: 1.2, armor: 0.07, capacity: 5, durability: 70, color: '#5a6040', desc: 'Viele Taschen · +5 kg' },
+  regenjacke: { id: 'regenjacke', name: 'Regenjacke', icon: '🧥', kind: 'wear', slot: 'jacke', weight: 0.5, capacity: 2, color: '#c8402a', desc: '+2 kg Taschen' },
+  cargohose: { id: 'cargohose', name: 'Cargohose', icon: '👖', kind: 'wear', slot: 'hose', weight: 0.8, armor: 0.03, capacity: 4, durability: 80, color: '#5a5a40', desc: 'Große Seitentaschen · +4 kg' },
+  schutzweste: { id: 'schutzweste', name: 'Polizei-Schutzweste', icon: '🦺', kind: 'wear', slot: 'weste', weight: 3, armor: 0.28, capacity: 1, durability: 90, color: '#1e2838', desc: 'Stoppt Bisse und Schläge am Körper' },
+  plattentraeger: { id: 'plattentraeger', name: 'Plattenträger', icon: '🦺', kind: 'wear', slot: 'weste', weight: 1.8, armor: 0.05, capacity: 4, plates: 2, durability: 120, color: '#3a3e30', desc: 'Platz für 2 Panzerplatten · +4 kg Magazintaschen' },
+  panzerplatte: { id: 'panzerplatte', name: 'Panzerplatte', icon: '▰', kind: 'material', weight: 2.5, durability: 100, desc: 'In einen Plattenträger einsetzen: viel mehr Schutz' },
+  feuerzeug: { id: 'feuerzeug', name: 'Feuerzeug', icon: '🔥', kind: 'tool', weight: 0.05, desc: 'Zündet Benzin, Möbel und Türen an – Häuser brennen nieder' },
   klebeband: { id: 'klebeband', name: 'Klebeband', icon: '🩹', kind: 'tool', weight: 0.2, desc: 'Repariert die ausgerüstete Nahkampfwaffe' },
   motorteile: { id: 'motorteile', name: 'Motorteile', icon: '⚙️', kind: 'material', weight: 2, stack: true, desc: 'Für den Bootsmotor am Strand' },
   notiz: { id: 'notiz', name: 'Notiz', icon: '📝', kind: 'tool', weight: 0.01, desc: 'Ein handgeschriebener Zettel' },
-  benzin: { id: 'benzin', name: 'Benzinkanister', icon: '⛽', kind: 'tool', weight: 2.5, desc: 'Füllt ein Auto halb auf' },
+  benzin: { id: 'benzin', name: 'Benzinkanister', icon: '⛽', kind: 'tool', weight: 2.5, desc: 'Tankt ein Auto – oder ausschütten und anzünden' },
   funkgeraet: { id: 'funkgeraet', name: 'Kurbelradio', icon: '📻', kind: 'tool', weight: 0.6, desc: 'Empfängt den Notfunk' },
   lebkuchen: { id: 'lebkuchen', name: 'Lebkuchen', icon: '🍪', kind: 'food', weight: 0.1, hunger: 18 },
   gluehwein: { id: 'gluehwein', name: 'Glühwein', icon: '🍷', kind: 'drink', weight: 0.7, thirst: 22, hunger: 4 },
@@ -94,6 +111,7 @@ export interface Item {
   dur?: number; // weapons
   note?: number; // which note
   loaded?: number; // guns
+  plates?: number[]; // armour plates in a carrier, their durability
 }
 
 export function makeItem(id: string, qty = 1): Item {
@@ -148,19 +166,19 @@ type Loot = [id: string, weight: number, min?: number, max?: number];
 const LOOT: Record<ContainerType, { rolls: [number, number]; table: Loot[] }> = {
   kuehlschrank: { rolls: [0, 1], table: [['wurst', 2], ['piroggen', 2], ['apfel', 2], ['saft', 2], ['wasser', 2], ['kwas', 2], ['gurken', 2], ['wodka', 1.5]] },
   schrank: { rolls: [0, 2], table: [['konserve', 2], ['brot', 1], ['chips', 1], ['gurken', 1], ['messer', 2], ['pfanne', 2], ['wasser', 1], ['plastiktuete', 2], ['energieriegel', 1], ['stoff', 1.5, 1, 2], ['wodka', 1], ['saatgut', 1, 1, 3], ['kartoffel', 1, 1, 3]] },
-  kommode: { rolls: [0, 2], table: [['verband', 3, 1, 2], ['schmerzmittel', 2], ['naehzeug', 1.5], ['taschenlampe', 1], ['sporttasche', 1], ['rucksack', 0.6], ['schlaeger', 1], ['naegel', 2, 2, 6], ['schokolade', 0.6], ['mun9', 0.4, 3, 8], ['stoff', 3, 1, 3], ['wecker', 1.2], ['notiz', 1.5], ['klebeband', 0.8]] },
+  kommode: { rolls: [0, 2], table: [['verband', 3, 1, 2], ['schmerzmittel', 2], ['naehzeug', 1.5], ['taschenlampe', 1], ['sporttasche', 1], ['rucksack', 0.6], ['schlaeger', 1], ['naegel', 2, 2, 6], ['schokolade', 0.6], ['mun9', 0.4, 3, 8], ['stoff', 3, 1, 3], ['wecker', 1.2], ['notiz', 1.5], ['klebeband', 0.8], ['feuerzeug', 1.5], ['lederjacke', 0.5], ['regenjacke', 1], ['cargohose', 0.6], ['motorradhelm', 0.3]] },
   regal_essen: { rolls: [0, 2], table: [['konserve', 3], ['brot', 1], ['chips', 2], ['wasser', 3], ['saft', 1], ['kwas', 1], ['schokolade', 1], ['gurken', 1], ['energieriegel', 2], ['plastiktuete', 3], ['saatgut', 1.2, 2, 4]] },
   regal_medizin: { rolls: [1, 3], table: [['verband', 4, 1, 3], ['schmerzmittel', 3, 1, 2], ['antibiotika', 1.5], ['naehzeug', 2], ['erstehilfe', 1], ['wasser', 0.5]] },
   waffenschrank: { rolls: [1, 3], table: [['pistole', 2], ['mun9', 4, 6, 18], ['flinte', 1], ['schrot', 2, 3, 8], ['taschenlampe', 2], ['verband', 1]] },
-  werkbank: { rolls: [1, 3], table: [['hammer', 3], ['naegel', 4, 4, 12], ['bretter', 4, 1, 3], ['brechstange', 1], ['axt', 1], ['machete', 0.6], ['schaufel', 1], ['taschenlampe', 1], ['wecker', 0.6], ['benzin', 2], ['klebeband', 2], ['motorteile', 0.9]] },
+  werkbank: { rolls: [1, 3], table: [['hammer', 3], ['naegel', 4, 4, 12], ['bretter', 4, 1, 3], ['brechstange', 1], ['axt', 1], ['machete', 0.6], ['schaufel', 1], ['taschenlampe', 1], ['wecker', 0.6], ['benzin', 2], ['klebeband', 2], ['motorteile', 0.9], ['bauhelm', 1], ['cargohose', 0.5]] },
   kiste: { rolls: [0, 2], table: [['bretter', 3, 1, 2], ['naegel', 2, 2, 8], ['apfel', 1.5, 1, 2], ['benzin', 0.8], ['saatgut', 2, 2, 4], ['schaufel', 1], ['axt', 1], ['machete', 0.5], ['rucksack', 1], ['wanderrucksack', 0.3], ['kwas', 0.6]] },
-  theke: { rolls: [0, 2], table: [['kwas', 2], ['saft', 1], ['wasser', 1], ['chips', 2], ['wurst', 1], ['plastiktuete', 2], ['mun9', 0.5, 2, 6], ['schlaeger', 0.6], ['wodka', 3], ['notiz', 1]] },
+  theke: { rolls: [0, 2], table: [['kwas', 2], ['saft', 1], ['wasser', 1], ['chips', 2], ['wurst', 1], ['plastiktuete', 2], ['mun9', 0.5, 2, 6], ['schlaeger', 0.6], ['wodka', 3], ['notiz', 1], ['feuerzeug', 1.5]] },
   altar: { rolls: [0, 2], table: [['schokolade', 1], ['verband', 1], ['wasser', 1], ['rucksack', 0.3]] },
-  leiche: { rolls: [0, 2], table: [['verband', 3], ['wasser', 1], ['energieriegel', 1], ['mun9', 1, 2, 8], ['messer', 1], ['taschenlampe', 1], ['schmerzmittel', 1], ['antibiotika', 0.4], ['sporttasche', 0.5], ['rucksack', 0.6], ['wanderrucksack', 0.2], ['notiz', 2.5], ['machete', 0.3], ['pistole', 0.25], ['stoff', 2, 1, 2], ['funkgeraet', 0.2]] },
-  schlitten: { rolls: [6, 9], table: [['geschenk', 5], ['lebkuchen', 3, 1, 3], ['gluehwein', 2], ['axt', 1], ['machete', 1], ['flinte', 0.8], ['schrot', 1.5, 4, 10], ['pistole', 1], ['mun9', 1.5, 8, 20], ['erstehilfe', 1], ['naehzeug', 1], ['antibiotika', 1], ['wanderrucksack', 0.8], ['taschenlampe', 1], ['schokolade', 2, 1, 3]] },
-  militaer: { rolls: [3, 5], table: [['pistole', 1.5], ['flinte', 1], ['mun9', 3, 10, 24], ['schrot', 2.5, 6, 14], ['granate', 2, 1, 2], ['motorteile', 1], ['erstehilfe', 1.5], ['verband', 1.5, 2, 4], ['energieriegel', 1.5, 2, 3], ['wasser', 1], ['wanderrucksack', 0.5], ['taschenlampe', 1]] },
-  abwurf: { rolls: [5, 7], table: [['konserve', 3, 1, 2], ['wasser', 3, 1, 2], ['erstehilfe', 2], ['verband', 2, 2, 4], ['antibiotika', 1.5], ['mun9', 2, 10, 24], ['schrot', 1.5, 6, 12], ['pistole', 0.8], ['flinte', 0.5], ['molotow', 1.2, 1, 2], ['energieriegel', 2, 2, 4], ['wanderrucksack', 0.5]] },
-  auto: { rolls: [0, 2], table: [['wasser', 1.5], ['chips', 1], ['energieriegel', 1], ['verband', 2], ['taschenlampe', 1], ['sporttasche', 1.2], ['plastiktuete', 1], ['wanderrucksack', 0.3], ['brechstange', 0.6], ['mun9', 0.3, 2, 6], ['stoff', 1.5, 1, 2], ['benzin', 1], ['motorteile', 0.35]] },
+  leiche: { rolls: [0, 2], table: [['verband', 3], ['wasser', 1], ['energieriegel', 1], ['mun9', 1, 2, 8], ['messer', 1], ['taschenlampe', 1], ['schmerzmittel', 1], ['antibiotika', 0.4], ['sporttasche', 0.5], ['rucksack', 0.6], ['wanderrucksack', 0.2], ['notiz', 2.5], ['machete', 0.3], ['pistole', 0.25], ['stoff', 2, 1, 2], ['funkgeraet', 0.2], ['feuerzeug', 1.2], ['lederjacke', 0.3], ['schutzweste', 0.15], ['bauhelm', 0.3]] },
+  schlitten: { rolls: [6, 9], table: [['geschenk', 5], ['lebkuchen', 3, 1, 3], ['gluehwein', 2], ['axt', 1], ['machete', 1], ['flinte', 0.8], ['schrot', 1.5, 4, 10], ['lederjacke', 0.8], ['panzerplatte', 0.6], ['pistole', 1], ['mun9', 1.5, 8, 20], ['erstehilfe', 1], ['naehzeug', 1], ['antibiotika', 1], ['wanderrucksack', 0.8], ['taschenlampe', 1], ['schokolade', 2, 1, 3]] },
+  militaer: { rolls: [3, 5], table: [['pistole', 1.5], ['flinte', 1], ['mun9', 3, 10, 24], ['schrot', 2.5, 6, 14], ['granate', 2, 1, 2], ['motorteile', 1], ['erstehilfe', 1.5], ['verband', 1.5, 2, 4], ['energieriegel', 1.5, 2, 3], ['wasser', 1], ['wanderrucksack', 0.5], ['taschenlampe', 1], ['militaerhelm', 1.5], ['plattentraeger', 1.2], ['panzerplatte', 1.6], ['armeejacke', 1.2], ['cargohose', 1]] },
+  abwurf: { rolls: [5, 7], table: [['konserve', 3, 1, 2], ['wasser', 3, 1, 2], ['erstehilfe', 2], ['verband', 2, 2, 4], ['antibiotika', 1.5], ['mun9', 2, 10, 24], ['schrot', 1.5, 6, 12], ['pistole', 0.8], ['flinte', 0.5], ['molotow', 1.2, 1, 2], ['schutzweste', 0.8], ['panzerplatte', 0.8], ['energieriegel', 2, 2, 4], ['wanderrucksack', 0.5]] },
+  auto: { rolls: [0, 2], table: [['wasser', 1.5], ['chips', 1], ['energieriegel', 1], ['verband', 2], ['taschenlampe', 1], ['sporttasche', 1.2], ['plastiktuete', 1], ['wanderrucksack', 0.3], ['brechstange', 0.6], ['motorradhelm', 0.5], ['regenjacke', 0.6], ['mun9', 0.3, 2, 6], ['stoff', 1.5, 1, 2], ['benzin', 1], ['motorteile', 0.35]] },
 };
 
 export function rollLoot(type: ContainerType, rnd: () => number, bonus = 0): Item[] {

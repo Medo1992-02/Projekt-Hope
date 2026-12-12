@@ -6,7 +6,7 @@ import { RECIPES } from './crafting';
 import { noteFor } from './notes';
 import { SKILLS, SKILL_IDS, levelOf, levelProgress } from './progress';
 import { play } from './audio';
-import { ITEMS, Item, CONTAINER_NAMES, makeItem, addItem } from './items';
+import { ITEMS, Item, CONTAINER_NAMES, makeItem, addItem, itemWeight, SLOT_NAMES, WearSlot } from './items';
 import type { Input } from './input';
 /** what the UI needs from a view, 2D or 3D */
 export interface View { minimap: HTMLCanvasElement }
@@ -857,6 +857,8 @@ export class UI {
       case 'bag': return p.bag === it ? 'Abnehmen' : 'Anlegen';
       case 'tool': return it.id === 'geschenk' ? 'Auspacken' : it.id === 'funkgeraet' ? 'Zuhören' : it.id === 'notiz' ? 'Lesen' : it.id === 'benzin' ? 'Tanken' : it.id === 'saatgut' ? 'Pflanzen' : it.id === 'lagerfeuer' ? 'Anzünden' : it.id === 'klebeband' ? 'Flicken' : '';
       case 'throw': return 'Werfen';
+      case 'wear': return Object.values(p.worn ?? {}).includes(it) ? 'Ausziehen' : 'Anziehen';
+      case 'material': return it.id === 'panzerplatte' ? 'Einsetzen' : '';
       default: return '';
     }
   }
@@ -873,7 +875,7 @@ export class UI {
   private tile(it: Item, onTap: () => void, selected = false) {
     const d = ITEMS[it.id];
     const p = this.game.player;
-    const t = el('button', 'tile' + (selected ? ' sel' : '') + (p.weapon === it || p.bag === it ? ' equipped' : '')) as HTMLButtonElement;
+    const t = el('button', 'tile' + (selected ? ' sel' : '') + (p.weapon === it || p.bag === it || Object.values(p.worn ?? {}).includes(it) ? ' equipped' : '')) as HTMLButtonElement;
     t.type = 'button';
     t.title = d.name;
     let extra = '';
@@ -893,6 +895,9 @@ export class UI {
     if (d.thirst && d.thirst > 0) parts.push(`Durst −${d.thirst}`);
     if (d.heal) parts.push(`Gesundheit +${d.heal}`);
     if (d.damage) parts.push(`Schaden ${d.damage}${d.pellets ? ` ×${d.pellets}` : ''}`);
+    if (d.armor) parts.push(`Schutz ${Math.round(d.armor * 100)} %`);
+    if (d.plates) parts.push(`Platten ${(it.plates ?? []).length}/${d.plates}`);
+    if (d.slot) parts.push(`Trägt man am: ${SLOT_NAMES[d.slot]}`);
     if (d.kind === 'gun') parts.push(`${it.loaded}/${d.magazine} geladen`);
     else if (it.dur !== undefined) parts.push(`${Math.round((it.dur / (d.durability ?? 1)) * 100)} % Haltbarkeit`);
     parts.push(`${fmtKg(d.weight * it.qty)} kg`);
@@ -910,7 +915,7 @@ export class UI {
   /** a fingerprint of everything the backpack and loot windows show: they are rebuilt only when it changes */
   private invKey() {
     const p = this.game.player;
-    return JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + '|' + (p.weapon ? p.inv.indexOf(p.weapon) : -1) + '|' + (p.bag ? p.inv.indexOf(p.bag) : -1) + '|' + this.invTab + (this.invTab === 'faehigkeiten' ? JSON.stringify(p.skills ?? {}).length : '');
+    return JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + '|' + (p.weapon ? p.inv.indexOf(p.weapon) : -1) + '|' + (p.bag ? p.inv.indexOf(p.bag) : -1) + '|' + Object.entries(p.worn ?? {}).map(([k, it]) => k + (it ? p.inv.indexOf(it) : -1)).join() + '|' + this.invTab + (this.invTab === 'faehigkeiten' ? JSON.stringify(p.skills ?? {}).length : '');
   }
 
   refreshPanels() {
@@ -940,7 +945,25 @@ export class UI {
         slot('Waffe', w, 'Fäuste', w ? (ITEMS[w.id].kind === 'gun' ? `${w.loaded}/${ITEMS[w.id].magazine} Schuss` : `${Math.round(((w.dur ?? 1) / (ITEMS[w.id].durability ?? 1)) * 100)} % Haltbarkeit`) : 'Keine Waffe'),
         slot('Tasche', p.bag, 'Keine Tasche', p.bag ? `+${ITEMS[p.bag.id].capacity} kg Platz` : 'Finde eine Tasche: mehr Platz'),
       );
+      const wornSub = (it: Item | undefined) => {
+        if (!it) return 'leer';
+        const d = ITEMS[it.id];
+        const bits: string[] = [];
+        if (d.armor || it.plates?.length) bits.push(`${Math.round(((d.armor ?? 0) + (it.plates ?? []).filter((x) => x > 0).length * 0.2) * 100)} % Schutz`);
+        if (d.plates) bits.push(`${(it.plates ?? []).length}/${d.plates} Platten`);
+        if (d.capacity) bits.push(`+${d.capacity} kg`);
+        return bits.join(' · ') || 'Kleidung';
+      };
+      for (const sl of ['kopf', 'jacke', 'weste', 'hose'] as WearSlot[]) {
+        const it = p.worn?.[sl];
+        const b = slot(SLOT_NAMES[sl], it, '—', wornSub(it));
+        b.classList.add('wear');
+        if (!it) b.querySelector('.gi')!.innerHTML = icon(sl === 'kopf' ? 'bauhelm' : sl === 'jacke' ? 'regenjacke' : sl === 'weste' ? 'schutzweste' : 'cargohose', 'ico ghost');
+        gear.append(b);
+      }
       body.append(gear);
+      const arm = g.armor();
+      if (arm > 0) body.append(el('div', 'armor-line', `${icon('schutzweste')} Schutz gegen Bisse und Schläge: <b>${Math.round(arm * 100)} %</b>`));
       body.append(this.weightBar());
       const cats = el('div', 'cats');
       for (const [k, label] of [['alle', 'Alles'], ['essen', 'Essen & Trinken'], ['medizin', 'Medizin'], ['waffen', 'Waffen'], ['sonst', 'Sonstiges']] as const) {
@@ -958,11 +981,35 @@ export class UI {
       const wrow = body.lastElementChild as HTMLElement;
       wrow.append(sort);
       body.append(cats);
-      const grid = el('div', 'grid');
-      const shown = p.inv.filter((it) => this.invCat === 'alle' || this.category(it) === this.invCat);
-      for (const it of shown) grid.append(this.tile(it, () => { this.selected = it; this.refreshPanels(); }, it === this.selected));
-      for (let k = shown.length; k < Math.max(10, Math.ceil(shown.length / 5) * 5); k++) grid.append(el('div', 'tile empty-slot'));
-      body.append(grid);
+      // like DayZ: every piece you wear is its own container, filled in order
+      const wornSet = new Set<Item>([...(Object.values(p.worn ?? {}) as Item[]), ...(p.bag ? [p.bag] : [])]);
+      const boxes: { name: string; cap: number; items: Item[]; used: number }[] = [{ name: 'Hosentaschen & Hände', cap: 9, items: [], used: 0 }];
+      for (const sl of ['hose', 'jacke', 'weste'] as WearSlot[]) {
+        const it = p.worn?.[sl];
+        if (it && ITEMS[it.id].capacity) boxes.push({ name: ITEMS[it.id].name, cap: ITEMS[it.id].capacity!, items: [], used: 0 });
+      }
+      if (p.bag) boxes.push({ name: ITEMS[p.bag.id].name, cap: ITEMS[p.bag.id].capacity ?? 0, items: [], used: 0 });
+      for (const it of p.inv) {
+        if (wornSet.has(it)) continue;
+        const w2 = itemWeight(it);
+        const box = boxes.find((b) => b.used + w2 <= b.cap + 0.001) ?? boxes[boxes.length - 1];
+        box.items.push(it); box.used += w2;
+      }
+      let any = false;
+      for (const box of boxes) {
+        const shown = box.items.filter((it) => this.invCat === 'alle' || this.category(it) === this.invCat);
+        const sec = el('div', 'box-sec');
+        const f = box.used / box.cap;
+        sec.append(el('div', 'box-head', `<b>${box.name}</b><span class="bar2"><i class="${f > 1 ? 'over' : ''}" style="width:${Math.min(100, f * 100)}%"></i></span><small>${fmtKg(box.used)} / ${fmtKg(box.cap)} kg</small>`));
+        const grid = el('div', 'grid');
+        for (const it of shown) grid.append(this.tile(it, () => { this.selected = it; this.refreshPanels(); }, it === this.selected));
+        const slots = Math.max(5, Math.ceil(Math.max(shown.length, Math.round(box.cap / 2)) / 5) * 5);
+        for (let k = shown.length; k < Math.min(slots, 15); k++) grid.append(el('div', 'tile empty-slot'));
+        sec.append(grid);
+        body.append(sec);
+        any = true;
+      }
+      if (!any) body.append(el('div', 'tip', 'Leer.'));
       // the chosen item and what to do with it
       const it = this.selected;
       const det = el('div', 'detail' + (it ? '' : ' none'));

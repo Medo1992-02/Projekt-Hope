@@ -7,7 +7,7 @@ type Sound =
   | 'step' | 'swing' | 'hit' | 'gore' | 'shot' | 'shotgun' | 'reload' | 'door' | 'glass' | 'hammer' | 'bang'
   | 'groan' | 'growl' | 'hurt' | 'eat' | 'drink' | 'pickup' | 'click' | 'death' | 'smash'
   | 'step_gras' | 'step_holz' | 'step_wasser' | 'whoosh' | 'headpop' | 'thud' | 'boom' | 'scream' | 'gurgle'
-  | 'intro' | 'climb' | 'push' | 'levelup' | 'achieve' | 'radio' | 'heli' | 'horn' | 'fire' | 'throw' | 'ring' | 'glassbreak' | 'craft' | 'plane' | 'engine' | 'bow' | 'bark' | 'whine' | 'thunder' | 'crows' | 'cough' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
+  | 'intro' | 'climb' | 'push' | 'levelup' | 'achieve' | 'radio' | 'heli' | 'horn' | 'fire' | 'throw' | 'ring' | 'glassbreak' | 'craft' | 'plane' | 'engine' | 'bow' | 'bark' | 'whine' | 'thunder' | 'crows' | 'cough' | 'spit' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
 
 const VOLUME = { aus: 0, leise: 0.35, normal: 0.7, laut: 1 };
 
@@ -243,6 +243,7 @@ export function play(name: Sound, dist = 0, pan = 0) {
     case 'thunder': { tone('sine', 55, 28, 3, 0.7, out); burst(3.5, 0.55, 'lowpass', 300, out, 0.7, 0.02); setTimeout(() => { if (ctx) burst(2, 0.35, 'lowpass', 180, out, 0.7, 0.2); }, 400); break; }
     case 'crows': for (let k = 0; k < 7; k++) setTimeout(() => { if (ctx) { tone('sawtooth', 700 + Math.random() * 300, 450, 0.18, 0.1, out); burst(0.15, 0.12, 'bandpass', 1500, out, 3); } }, k * 120 + Math.random() * 80); { const s2 = noise(1.2); const f = filtered('bandpass', 600, 0.8); const g = ctx.createGain(); env(g, 0.25, 0.05, 1.1); s2.connect(f).connect(g).connect(out); } break;
     case 'cough': for (let k = 0; k < 3; k++) setTimeout(() => { if (ctx) burst(0.14, 0.4, 'bandpass', 700 + Math.random() * 300, out, 1.5, 0.01); }, k * 260); break;
+    case 'spit': burst(0.18, 0.4, 'bandpass', 1200, out, 2, 0.01); tone('sawtooth', 300, 120, 0.2, 0.12, out); break;
     case 'thud': tone('sine', 85, 35, 0.4, 0.8, out); burst(0.25, 0.4, 'lowpass', 400, out); break;
     case 'boom': {
       tone('sine', 70, 28, 2.2, 1.0, out); tone('triangle', 140, 50, 1.2, 0.35, out);

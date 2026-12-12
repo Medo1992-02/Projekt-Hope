@@ -119,6 +119,11 @@ export class Renderer {
     this.minimap = this.buildMinimap();
     game.world.onChange = (i) => this.invalidate(i);
     game.onDecal = (d) => this.paintDecal(d);
+    game.onBuildingBurned = (bid) => {
+      const b = game.world.buildings[bid];
+      for (let y = b.y; y < b.y + b.h; y += 4) for (let x = b.x; x < b.x + b.w; x += 4) this.invalidate(game.world.idx(x, y));
+      this.invalidate(game.world.idx(b.x + b.w - 1, b.y + b.h - 1));
+    };
     this.camX = game.player.x;
     this.camY = game.player.y;
     this.resize();
@@ -410,7 +415,7 @@ export class Renderer {
     const roofs = new Map<number, Building[]>();
     const sMin = x0 + y0, sMax = x1 + y1;
     for (const b of w.buildings) {
-      if (b.id === this.insideB) continue;
+      if (b.id === this.insideB || b.ruined) continue;
       if (b.x > x1 + 1 || b.y > y1 + 1 || b.x + b.w < x0 - 1 || b.y + b.h < y0 - 1) continue;
       const s = Math.min(sMax, b.x + b.w - 1 + b.y + b.h - 1);
       let l = roofs.get(s);
@@ -474,6 +479,11 @@ export class Renderer {
       const f = Math.min(1, q.t / q.dur);
       ctx.fillStyle = q.id === 'molotow' ? '#6a8a4a' : q.id === 'granate' ? '#3a4820' : '#c0392b';
       ctx.fillRect(isoX(q.x, q.y) - 3, isoY(q.x, q.y) - 26 - Math.sin(f * Math.PI) * 40, 6, 8);
+    }
+    for (const sp of game.spits) {
+      const f = Math.min(1, sp.t / sp.dur);
+      ctx.fillStyle = '#9ac21a';
+      ctx.beginPath(); ctx.arc(isoX(sp.x, sp.y), isoY(sp.x, sp.y) - 30 - Math.sin(f * Math.PI) * 20 + f * 26, 4, 0, Math.PI * 2); ctx.fill();
     }
     for (const f of game.fuses) {
       ctx.fillStyle = Math.floor(tt * 8) % 2 ? '#ff3020' : '#3a4820';
@@ -1290,6 +1300,11 @@ export class Renderer {
     if (d.kind === 'shell') {
       g.fillStyle = '#c9a227';
       g.fillRect(X - 2, Y - 1, 4, 2);
+      return;
+    }
+    if (d.kind === 'scorch' || d.kind === 'fuel' || d.kind === 'acid') {
+      g.fillStyle = d.kind === 'scorch' ? 'rgba(20,16,12,0.7)' : d.kind === 'acid' ? 'rgba(110,140,26,0.55)' : 'rgba(40,36,30,0.45)';
+      g.beginPath(); g.ellipse(X, Y, d.r * TS, d.r * TS * 0.8, d.a, 0, Math.PI * 2); g.fill();
       return;
     }
     if (settings.gore === 'aus') return;
@@ -2320,6 +2335,14 @@ export class Renderer {
     };
     const kind = zombieKind(look);
     if (kind === 'schreier') { o.body = '#d8d2c4'; o.pants = '#cfc8b8'; o.hair = '#b8b4ac'; }
+    else if (kind === 'sprinter') { o.body = ['#2a6ab0', '#c03030', '#e0e0e0'][look % 3]; }
+    else if (kind === 'spucker') { o.skin = '#a8b072'; o.body = '#6a6a5a'; }
+    else if (kind === 'aufgedunsen') { o.skin = '#9e92a0'; o.body = '#bcb4a0'; }
+    else if (kind === 'brennend') { o.skin = '#3a2a20'; o.body = '#1c1612'; o.pants = '#1c1612'; o.hair = '#1a1a1a'; }
+    else if (kind === 'feuerwehr') { o.body = '#b89a4a'; o.pants = '#a88a40'; o.hair = '#c02020'; }
+    else if (kind === 'sturm') { o.body = '#1a1c20'; o.pants = '#22252a'; o.hair = '#0e1012'; }
+    else if (kind === 'braut') { o.body = '#ece6da'; o.pants = '#e4ddd0'; o.hair = '#4a3020'; }
+    else if (kind === 'priester') { o.body = '#151515'; o.pants = '#151515'; o.hair = '#8a8a8a'; }
     else if (kind === 'polizist') { o.body = '#2c3c5c'; o.pants = '#1e2430'; o.hair = '#1a2236'; }
     else if (kind === 'arbeiter') { o.body = '#e0761a'; o.pants = '#3a3e44'; }
     else if (kind === 'arzt') { o.body = '#e6e6e0'; o.pants = '#8aa6ae'; }

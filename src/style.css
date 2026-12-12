@@ -708,3 +708,17 @@ body.touch-ui #toasts { width: auto; max-width: calc(100vw - 2 * 200px - var(--s
 @media (max-height: 340px) {
   #toasts { top: calc(44px + var(--safe-t)) !important; }
 }
+
+/* ---------- worn gear and containers (DayZ-style) ---------- */
+.gear { grid-template-columns: repeat(3, 1fr); }
+.gear-slot.wear .gt b { font-size: 12px; }
+.gear-slot.wear .gi { font-size: 24px; }
+.armor-line { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: -2px 0 8px; padding: 6px 10px; border-radius: 10px; background: rgba(90, 130, 200, 0.12); border: 1px solid rgba(120, 160, 230, 0.25); }
+.armor-line b { color: #9cc4ff; }
+.armor-line .ico { width: 20px; height: 20px; }
+.box-sec { margin-top: 8px; }
+.box-head { display: flex; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 5px; }
+.box-head b { flex: none; letter-spacing: 0.3px; }
+.box-head .bar2 { flex: 1; }
+.box-head small { flex: none; opacity: 0.7; font-variant-numeric: tabular-nums; }
+@media (max-height: 500px) { .gear { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; } .gear-slot .gt small:last-child { display: none; } .gear-slot .gt b { font-size: 11px; } }

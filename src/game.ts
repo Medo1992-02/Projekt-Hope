@@ -7,7 +7,7 @@ import { SkillId, SKILLS, Stats, EMPTY_STATS, levelOf, ACHIEVEMENTS, saveAchieve
 // Game state and rules: player, zombies, survival stats, combat, looting, saving.
 
 import { World, O, T, MAX_PLANKS } from './world';
-import { Item, ITEMS, makeItem, addItem, itemWeight, rollLoot, CONTAINER_NAMES } from './items';
+import { Item, ITEMS, makeItem, addItem, itemWeight, rollLoot, CONTAINER_NAMES, WearSlot } from './items';
 import { Rng, hash2 } from './rng';
 import type { Input } from './input';
 import { GameOptions, DEFAULT_OPTIONS, DIFFICULTY, START_HOURS, settings } from './settings';
@@ -46,10 +46,22 @@ export interface Zombie {
 }
 
 /** what sort of dead it is, fixed by its look so saves keep it */
-export type ZombieKind = 'normal' | 'riese' | 'schreier' | 'duerr' | 'fett' | 'kriecher' | 'polizist' | 'arbeiter' | 'arzt' | 'soldat';
+export type ZombieKind = 'normal' | 'sprinter' | 'spucker' | 'aufgedunsen' | 'brennend' | 'feuerwehr' | 'sturm' | 'braut' | 'priester' | 'riese' | 'schreier' | 'duerr' | 'fett' | 'kriecher' | 'polizist' | 'arbeiter' | 'arzt' | 'soldat';
 export function zombieKind(look: number): ZombieKind {
   const k = look % 100;
-  if (k < 40) return 'normal';
+  if (k < 40) {
+    // the plain dead come in many kinds
+    const k2 = Math.floor(look / 100) % 100;
+    if (k2 < 10) return 'sprinter';
+    if (k2 < 18) return 'spucker';
+    if (k2 < 24) return 'aufgedunsen';
+    if (k2 < 29) return 'brennend';
+    if (k2 < 33) return 'feuerwehr';
+    if (k2 < 38) return 'sturm';
+    if (k2 < 42) return 'braut';
+    if (k2 < 46) return 'priester';
+    return 'normal';
+  }
   if (k < 42) return 'riese';
   if (k < 46) return 'schreier';
   if (k < 60) return 'duerr';
@@ -60,8 +72,24 @@ export function zombieKind(look: number): ZombieKind {
   if (k < 96) return 'arzt';
   return 'soldat';
 }
+/** what you are told the first time you meet a special kind */
+const KIND_INTRO: Partial<Record<ZombieKind, string>> = {
+  sprinter: 'Ein Sprinter! Der rennt – lauf nicht weg, kämpf.',
+  spucker: 'Ein Spucker – er spuckt Säure aus der Ferne. Geh nah ran!',
+  aufgedunsen: 'Ein Aufgedunsener … wenn der platzt, steh nicht daneben.',
+  brennend: 'Ein brennender Zombie! Er setzt alles in Brand, was er berührt.',
+  feuerwehr: 'Ein Feuerwehrmann – Feuer kann ihm nichts anhaben.',
+  sturm: 'Sturmpolizei in Panzerung – Schläge prallen ab. Schieß!',
+  braut: 'Eine Braut im blutigen Kleid …',
+  priester: 'Ein Priester. Er hat bis zuletzt gebetet.',
+  riese: 'Ein Riese! Sehr zäh – halte Abstand.',
+};
 const KIND_STATS: Record<ZombieKind, { hp: number; speed: number; dmg: number }> = {
-  normal: { hp: 1, speed: 1, dmg: 1 }, riese: { hp: 4.5, speed: 0.75, dmg: 2.2 }, schreier: { hp: 0.6, speed: 1.15, dmg: 0.8 }, duerr: { hp: 0.7, speed: 1.35, dmg: 0.9 }, fett: { hp: 1.8, speed: 0.72, dmg: 1.35 },
+  normal: { hp: 1, speed: 1, dmg: 1 },
+  sprinter: { hp: 0.6, speed: 2.1, dmg: 0.9 }, spucker: { hp: 0.8, speed: 0.85, dmg: 0.8 }, aufgedunsen: { hp: 0.9, speed: 0.6, dmg: 1 },
+  brennend: { hp: 0.8, speed: 1.15, dmg: 1.1 }, feuerwehr: { hp: 1.6, speed: 0.95, dmg: 1.1 }, sturm: { hp: 1.4, speed: 0.9, dmg: 1.2 },
+  braut: { hp: 0.9, speed: 1.05, dmg: 1 }, priester: { hp: 1, speed: 0.95, dmg: 1 },
+  riese: { hp: 4.5, speed: 0.75, dmg: 2.2 }, schreier: { hp: 0.6, speed: 1.15, dmg: 0.8 }, duerr: { hp: 0.7, speed: 1.35, dmg: 0.9 }, fett: { hp: 1.8, speed: 0.72, dmg: 1.35 },
   kriecher: { hp: 0.55, speed: 0.42, dmg: 0.8 }, polizist: { hp: 1.2, speed: 1, dmg: 1 }, arbeiter: { hp: 1.15, speed: 0.95, dmg: 1.1 },
   arzt: { hp: 0.9, speed: 1.05, dmg: 1 }, soldat: { hp: 1.5, speed: 1.05, dmg: 1.2 },
 };
@@ -130,6 +158,8 @@ export interface Player {
   swingKind?: SwingKind;
   /** the bag worn on the back (one of the items in inv) */
   bag?: Item | null;
+  /** clothes and armour you wear (all of them are also in inv) */
+  worn?: Partial<Record<WearSlot, Item>>;
   atkCd: number; swing: number; muzzle: number;
   running: boolean;
   moving: boolean;
@@ -150,14 +180,14 @@ export interface Target {
   kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop' | 'trader' | 'pump' | 'boat';
   label: string;
   barricade?: string; // label of the second action (barricade, break open, push)
-  alt?: 'barricade' | 'force' | 'push' | 'drive' | 'close' | 'home';
+  alt?: 'barricade' | 'force' | 'push' | 'drive' | 'close' | 'home' | 'crush';
 }
 
 export interface Busy {
   t: number; total: number; label: string; done: () => void;
 }
 
-export interface Decal { x: number; y: number; r: number; a: number; kind: 'blood' | 'shell' | 'drip' | 'pool' | 'scorch'; seed: number }
+export interface Decal { x: number; y: number; r: number; a: number; kind: 'blood' | 'shell' | 'drip' | 'pool' | 'scorch' | 'fuel' | 'acid'; seed: number }
 
 export type Weather = 'klar' | 'wolkig' | 'regen' | 'nebel' | 'schnee';
 export const WEATHER_ICON: Record<Weather, string> = { klar: 'sonne', wolkig: 'wolke', regen: 'regen', nebel: 'nebel', schnee: 'schnee' };
@@ -207,6 +237,24 @@ export class Game {
   fires: { x: number; y: number; r: number; t: number; dur: number }[] = [];
   alarms: { x: number; y: number; t: number; dur: number; next: number }[] = [];
   fuses: { x: number; y: number; t: number }[] = [];
+  /** acid spat by spitters */
+  seenKinds = new Set<ZombieKind>();
+  spits: { x: number; y: number; x0: number; y0: number; x1: number; y1: number; t: number; dur: number }[] = [];
+  /** petrol poured on the ground, per tile */
+  fuel = new Map<number, number>();
+  /** pouring petrol as you walk */
+  pouring: { left: number; t: number; last: number } | null = null;
+  private fuelQueue: { i: number; t: number }[] = [];
+  /** houses on fire: building id → how long it has burned */
+  buildingFires = new Map<number, { t: number; dur: number; spawn: number }>();
+  /** buildings that burned down (saved) */
+  burned = new Set<number>();
+  /** corpses that have stirred and will get up */
+  rising: { i: number; t: number }[] = [];
+  /** corpses whose heads you smashed */
+  crushed = new Set<number>();
+  private corpseT = 0;
+  private bloodySteps = 0;
   vehicles: Vehicle[] = [];
   animals: Animal[] = [];
   dog: Dog | null = null;
@@ -834,6 +882,235 @@ export class Game {
     this.onSound('craft', this.player.x, this.player.y);
   }
 
+  // ------------------------------------------------------------------ petrol, lighters and burning houses
+
+  private pourAt(i: number) {
+    const w = this.world;
+    if (this.fuel.has(i) || w.solid(i % w.W, Math.floor(i / w.W))) return false;
+    this.fuel.set(i, 1);
+    const x = i % w.W + 0.5, y = Math.floor(i / w.W) + 0.5;
+    this.addDecal({ x: x + this.rng.range(-0.2, 0.2), y: y + this.rng.range(-0.2, 0.2), r: this.rng.range(0.35, 0.5), a: this.rng.range(0, 6), kind: 'fuel', seed: this.rng.int(0, 1e6) });
+    return true;
+  }
+
+  private updatePouring(dt: number) {
+    const pr = this.pouring;
+    if (!pr) return;
+    pr.t += dt;
+    const w = this.world, p = this.player;
+    const i = w.idx(Math.floor(p.x), Math.floor(p.y));
+    if (i !== pr.last) {
+      pr.last = i;
+      if (this.pourAt(i)) { pr.left--; if (Math.random() < 0.5) this.onSound('step_wasser', p.x, p.y); }
+    }
+    if (pr.left <= 0 || pr.t > 20) { this.pouring = null; this.msg('Der Kanister ist leer.'); }
+  }
+
+  /** set fire to a tile; petrol around it catches too */
+  igniteTile(i: number) {
+    const w = this.world;
+    const x = i % w.W + 0.5, y = Math.floor(i / w.W) + 0.5;
+    this.fuel.delete(i);
+    this.fires.push({ x, y, r: 0.85, t: 0, dur: 9 + this.rng.range(0, 3) });
+    this.fuelQueue.push({ i, t: 0.22 });
+    this.addDecal({ x, y, r: 0.5, a: this.rng.range(0, 6), kind: 'scorch', seed: this.rng.int(0, 1e6) });
+    this.catchBuildingNear(x, y);
+  }
+
+  /** fire that touches a house sets it alight */
+  private catchBuildingNear(x: number, y: number) {
+    const w = this.world;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const tx = Math.floor(x) + dx, ty = Math.floor(y) + dy;
+        if (!w.inside(tx, ty)) continue;
+        const bid = w.bid[w.idx(tx, ty)];
+        if (bid >= 0) this.igniteBuilding(bid);
+      }
+  }
+
+  igniteBuilding(bid: number) {
+    if (this.buildingFires.has(bid) || this.burned.has(bid)) return;
+    this.buildingFires.set(bid, { t: 0, dur: 75, spawn: 0 });
+    const b = this.world.buildings[bid];
+    this.noise(b.x + b.w / 2, b.y + b.h / 2, 18);
+    if (Math.hypot(b.x + b.w / 2 - this.player.x, b.y + b.h / 2 - this.player.y) < 30) this.msg('Ein Haus fängt Feuer!', 'bad');
+  }
+
+  private useLighter() {
+    const p = this.player, w = this.world;
+    // petrol close by
+    let best = -1, bd = 1.8;
+    for (const i of this.fuel.keys()) {
+      const d = Math.hypot(i % w.W + 0.5 - p.x, Math.floor(i / w.W) + 0.5 - p.y);
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best >= 0) {
+      this.igniteTile(best);
+      this.onSound('fire', p.x, p.y);
+      this.msg('Das Benzin fängt Feuer!', 'warn');
+      return;
+    }
+    // or something in a house that burns: furniture, a door, curtains
+    const fx = Math.floor(p.x + Math.cos(p.angle) * 0.9), fy = Math.floor(p.y + Math.sin(p.angle) * 0.9);
+    const i = w.idx(fx, fy), o = w.obj[i];
+    if (w.bid[i] >= 0 && (o === O.CONTAINER || o === O.BED || o === O.TABLE || o === O.DOOR || o === O.DOOR_OPEN || o === O.WINDOW)) {
+      this.busy = {
+        t: 0, total: 2.5, label: 'Zünde an …',
+        done: () => { this.fires.push({ x: fx + 0.5, y: fy + 0.5, r: 0.8, t: 0, dur: 10 }); this.igniteBuilding(w.bid[i]); this.onSound('fire', fx + 0.5, fy + 0.5); },
+      };
+      return;
+    }
+    if (this.nearFire(2)) { this.msg('Hier brennt es schon.'); return; }
+    this.msg('Hier brennt nichts. Schütte Benzin aus oder halte das Feuerzeug an Möbel, Türen oder Fenster.', 'warn');
+  }
+
+  private updateBurning(dt: number) {
+    const w = this.world;
+    // petrol trails: the flame runs along
+    for (let k = this.fuelQueue.length - 1; k >= 0; k--) {
+      const q = this.fuelQueue[k];
+      q.t -= dt;
+      if (q.t > 0) continue;
+      this.fuelQueue.splice(k, 1);
+      for (const d of [1, -1, w.W, -w.W, w.W + 1, w.W - 1, -w.W + 1, -w.W - 1]) if (this.fuel.has(q.i + d)) this.igniteTile(q.i + d);
+    }
+    // fire zones light petrol and houses they touch
+    for (const f of this.fires) {
+      if (f.t > 0.5 && f.t < 0.6) {
+        const i = w.idx(Math.floor(f.x), Math.floor(f.y));
+        if (this.fuel.has(i)) this.igniteTile(i);
+        if (this.rng.chance(0.5)) this.catchBuildingNear(f.x, f.y);
+      }
+    }
+    // burning houses
+    for (const [bid, bf] of this.buildingFires) {
+      bf.t += dt;
+      const b = w.buildings[bid];
+      const k = Math.min(1, bf.t / bf.dur);
+      bf.spawn -= dt;
+      if (bf.spawn <= 0 && bf.t < bf.dur - 6) {
+        bf.spawn = 1.6 - k;
+        const n = 1 + Math.floor(k * 3);
+        for (let m = 0; m < n; m++) {
+          const x = b.x + 1 + this.rng.int(0, Math.max(0, b.w - 3)), y = b.y + 1 + this.rng.int(0, Math.max(0, b.h - 3));
+          this.fires.push({ x: x + 0.5, y: y + 0.5, r: 0.9, t: 0, dur: 6 + this.rng.range(0, 3) });
+        }
+        if (this.rng.chance(0.3)) this.onSound('fire', b.x + b.w / 2, b.y + b.h / 2);
+        // glass bursts, doors give way
+        if (k > 0.3) {
+          for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) {
+            const i = w.idx(x, y);
+            if (w.obj[i] === O.WINDOW && this.rng.chance(0.15)) { w.planks.delete(i); w.set(i, O.WINDOW_BROKEN); this.onSound('glass', x + 0.5, y + 0.5); }
+            if (w.obj[i] === O.DOOR && this.rng.chance(0.08)) { w.planks.delete(i); w.hp.set(i, 0); w.set(i, O.DOOR_OPEN); }
+          }
+        }
+        // the fire jumps to a house next door
+        if (k > 0.4 && this.rng.chance(0.06)) {
+          for (const ob of w.buildings) {
+            if (ob.id === bid || this.burned.has(ob.id) || this.buildingFires.has(ob.id)) continue;
+            const gap = Math.max(ob.x - (b.x + b.w), b.x - (ob.x + ob.w), ob.y - (b.y + b.h), b.y - (ob.y + ob.h));
+            if (gap <= 2) { this.igniteBuilding(ob.id); break; }
+          }
+        }
+      }
+      if (bf.t >= bf.dur) {
+        // burned out: a black ruin, everything inside gone
+        this.buildingFires.delete(bid);
+        this.burned.add(bid);
+        b.ruined = true;
+        for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) {
+          const i = w.idx(x, y), o = w.obj[i];
+          if (o === O.CONTAINER || o === O.BED || o === O.TABLE) { w.containers.delete(i); w.obj[i] = O.DEBRIS; w.modified.add(i); }
+          if (o === O.WINDOW) { w.obj[i] = O.WINDOW_BROKEN; w.modified.add(i); }
+          if (o === O.DOOR || o === O.DOOR_OPEN) { w.hp.set(i, 0); w.obj[i] = O.DOOR_OPEN; w.modified.add(i); }
+          w.planks.delete(i);
+        }
+        this.onBuildingBurned(bid);
+        if (Math.hypot(b.x + b.w / 2 - this.player.x, b.y + b.h / 2 - this.player.y) < 30) this.msg('Das Haus ist niedergebrannt.', 'info');
+      }
+    }
+  }
+  onBuildingBurned: (bid: number) => void = () => {};
+
+  /** a bloated one bursts: blood, guts and a stinking cloud */
+  private burstBloater(z: Zombie) {
+    const p = this.player;
+    this.onSound('headpop', z.x, z.y);
+    this.onSound('gore', z.x, z.y);
+    this.shake = Math.max(this.shake, 0.6);
+    for (let n = 0; n < 4; n++) this.bloodSpray(z.x, z.y, 20, (n / 4) * Math.PI * 2, 24, 1.8);
+    for (let n = 0; n < 8; n++) this.addDecal({ x: z.x + this.rng.range(-1.6, 1.6), y: z.y + this.rng.range(-1.6, 1.6), r: this.rng.range(0.25, 0.55), a: this.rng.range(0, 6), kind: 'blood', seed: this.rng.int(0, 1e6) });
+    for (let k = 0; k < 7; k++) {
+      const ga = this.rng.range(0, Math.PI * 2), sp = this.rng.range(1.5, 4);
+      this.particles.push({ x: z.x, y: z.y, z: 25, vx: Math.cos(ga) * sp, vy: Math.sin(ga) * sp, vz: this.rng.range(40, 90), life: 0, max: 3, kind: 'gib', size: this.rng.range(4, 7), color: this.rng.pick(['#7a1010', '#9a2a2a', '#6a5a2a']), rot: 0, vr: this.rng.range(-10, 10) });
+    }
+    if (Math.hypot(p.x - z.x, p.y - z.y) < 2.2) {
+      this.hurt(10, 'Geplatzter Zombie');
+      if (settings.gore !== 'aus') for (let k = 0; k < 4; k++) this.screenBlood.push({ x: this.rng.range(0.1, 0.9), y: this.rng.range(0.05, 0.6), r: this.rng.range(0.05, 0.11), t: 3, seed: this.rng.int(0, 1e6) });
+      this.msg('Er ist geplatzt – du bist voller Blut und Gestank!', 'bad');
+    }
+    for (const q of this.zombies) if (!q.dead && q !== z && Math.hypot(q.x - z.x, q.y - z.y) < 2) { q.stagger = 0.8; q.hp -= 20; }
+  }
+
+  // ------------------------------------------------------------------ corpses that get up
+
+  /** some of the bodies lying around are not done yet */
+  corpseTurns(i: number) {
+    const w = this.world;
+    return !this.crushed.has(i) && hash2(i % w.W, Math.floor(i / w.W), w.seed + 909) < 0.3;
+  }
+
+  private updateCorpses(dt: number) {
+    const w = this.world, p = this.player;
+    this.corpseT -= dt;
+    if (this.corpseT <= 0) {
+      this.corpseT = 0.6;
+      const cx = Math.floor(p.x), cy = Math.floor(p.y);
+      for (let y = cy - 6; y <= cy + 6; y++) for (let x = cx - 6; x <= cx + 6; x++) {
+        if (!w.inside(x, y)) continue;
+        const i = w.idx(x, y);
+        if (w.obj[i] !== O.CORPSE || !this.corpseTurns(i) || this.rising.some((r) => r.i === i)) continue;
+        if (Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y) > 5.5) continue;
+        this.rising.push({ i, t: this.rng.range(2.5, 5) });
+        this.onSound('gurgle', x + 0.5, y + 0.5);
+        this.msg('Die Leiche zuckt … sie ist nicht tot!', 'bad');
+      }
+    }
+    for (let k = this.rising.length - 1; k >= 0; k--) {
+      const r = this.rising[k];
+      if (w.obj[r.i] !== O.CORPSE || this.crushed.has(r.i)) { this.rising.splice(k, 1); continue; }
+      r.t -= dt;
+      if (r.t > 0) continue;
+      this.rising.splice(k, 1);
+      const x = r.i % w.W, y = Math.floor(r.i / w.W);
+      const c = w.containers.get(r.i);
+      if (c) { for (const it of this.openContainer(r.i)) this.dropAt(x, y, it); w.containers.delete(r.i); }
+      w.set(r.i, O.NONE);
+      this.spawnZombie(x + 0.5, y + 0.5);
+      const z = this.zombies[this.zombies.length - 1];
+      z.state = 'chase'; z.tx = p.x; z.ty = p.y; z.down = 0.9; z.bleed = true;
+      this.onSound('growl', x + 0.5, y + 0.5);
+      this.onSound('groan', x + 0.5, y + 0.5);
+    }
+  }
+
+  private crushHead(t: Target) {
+    const p = this.player;
+    const w = p.weapon ? ITEMS[p.weapon.id] : null;
+    this.busy = {
+      t: 0, total: w && w.kind === 'melee' ? 1 : 2.2, label: 'Zertrümmere den Schädel …',
+      done: () => {
+        const turned = this.corpseTurns(t.i);
+        this.crushed.add(t.i);
+        this.bloodSpray(t.x + 0.5, t.y + 0.5, 6, this.rng.range(0, 6), 18, 1.2);
+        for (let n = 0; n < 3; n++) this.addDecal({ x: t.x + 0.5 + this.rng.range(-0.4, 0.4), y: t.y + 0.5 + this.rng.range(-0.4, 0.4), r: this.rng.range(0.2, 0.4), a: this.rng.range(0, 6), kind: 'blood', seed: this.rng.int(0, 1e6) });
+        this.onSound('headpop', t.x + 0.5, t.y + 0.5);
+        this.msg(turned ? 'Gerade noch rechtzeitig – die wäre wieder aufgestanden.' : 'Jetzt ist sie wirklich tot.', turned ? 'good' : 'info');
+      },
+    };
+  }
+
   // ------------------------------------------------------------------ throwing, fire and alarms
 
   throwItem(it: Item) {
@@ -888,6 +1165,8 @@ export class Game {
       this.projectiles.splice(k, 1);
       if (q.id === 'molotow') {
         this.fires.push({ x: q.x1, y: q.y1, r: 1.7, t: 0, dur: 10 });
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const fi = this.world.idx(Math.floor(q.x1) + dx, Math.floor(q.y1) + dy); if (this.fuel.has(fi)) this.igniteTile(fi); }
+        this.catchBuildingNear(q.x1, q.y1);
         this.onSound('glassbreak', q.x1, q.y1);
         this.onSound('fire', q.x1, q.y1);
         this.puff('glass', q.x1, q.y1, 8);
@@ -906,12 +1185,31 @@ export class Game {
       fz.t += dt;
       if (fz.t > fz.dur) { this.fires.splice(k, 1); continue; }
       const r = fz.r * Math.min(1, fz.t * 4) * (fz.t > fz.dur - 2 ? (fz.dur - fz.t) / 2 : 1);
-      for (const z of this.zombies) if (!z.dead && Math.hypot(z.x - fz.x, z.y - fz.y) < r) { z.burn = 6; z.burnt = true; }
+      for (const z of this.zombies) {
+        if (z.dead || Math.hypot(z.x - fz.x, z.y - fz.y) >= r) continue;
+        const k = zombieKind(z.look);
+        if (k === 'feuerwehr' || k === 'brennend') continue;
+        z.burn = 6; z.burnt = true;
+      }
       if (Math.hypot(p.x - fz.x, p.y - fz.y) < r && !this.mods.god) {
         this.hurt(16 * dt, 'Verbrannt');
         if (Math.random() < dt * 2) this.msg('Du stehst im Feuer!', 'bad');
       }
       if (Math.random() < dt * 4) this.puff('smoke', fz.x + this.rng.range(-1, 1), fz.y + this.rng.range(-1, 1), 1);
+    }
+    for (let k = this.spits.length - 1; k >= 0; k--) {
+      const sp = this.spits[k];
+      sp.t += dt;
+      const f = Math.min(1, sp.t / sp.dur);
+      sp.x = sp.x0 + (sp.x1 - sp.x0) * f; sp.y = sp.y0 + (sp.y1 - sp.y0) * f;
+      if (f < 1) continue;
+      this.spits.splice(k, 1);
+      this.addDecal({ x: sp.x1, y: sp.y1, r: 0.35, a: 0, kind: 'acid', seed: this.rng.int(0, 1e6) });
+      if (Math.hypot(this.player.x - sp.x1, this.player.y - sp.y1) < 0.8 && !this.mods.god) {
+        this.hurt(7, 'Säure');
+        this.player.hurtT = 0.3;
+        this.msg('Säure! Es brennt auf der Haut.', 'bad');
+      }
     }
     for (let k = this.fuses.length - 1; k >= 0; k--) {
       const f = this.fuses[k];
@@ -931,7 +1229,16 @@ export class Game {
     }
     // burning zombies keep burning
     for (const z of this.zombies) {
-      if (z.dead || !z.burn || z.burn <= 0) continue;
+      if (z.dead) continue;
+      if (zombieKind(z.look) === 'brennend') {
+        // it burns but does not burn up; petrol it walks over catches fire
+        z.burn = 1;
+        const fi = this.world.idx(Math.floor(z.x), Math.floor(z.y));
+        if (this.fuel.has(fi)) this.igniteTile(fi);
+        if (Math.random() < dt * 2) this.puff('smoke', z.x, z.y, 1);
+        continue;
+      }
+      if (!z.burn || z.burn <= 0) continue;
       z.burn -= dt;
       z.burnT = (z.burnT ?? 0) - dt;
       if (z.burnT <= 0) {
@@ -1095,14 +1402,87 @@ export class Game {
     if (k >= 0) inv.splice(k, 1);
     if (this.player.weapon === it) this.player.weapon = null;
     if (this.player.bag === it) { this.player.bag = null; this.msg(`${ITEMS[it.id].name} abgelegt – weniger Platz.`, 'warn'); }
+    const w = this.player.worn;
+    if (w) for (const k of Object.keys(w) as WearSlot[]) if (w[k] === it) delete w[k];
     this.onInvChange();
   }
+  /** what weighs you down: clothes, armour and the bag you wear sit on the body and do not count */
   weight() {
-    return this.player.inv.reduce((s, i) => s + itemWeight(i), 0);
+    const p = this.player;
+    const worn = new Set<Item | null | undefined>([p.bag, ...Object.values(p.worn ?? {})]);
+    return p.inv.reduce((s, i) => s + (worn.has(i) ? 0 : itemWeight(i)), 0);
   }
   capacity() {
     const b = this.player.bag;
-    return 9 + (b ? ITEMS[b.id].capacity ?? 0 : 0);
+    let c = 9 + (b ? ITEMS[b.id].capacity ?? 0 : 0);
+    for (const it of Object.values(this.player.worn ?? {})) if (it) c += ITEMS[it.id].capacity ?? 0;
+    return c;
+  }
+
+  /** the share of a blow your clothes and armour stop (0..0.7) */
+  armor() {
+    let a = 0;
+    for (const it of Object.values(this.player.worn ?? {})) {
+      if (!it) continue;
+      const d = ITEMS[it.id];
+      if ((it.dur ?? 1) > 0) a += d.armor ?? 0;
+      for (const pd of it.plates ?? []) if (pd > 0) a += 0.2;
+    }
+    return Math.min(0.7, a);
+  }
+
+  /** armour takes the blow and wears down; plates and helmets can break */
+  private wearDownArmor(amount: number) {
+    const p = this.player;
+    const worn = Object.values(p.worn ?? {}).filter((it): it is Item => !!it && ((ITEMS[it.id].armor ?? 0) > 0 || (it.plates?.length ?? 0) > 0));
+    if (!worn.length) return;
+    const it = this.rng.pick(worn);
+    const d = ITEMS[it.id];
+    if (it.plates?.some((x) => x > 0)) {
+      const k = it.plates.findIndex((x) => x > 0);
+      it.plates[k] -= amount * 1.4;
+      if (it.plates[k] <= 0) { it.plates.splice(k, 1); this.onSound('break', p.x, p.y); this.msg('Eine Panzerplatte ist zerbrochen!', 'warn'); }
+    } else if (it.dur !== undefined) {
+      it.dur -= amount;
+      if (it.dur <= 0) {
+        this.onSound('break', p.x, p.y);
+        this.msg(`${d.name} ist kaputt!`, 'bad');
+        this.removeItem(it);
+      }
+    }
+    this.onInvChange();
+  }
+
+  /** put on clothing or armour; the same again takes it off */
+  wear(it: Item) {
+    const p = this.player;
+    const d = ITEMS[it.id];
+    if (!d.slot) return;
+    p.worn = p.worn ?? {};
+    if (p.worn[d.slot] === it) {
+      delete p.worn[d.slot];
+      this.msg(`${d.name} ausgezogen.`, 'info');
+    } else {
+      p.worn[d.slot] = it;
+      if (d.plates && !it.plates) it.plates = [];
+      this.msg(`${d.name} angezogen${d.armor ? ` – Schutz jetzt ${Math.round(this.armor() * 100)} %` : ''}.`, 'good');
+    }
+    this.onSound('equip', p.x, p.y);
+    this.onInvChange();
+  }
+
+  /** slide an armour plate into the carrier you wear */
+  insertPlate(plate: Item) {
+    const p = this.player;
+    const carrier = p.worn?.weste;
+    const max = carrier ? ITEMS[carrier.id].plates ?? 0 : 0;
+    if (!carrier || !max) { this.msg('Du brauchst einen Plattenträger (Weste), um Panzerplatten zu tragen.', 'warn'); return; }
+    carrier.plates = carrier.plates ?? [];
+    if (carrier.plates.length >= max) { this.msg('Im Plattenträger ist kein Platz mehr.', 'warn'); return; }
+    carrier.plates.push(plate.dur ?? 100);
+    this.removeItem(plate);
+    this.onSound('equip', p.x, p.y);
+    this.msg(`Panzerplatte eingesetzt (${carrier.plates.length}/${max}) – Schutz jetzt ${Math.round(this.armor() * 100)} %.`, 'good');
   }
   /** wear the best bag you carry, if it beats the one you wear */
   autoWear() {
@@ -1275,7 +1655,19 @@ export class Game {
       }
       p.anim += dt * speed * 2.2;
       this.stepT -= dt;
-      if (this.stepT <= 0) { this.stepT = p.running ? 0.28 : 0.42; this.onSound(this.stepSound(p.x, p.y), p.x, p.y); }
+      if (this.stepT <= 0) {
+        this.stepT = p.running ? 0.28 : 0.42;
+        this.onSound(this.stepSound(p.x, p.y), p.x, p.y);
+        // walking through blood leaves red footprints for a while
+        if (settings.gore !== 'aus') {
+          if (this.decals.some((d) => (d.kind === 'blood' || d.kind === 'pool') && Math.abs(d.x - p.x) < d.r * 1.2 + 0.2 && Math.abs(d.y - p.y) < d.r * 1.2 + 0.2)) this.bloodySteps = 10;
+          if (this.bloodySteps > 0) {
+            this.bloodySteps--;
+            const side = this.bloodySteps % 2 ? 1 : -1;
+            this.addDecal({ x: p.x + Math.cos(p.angle + Math.PI / 2) * 0.12 * side, y: p.y + Math.sin(p.angle + Math.PI / 2) * 0.12 * side, r: 0.06, a: p.angle, kind: 'drip', seed: this.rng.int(0, 1e6) });
+          }
+        }
+      }
       p.noiseT -= dt;
       if (p.noiseT <= 0) {
         p.noiseT = 0.5;
@@ -1341,6 +1733,9 @@ export class Game {
     }
     this.shake = Math.max(0, this.shake - dt * 3);
     this.updateThrown(dt);
+    this.updatePouring(dt);
+    this.updateBurning(dt);
+    this.updateCorpses(dt);
     this.story.update(dt);
     if (this.day !== this.lastDay) { if (this.lastDay) this.onNewDay(this.day); this.lastDay = this.day; }
     this.updateAnimals(dt);
@@ -1502,6 +1897,12 @@ export class Game {
 
   private hitZombie(z: Zombie, dmg: number, knock: number, weapon: string) {
     const p = this.player;
+    const kind = zombieKind(z.look);
+    if (kind === 'sturm' && !['pistole', 'flinte', 'flinte-nah', 'bogen', 'granate', 'feuer', 'auto'].includes(weapon)) {
+      // riot armour: blows glance off
+      dmg *= 0.4;
+      if (Math.random() < 0.5) this.onSound('equip', z.x, z.y);
+    }
     z.hp -= dmg;
     z.hits = (z.hits ?? 0) + 1;
     const gun = weapon === 'pistole' || weapon.startsWith('flinte') || weapon === 'bogen';
@@ -1517,8 +1918,8 @@ export class Game {
     if (gore !== 'aus') this.onSound('gore', z.x, z.y);
     const heavy = ['axt', 'schaufel', 'schlaeger', 'brechstange', 'flinte-nah', 'granate'].includes(weapon);
     if (gore !== 'aus') {
-      this.bloodSpray(z.x, z.y, 30, a, gore === 'extrem' ? (heavy ? 16 : 10) : 6, heavy ? 1.4 : 1);
-      this.addDecal({ x: z.x + Math.cos(a) * 0.3, y: z.y + Math.sin(a) * 0.3, r: this.rng.range(0.15, 0.3), a, kind: 'blood', seed: this.rng.int(0, 1e6) });
+      this.bloodSpray(z.x, z.y, 30, a, gore === 'extrem' ? (heavy ? 28 : 18) : 8, heavy ? 1.6 : 1.1);
+      for (let n = 0; n < (gore === 'extrem' ? 3 : 1); n++) this.addDecal({ x: z.x + Math.cos(a) * (0.3 + n * 0.35) + this.rng.range(-0.15, 0.15), y: z.y + Math.sin(a) * (0.3 + n * 0.35) + this.rng.range(-0.15, 0.15), r: this.rng.range(0.15, 0.32) * (1 - n * 0.2), a, kind: 'blood', seed: this.rng.int(0, 1e6) });
       if (z.hp < z.maxHp * 0.5) z.bleed = true;
       // a heavy blade can take an arm off
       if (z.hp > 0 && !z.armOff && gore === 'extrem' && ['axt', 'machete', 'schaufel'].includes(weapon) && this.rng.chance(0.22)) {
@@ -1536,6 +1937,7 @@ export class Game {
       z.fallDir = this.rng.chance(0.5) ? 1 : -1;
       p.kills++;
       this.stats.kills++;
+      if (kind === 'aufgedunsen') this.burstBloater(z);
       if (weapon === 'feuer') this.stats.fireKills++;
       else if (gun) { this.stats.gunKills++; this.xp('schiessen', 6); }
       else if (!['hund', 'auto', 'granate'].includes(weapon)) { this.stats.meleeKills++; this.xp('kampf', 6); }
@@ -1577,7 +1979,7 @@ export class Game {
       }
       // keep the number of corpses bounded
       const dead = this.zombies.filter((q) => q.dead);
-      if (dead.length > 60) this.zombies.splice(this.zombies.indexOf(dead[0]), 1);
+      if (dead.length > 90) this.zombies.splice(this.zombies.indexOf(dead[0]), 1);
     }
   }
 
@@ -1807,7 +2209,11 @@ export class Game {
             z.lunge = 0.3;
             this.msg('Ein Schreier hat dich entdeckt – alle in der Nähe kommen!', 'bad');
           }
-          if (z.state !== 'chase' && dist < 9) {
+          const zk = zombieKind(z.look);
+          if (z.state !== 'chase' && KIND_INTRO[zk] && !this.seenKinds.has(zk)) {
+            this.seenKinds.add(zk);
+            this.msg(KIND_INTRO[zk]!, 'bad');
+          } else if (z.state !== 'chase' && dist < 9) {
             this.msg('Ein Zombie hat dich gesehen!', 'warn');
             if (this.time - this.screamAt > 40) { this.screamAt = this.time; this.onSound('scream', z.x, z.y); }
           }
@@ -1909,6 +2315,14 @@ export class Game {
         if (dd <= 0.3) z.state = 'idle';
       }
 
+      // spitters stop at a distance and spit acid
+      if (z.state === 'chase' && zombieKind(z.look) === 'spucker' && dist > 2.2 && dist < 7 && z.atkCd <= 0 && this.los(z.x, z.y, p.x, p.y) && !this.mods.invisible) {
+        z.atkCd = 2.8;
+        z.lunge = 0.3;
+        z.angle = Math.atan2(dy, dx);
+        this.spits.push({ x: z.x, y: z.y, x0: z.x, y0: z.y, x1: p.x, y1: p.y, t: 0, dur: dist / 7 });
+        this.onSound('spit', z.x, z.y);
+      }
       // moaning, more often when they are after you
       if (z.state !== 'idle' && Math.random() < dt * (z.state === 'chase' ? 0.25 : 0.06)) this.onSound('groan', z.x, z.y);
       // attack the player
@@ -1923,7 +2337,10 @@ export class Game {
           this.onSound('bang', z.x, z.y);
           this.shake = Math.max(this.shake, 0.12);
           if (car.hp < 30 && Math.random() < 0.3) this.msg('Die Scheiben geben nach!', 'bad');
-        } else this.zombieHits(z);
+        } else {
+          this.zombieHits(z);
+          if (zombieKind(z.look) === 'brennend' && !this.mods.god) { this.hurt(6, 'Verbrannt'); this.msg('Er setzt dich in Brand!', 'bad'); }
+        }
       }
       // never stand inside the player
       if (dist < 0.55 && dist > 0.001) {
@@ -1967,8 +2384,17 @@ export class Game {
     }
     p.hurtT = 0.35;
     this.shake = Math.max(this.shake, 0.5);
-    const dmg = this.diff.damage * KIND_STATS[zombieKind(z.look)].dmg;
-    if (r < this.diff.bite) {
+    const arm = this.armor();
+    const dmg = this.diff.damage * KIND_STATS[zombieKind(z.look)].dmg * (1 - arm);
+    if (arm > 0) this.wearDownArmor(this.rng.range(3, 7));
+    if (arm > 0.25 && this.rng.chance(arm * 0.6)) {
+      // the teeth slide off the armour
+      this.hurt(this.rng.range(1, 3), 'Zombie');
+      this.onSound('equip', p.x, p.y);
+      if (this.rng.chance(0.3)) this.msg('Deine Rüstung hat den Biss abgefangen!', 'good');
+      return;
+    }
+    if (r < this.diff.bite * (1 - arm)) {
       this.hurt(this.rng.range(12, 18) * dmg, 'Zombiebiss');
       p.bleeding = true;
       this.wound(true);
@@ -2010,6 +2436,7 @@ export class Game {
         const c = w.containers.get(i);
         if (c && (o === O.CONTAINER || o === O.CAR || o === O.CORPSE || o === O.SLEIGH || o === O.CRATE || o === O.MILCRATE)) {
           t = { i, x: tx, y: ty, kind: 'container', label: `${CONTAINER_NAMES[c.type]} durchsuchen` };
+          if (o === O.CORPSE && !this.crushed.has(i)) { t.barricade = 'Kopf zertrümmern'; t.alt = 'crush'; }
           if (o === O.CAR && this.carRuns(tx, ty)) { t.label = 'Auto durchsuchen'; t.barricade = 'Einsteigen'; t.alt = 'drive'; }
         } else if (this.piles.has(i)) {
           t = { i, x: tx, y: ty, kind: 'container', label: 'Boden durchsuchen' };
@@ -2249,6 +2676,7 @@ export class Game {
       this.onSound('pickup', t.x + 0.5, t.y + 0.5);
       return;
     }
+    if (t.alt === 'crush') { this.crushHead(t); return; }
     if (t.alt === 'drive') this.enterWreck(t);
     else if (t.alt === 'close') {
       const blocked = [this.player, ...this.zombies.filter((z) => !z.dead)].some((e) => Math.floor(e.x) === t.x && Math.floor(e.y) === t.y);
@@ -2519,6 +2947,7 @@ export class Game {
   useItem(it: Item) {
     const p = this.player;
     const d = ITEMS[it.id];
+    if (it.id === 'panzerplatte') { this.insertPlate(it); return; }
     switch (d.kind) {
       case 'food':
       case 'drink':
@@ -2560,6 +2989,9 @@ export class Game {
       case 'bag':
         this.wearBag(it);
         return;
+      case 'wear':
+        this.wear(it);
+        return;
       case 'throw':
         this.throwItem(it);
         break;
@@ -2568,6 +3000,7 @@ export class Game {
         break;
       case 'tool':
         if (it.id === 'funkgeraet') { this.onRadio(); return; }
+        if (it.id === 'feuerzeug') { this.useLighter(); return; }
         if (it.id === 'klebeband') {
           const wp = p.weapon;
           if (!wp || ITEMS[wp.id].kind !== 'melee' || wp.dur === undefined) { this.msg('Rüste zuerst eine Nahkampfwaffe aus.', 'warn'); return; }
@@ -2606,7 +3039,15 @@ export class Game {
         if (it.id === 'notiz') { this.onNote(it.note ?? 0); this.notesRead.add(noteIndex(it.note ?? 0)); this.stats.notes = this.notesRead.size; return; }
         if (it.id === 'benzin') {
           const v = this.driving ?? this.nearVehicle(2.2);
-          if (!v) { this.msg('Stell dich neben ein Auto, das du schon gefahren hast, oder steig ein.', 'warn'); return; }
+          if (!v) {
+            // no car: pour it out as a trail while you walk
+            this.consumeOne(it);
+            this.pouring = { left: 14, t: 0, last: -1 };
+            this.onSound('drink', p.x, p.y);
+            this.msg('Du schüttest Benzin aus – lauf eine Spur, dann zünde sie mit dem Feuerzeug an.', 'warn');
+            this.onInvChange();
+            return;
+          }
           v.fuel = Math.min(1, v.fuel + 0.5);
           this.consumeOne(it);
           this.onSound('drink', p.x, p.y);
@@ -2657,6 +3098,8 @@ export class Game {
       this.player.weapon = this.player.inv.find((x) => x.id === it.id) ?? null;
       this.msg(`${d.name} ausgerüstet.`, 'good');
     }
+    if (d.kind === 'wear' && d.slot && !this.player.worn?.[d.slot]) this.wear(this.player.inv.find((x) => x.id === it.id) ?? it);
+    if (it.id === 'panzerplatte' && this.player.worn?.weste && (this.player.worn.weste.plates?.length ?? 99) < (ITEMS[this.player.worn.weste.id].plates ?? 0)) this.insertPlate(it);
     if (d.kind === 'bag' && (d.capacity ?? 0) > (this.player.bag ? ITEMS[this.player.bag.id].capacity ?? 0 : 0)) {
       this.wearBag(this.player.inv.find((x) => x.id === it.id && x !== this.player.bag) ?? null);
     }
@@ -2702,7 +3145,7 @@ export class Game {
       opts: this.opts,
       weather: [this.weather, this.weatherUntil],
       time: this.time,
-      player: { ...p, inv: p.inv, weapon: p.weapon ? p.inv.indexOf(p.weapon) : -1, bag: p.bag ? p.inv.indexOf(p.bag) : -1 },
+      player: { ...p, inv: p.inv, weapon: p.weapon ? p.inv.indexOf(p.weapon) : -1, bag: p.bag ? p.inv.indexOf(p.bag) : -1, worn: Object.fromEntries(Object.entries(p.worn ?? {}).map(([k, it]) => [k, it ? p.inv.indexOf(it) : -1])) },
       zombies: this.zombies.filter((z) => !z.dead).map((z) => [Math.round(z.x * 10) / 10, Math.round(z.y * 10) / 10, Math.round(z.hp), Math.round(z.maxHp), z.look, Math.round(z.speed * 100) / 100]),
       tiles,
       containers,
@@ -2721,6 +3164,9 @@ export class Game {
       pumps: [...this.pumpsUsed],
       home: this.home,
       boatSeen: this.boat.seen,
+      burned: [...this.burned],
+      crushed: [...this.crushed],
+      fuel: [...this.fuel.keys()],
       explored: packBits(this.explored),
       driving: this.driving ? this.vehicles.indexOf(this.driving) : -1,
     };
@@ -2745,10 +3191,12 @@ export class Game {
       g.fog = g.weather === 'nebel' ? 1 : 0;
       g.clouds = g.weather === 'klar' ? 0 : 1;
     }
-    const { weapon, bag, ...pp } = data.player;
+    const { weapon, bag, worn, ...pp } = data.player;
     Object.assign(g.player, pp);
     g.player.weapon = weapon >= 0 ? g.player.inv[weapon] ?? null : null;
     if (typeof bag === 'number') g.player.bag = bag >= 0 ? g.player.inv[bag] ?? null : null;
+    g.player.worn = {};
+    if (worn && typeof worn === 'object') for (const [k, n] of Object.entries(worn as Record<string, number>)) { const it = g.player.inv[n]; if (it) g.player.worn[k as WearSlot] = it; }
     else {
       // older saves: wear the biggest bag carried
       let best: Item | null = null;
@@ -2786,6 +3234,9 @@ export class Game {
     for (const i of data.pumps ?? []) g.pumpsUsed.add(i);
     if (data.home) g.home = data.home;
     g.boat.seen = !!data.boatSeen;
+    for (const b of data.burned ?? []) { g.burned.add(b); if (w.buildings[b]) w.buildings[b].ruined = true; }
+    for (const c of data.crushed ?? []) g.crushed.add(c);
+    for (const f of data.fuel ?? []) g.fuel.set(f, 1);
     if (data.explored) unpackBits(data.explored, g.explored);
     if (data.driving >= 0) g.driving = g.vehicles[data.driving] ?? null;
     if (data.story) g.story.load(data.story);
