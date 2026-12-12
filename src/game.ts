@@ -78,6 +78,23 @@ const FURNITURE: number[] = [O.CONTAINER, O.BED, O.TABLE];
 export interface Vehicle { x: number; y: number; a: number; speed: number; fuel: number; hp: number; color: string }
 export const CAR_COLORS = ['#8a2d24', '#3d5a80', '#c9c1a8', '#4a6b3a', '#6b6b6b', '#d1a13a'];
 
+/** deer and hares in the woods and fields */
+export interface Animal { kind: 'hirsch' | 'hase'; x: number; y: number; a: number; hp: number; flee: number; tx: number; ty: number; anim: number; dead: boolean; deadT: number; meat: number }
+
+function packBits(a: Uint8Array) {
+  const bytes = new Uint8Array(Math.ceil(a.length / 8));
+  for (let i = 0; i < a.length; i++) if (a[i]) bytes[i >> 3] |= 1 << (i & 7);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 4096) s += String.fromCharCode(...bytes.subarray(i, i + 4096));
+  return btoa(s);
+}
+function unpackBits(b64: string, out: Uint8Array) {
+  try {
+    const s = atob(b64);
+    for (let i = 0; i < out.length; i++) out[i] = (s.charCodeAt(i >> 3) >> (i & 7)) & 1;
+  } catch { /* broken save: forget the map */ }
+}
+
 export type ParticleKind = 'blood' | 'gib' | 'head' | 'bone' | 'splinter' | 'glass' | 'dust' | 'smoke';
 export interface Particle {
   x: number; y: number; z: number; // z in world pixels above the ground
@@ -117,7 +134,7 @@ export interface Player {
 
 export interface Target {
   i: number; x: number; y: number;
-  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle';
+  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal';
   label: string;
   barricade?: string; // label of the second action (barricade, break open, push)
   alt?: 'barricade' | 'force' | 'push' | 'drive';
@@ -177,6 +194,12 @@ export class Game {
   fires: { x: number; y: number; r: number; t: number; dur: number }[] = [];
   alarms: { x: number; y: number; t: number; dur: number; next: number }[] = [];
   vehicles: Vehicle[] = [];
+  animals: Animal[] = [];
+  campfires: { x: number; y: number; t: number; dur: number }[] = [];
+  /** the parts of the island you have seen; newly seen tiles wait here for the map */
+  explored: Uint8Array;
+  newlyExplored: number[] = [];
+  private exploreT = 0;
   driving: Vehicle | null = null;
   private engineT = 0;
   /** achievements earned in this run */
@@ -242,7 +265,9 @@ export class Game {
       weapon: null,
       atkCd: 0, swing: 0, muzzle: 0, running: false, moving: false, kills: 0, reloadT: 0, hurtT: 0, noiseT: 0, anim: 0,
     };
+    this.explored = new Uint8Array(this.world.W * this.world.H);
     this.spawnHorde();
+    this.spawnAnimals();
     this.story = new Story(this);
     for (const b of this.world.startBlood) this.decals.push({ x: b.x, y: b.y, r: b.r, a: b.x * 7, kind: 'blood', seed: (b.x * 1000 + b.y) | 0 });
   }
@@ -297,6 +322,130 @@ export class Game {
       this.onSound('achieve', this.player.x, this.player.y);
       this.onAchievement(a.name);
     }
+  }
+
+  /** mark what you can see around you */
+  private explore() {
+    const p = this.player, w = this.world;
+    const r = Math.round(16 - this.darkness() * 6);
+    const cx = Math.floor(p.x), cy = Math.floor(p.y);
+    for (let y = cy - r; y <= cy + r; y++)
+      for (let x = cx - r; x <= cx + r; x++) {
+        if (x < 0 || y < 0 || x >= w.W || y >= w.H || (x - cx) ** 2 + (y - cy) ** 2 > r * r) continue;
+        const i = y * w.W + x;
+        if (this.explored[i]) continue;
+        this.explored[i] = 1;
+        this.newlyExplored.push(i);
+      }
+  }
+
+  // ------------------------------------------------------------------ animals and fire
+
+  private spawnAnimals() {
+    const w = this.world, r = this.rng;
+    let deer = 0, hares = 0;
+    for (let k = 0; k < 30000 && (deer < 45 || hares < 60); k++) {
+      const x = r.int(4, w.W - 5), y = r.int(4, w.H - 5);
+      const t = w.t(x, y);
+      if (w.solid(x, y) || w.bid[w.idx(x, y)] >= 0 || (t !== T.FOREST && t !== T.GRASS && t !== T.FIELD)) continue;
+      if (Math.hypot(x - w.start.x, y - w.start.y) < 14) continue;
+      if (w.settlements.some((s) => Math.hypot(s.x - x, s.y - y) < (s.kind === 'stadt' ? 30 : 16))) continue;
+      const kind: Animal['kind'] = deer < 45 && (t === T.FOREST || r.chance(0.3)) ? 'hirsch' : 'hase';
+      if (kind === 'hirsch') deer++; else if (hares < 60) hares++; else continue;
+      this.animals.push({ kind, x: x + 0.5, y: y + 0.5, a: r.range(0, 6.28), hp: kind === 'hirsch' ? 60 : 12, flee: 0, tx: x + 0.5, ty: y + 0.5, anim: r.next() * 9, dead: false, deadT: 0, meat: kind === 'hirsch' ? 3 : 1 });
+    }
+  }
+
+  private updateAnimals(dt: number) {
+    const p = this.player;
+    for (const an of this.animals) {
+      if (an.dead) { an.deadT += dt; continue; }
+      const d = Math.hypot(an.x - p.x, an.y - p.y);
+      if (d > 45) continue;
+      // they bolt from you and from the dead
+      const scare = (p.running || this.driving ? 9 : 6) + (an.kind === 'hirsch' ? 2 : 0);
+      let fx = 0, fy = 0;
+      if (d < scare && !(p.moving === false && d > 3.5 && !p.running && this.skill('schleichen') >= 3)) { fx += (an.x - p.x) / d; fy += (an.y - p.y) / d; }
+      for (const z of this.zombies) {
+        if (z.dead) continue;
+        const zd = Math.hypot(an.x - z.x, an.y - z.y);
+        if (zd < 4 && zd > 0.01) { fx += (an.x - z.x) / zd; fy += (an.y - z.y) / zd; }
+      }
+      if (fx || fy) { an.flee = 3; an.a = Math.atan2(fy, fx); }
+      let speed = 0;
+      if (an.flee > 0) { an.flee -= dt; speed = an.kind === 'hirsch' ? 6.2 : 6.8; }
+      else {
+        if (Math.hypot(an.tx - an.x, an.ty - an.y) < 0.3 || Math.random() < dt * 0.05) {
+          an.tx = an.x + this.rng.range(-4, 4); an.ty = an.y + this.rng.range(-4, 4);
+        }
+        if (Math.random() < 0.6) { an.a = Math.atan2(an.ty - an.y, an.tx - an.x); speed = 0.7; }
+      }
+      if (speed) {
+        const ox = an.x, oy = an.y;
+        const nx = an.x + Math.cos(an.a) * speed * dt, ny = an.y + Math.sin(an.a) * speed * dt;
+        if (!this.collides(nx, ny, 0.25) && this.world.isLand(Math.floor(nx), Math.floor(ny))) { an.x = nx; an.y = ny; }
+        else { an.a += Math.PI * (0.5 + Math.random()); an.tx = an.x; an.ty = an.y; }
+        an.anim += Math.hypot(an.x - ox, an.y - oy) * 3;
+      }
+    }
+    for (let k = this.campfires.length - 1; k >= 0; k--) {
+      const c = this.campfires[k];
+      c.t += dt;
+      if (c.t > c.dur) { this.campfires.splice(k, 1); this.msg('Das Lagerfeuer ist ausgegangen.', 'info'); }
+    }
+  }
+
+  /** a hit on an animal; returns true if one was hit */
+  private hitAnimal(x: number, y: number, a: number, reach: number, dmg: number, arc: number) {
+    const p = this.player;
+    for (const an of this.animals) {
+      if (an.dead) continue;
+      const d = Math.hypot(an.x - x, an.y - y);
+      if (d > reach + 0.3) continue;
+      let da = Math.atan2(an.y - y, an.x - x) - a;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) > arc) continue;
+      an.hp -= dmg;
+      an.flee = 4; an.a = Math.atan2(an.y - p.y, an.x - p.x);
+      this.bloodSpray(an.x, an.y, 12, an.a, 5, 0.8);
+      if (an.hp <= 0) {
+        an.dead = true; an.deadT = 0;
+        this.onSound('thud', an.x, an.y);
+        this.msg(`${an.kind === 'hirsch' ? 'Ein Hirsch' : 'Ein Hase'} – zerlege ihn mit einer Klinge.`, 'good');
+      }
+      return true;
+    }
+    return false;
+  }
+
+  nearAnimalBody(r = 1.4): Animal | null {
+    const p = this.player;
+    let best: Animal | null = null, bd = r;
+    for (const an of this.animals) { if (!an.dead || an.meat <= 0) continue; const d = Math.hypot(an.x - p.x, an.y - p.y); if (d < bd) { bd = d; best = an; } }
+    return best;
+  }
+
+  nearFire(r = 2.5) {
+    const p = this.player;
+    return this.campfires.some((c) => Math.hypot(c.x - p.x, c.y - p.y) < r) || this.fires.some((f) => Math.hypot(f.x - p.x, f.y - p.y) < r + f.r);
+  }
+
+  private butcher(an: Animal) {
+    const blade = ['messer', 'machete', 'axt', 'speer'].find((id) => this.hasItem(id));
+    if (!blade) { this.msg('Du brauchst eine Klinge: Messer, Machete oder Axt.', 'warn'); return; }
+    this.busy = {
+      t: 0, total: an.kind === 'hirsch' ? 4 : 2, label: 'Zerlege …',
+      done: () => {
+        if (an.meat <= 0) return;
+        addItem(this.player.inv, makeItem('fleisch_roh', an.meat));
+        this.msg(`${an.meat}× rohes Fleisch. Brate es an einem Feuer.`, 'good');
+        an.meat = 0;
+        this.xp('medizin', 3);
+        this.onSound('gore', an.x, an.y);
+        this.onInvChange();
+      },
+    };
+    this.onSound('gore', an.x, an.y);
   }
 
   // ------------------------------------------------------------------ cars
@@ -437,6 +586,7 @@ export class Game {
   craftProblem(r: Recipe): string {
     if (this.skill(r.skill) < r.level) return `Braucht ${SKILLS[r.skill].name} Stufe ${r.level}`;
     for (const t of r.tools ?? []) if (!this.hasItem(t)) return `Braucht ${ITEMS[t].name} als Werkzeug`;
+    if (r.fire && !this.nearFire()) return 'Nur an einem Feuer';
     for (const [id, n] of r.needs) if (!this.hasItem(id, n)) return `Es fehlt: ${ITEMS[id].name}${n > 1 ? ` ×${n}` : ''}`;
     if (this.busy) return 'Du bist beschäftigt';
     return '';
@@ -915,6 +1065,9 @@ export class Game {
     this.shake = Math.max(0, this.shake - dt * 3);
     this.updateThrown(dt);
     this.story.update(dt);
+    this.updateAnimals(dt);
+    this.exploreT -= dt;
+    if (this.exploreT <= 0) { this.exploreT = 0.4; this.explore(); }
     this.achT += dt;
     if (this.achT > 2) { this.achT = 0; this.checkAchievements(); }
     this.updateGore(dt);
@@ -1013,6 +1166,7 @@ export class Game {
       hits++;
       if (hits >= (w ? 2 : 1)) break;
     }
+    if (!hits && this.hitAnimal(p.x, p.y, p.angle, reach, dmg * (1 + this.skill('kampf') * 0.06), 0.95)) hits++;
     this.noise(p.x, p.y, w?.noise ?? 2);
     if (hits && p.weapon && p.weapon.dur !== undefined && !this.rng.chance(this.skill('kampf') * 0.05)) {
       p.weapon.dur -= 1;
@@ -1046,6 +1200,7 @@ export class Game {
         const perp = Math.abs(rx * dy - ry * dx);
         if (perp < 0.38) { best = z; bt = t; }
       }
+      if (!best) this.hitAnimal(p.x, p.y, a, Math.min(wall, 10), dmg, 0.06);
       if (best) this.hitZombie(best, dmg * this.rng.range(0.85, 1.2) * (1 + this.skill('schiessen') * 0.05), 0.25, pellets > 1 && bt < 3 ? 'flinte-nah' : pellets > 1 ? 'flinte' : 'pistole');
       this.tracers.push({ x0: p.x + dx * 0.5, y0: p.y + dy * 0.5, x1: p.x + dx * bt, y1: p.y + dy * bt, t: 0.06 });
     }
@@ -1583,6 +1738,12 @@ export class Game {
         const s = Math.hypot(cx - fx, cy - fy);
         if (s < bs) { bs = s; best = t; }
       }
+    // an animal you killed
+    const body = this.nearAnimalBody();
+    if (body && !best) {
+      const bx = Math.floor(body.x), by = Math.floor(body.y);
+      best = { i: w.idx(bx, by), x: bx, y: by, kind: 'animal', label: `${body.kind === 'hirsch' ? 'Hirsch' : 'Hasen'} zerlegen` };
+    }
     // a car you parked
     const v = this.nearVehicle(1.5);
     if (v && (!best || Math.hypot(v.x - fx, v.y - fy) < bs)) {
@@ -1653,6 +1814,11 @@ export class Game {
       case 'furniture':
         this.msg('Ein schwerer Tisch. Du kannst ihn schieben – zum Beispiel vor eine Tür.');
         return null;
+      case 'animal': {
+        const an = this.nearAnimalBody();
+        if (an) this.butcher(an);
+        return null;
+      }
       case 'vehicle': {
         const v = this.nearVehicle(1.6);
         if (v && v.hp > 0) this.enterVehicle(v);
@@ -1951,6 +2117,7 @@ export class Game {
         this.msg(`${d.name} ${d.kind === 'food' ? 'gegessen' : 'getrunken'}.`, 'good');
         this.onSound(d.kind === 'food' ? 'eat' : 'drink', p.x, p.y);
         if (d.kind === 'food') this.stats.ate++; else this.stats.drank++;
+        if (it.id === 'fleisch_roh' && this.rng.chance(0.6)) { this.hurt(8, 'Lebensmittelvergiftung'); p.thirst = Math.min(100, p.thirst + 15); this.msg('Dir wird übel … das war keine gute Idee.', 'bad'); }
         this.consumeOne(it);
         break;
       case 'med':
@@ -1991,6 +2158,16 @@ export class Game {
         break;
       case 'tool':
         if (it.id === 'funkgeraet') { this.onRadio(); return; }
+        if (it.id === 'lagerfeuer') {
+          const fx = p.x + Math.cos(p.angle) * 0.9, fy = p.y + Math.sin(p.angle) * 0.9;
+          if (this.collides(fx, fy, 0.3)) { this.msg('Hier ist kein Platz für ein Feuer.', 'warn'); return; }
+          this.campfires.push({ x: fx, y: fy, t: 0, dur: 240 });
+          this.consumeOne(it);
+          this.onSound('fire', fx, fy);
+          this.noise(fx, fy, 6);
+          this.msg('Das Feuer brennt. Hier kannst du Fleisch braten.', 'good');
+          break;
+        }
         if (it.id === 'notiz') { this.onNote(it.note ?? 0); this.stats.notes = (this.stats.notes ?? 0) + 1; return; }
         if (it.id === 'benzin') {
           const v = this.driving ?? this.nearVehicle(2.2);
@@ -2101,6 +2278,9 @@ export class Game {
       flags: { sleigh: this.sleighFound },
       story: this.story.save(),
       vehicles: this.vehicles,
+      animals: this.animals.filter((a) => !a.dead || a.meat > 0).map((a) => [a.kind === 'hirsch' ? 1 : 0, Math.round(a.x * 10) / 10, Math.round(a.y * 10) / 10, a.dead ? 1 : 0, a.meat]),
+      campfires: this.campfires,
+      explored: packBits(this.explored),
       driving: this.driving ? this.vehicles.indexOf(this.driving) : -1,
     };
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch { /* storage blocked or full */ }
@@ -2155,6 +2335,9 @@ export class Game {
     for (const a of data.achieved ?? []) g.achieved.add(a);
     g.sleighFound = !!data.flags?.sleigh;
     if (data.vehicles) g.vehicles = data.vehicles;
+    if (data.animals) g.animals = data.animals.map(([k, x, y, dead, meat]: number[]) => ({ kind: k ? 'hirsch' : 'hase', x, y, a: 0, hp: dead ? 0 : k ? 60 : 12, flee: 0, tx: x, ty: y, anim: 0, dead: !!dead, deadT: 9, meat }));
+    if (data.campfires) g.campfires = data.campfires;
+    if (data.explored) unpackBits(data.explored, g.explored);
     if (data.driving >= 0) g.driving = g.vehicles[data.driving] ?? null;
     if (data.story) g.story.load(data.story);
     else if (!g.hasItem('funkgeraet')) g.player.inv.push(makeItem('funkgeraet')); // older saves: hand out the radio

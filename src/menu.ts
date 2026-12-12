@@ -11,7 +11,7 @@ import {
 } from './character';
 
 /** shown in the menus, so you can tell which build you are playing */
-export const VERSION = '2.0 · Rettung, Bauen & Fähigkeiten';
+export const VERSION = '2.1 · Autos, Jagd & Schnee';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);

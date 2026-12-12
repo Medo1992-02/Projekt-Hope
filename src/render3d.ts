@@ -111,6 +111,8 @@ export class Renderer3D {
   private rotor!: THREE.Mesh;
   private cars = new Map<object, THREE.Group>();
   private snowPts!: THREE.Points;
+  private animalGeo: Record<string, THREE.BufferGeometry> = {};
+  private animalMeshes: THREE.Mesh[] = [];
   private decals!: THREE.InstancedMesh;
   private decalNext = 0;
   private pools!: THREE.InstancedMesh;
@@ -451,6 +453,7 @@ export class Renderer3D {
     this.updateFires();
     this.updateRescue();
     this.updateVehicles();
+    this.updateAnimals();
     this.updateRain(dt);
     this.updateSnow(dt);
     this.updateAsh(dt);
@@ -505,6 +508,43 @@ export class Renderer3D {
     this.heli.add(this.rotor);
     this.heli.visible = false;
     this.scene.add(this.ship, this.dinghy, this.heli);
+  }
+
+  /** deer and hares: one shared shape each, moved around */
+  private updateAnimals() {
+    const g = this.game;
+    if (!this.animalGeo.hirsch) {
+      const d = new Batch();
+      d.box(-0.45, 0.62, -0.15, 0.45, 1.02, 0.15, '#8a5a32');
+      d.box(0.3, 0.9, -0.08, 0.5, 1.3, 0.08, '#8a5a32');
+      d.box(0.42, 1.22, -0.07, 0.7, 1.38, 0.07, '#7a4e2a');
+      d.box(0.68, 1.26, -0.04, 0.74, 1.32, 0.04, '#1a1a1a');
+      for (const z of [-0.06, 0.06]) { d.box(0.48, 1.38, z - 0.015, 0.52, 1.62, z + 0.015, '#5a3a1a'); d.box(0.42, 1.52, z - 0.015, 0.62, 1.55, z + 0.015, '#5a3a1a'); }
+      for (const [x, z] of [[-0.35, -0.1], [-0.35, 0.1], [0.35, -0.1], [0.35, 0.1]]) d.box(x - 0.04, 0, z - 0.04, x + 0.04, 0.66, z + 0.04, '#6a4020');
+      d.box(-0.5, 0.88, -0.04, -0.42, 0.98, 0.04, '#e8e0d0');
+      this.animalGeo.hirsch = d.mesh(this.mat.prop)!.geometry;
+      const h = new Batch();
+      h.box(-0.18, 0.06, -0.09, 0.14, 0.26, 0.09, '#8a7a62');
+      h.box(0.1, 0.16, -0.06, 0.24, 0.3, 0.06, '#8a7a62');
+      for (const z of [-0.03, 0.03]) h.box(0.1, 0.3, z - 0.015, 0.14, 0.48, z + 0.015, '#9a8a72');
+      h.box(-0.22, 0.14, -0.04, -0.16, 0.2, 0.04, '#f0ece4');
+      this.animalGeo.hase = h.mesh(this.mat.prop)!.geometry;
+    }
+    let n = 0;
+    const p = g.player;
+    for (const an of g.animals) {
+      if (Math.abs(an.x - p.x) > 26 || Math.abs(an.y - p.y) > 26) continue;
+      let m = this.animalMeshes[n];
+      if (!m) { m = new THREE.Mesh(this.animalGeo.hirsch, this.mat.prop); m.castShadow = true; this.animalMeshes.push(m); this.scene.add(m); }
+      n++;
+      m.geometry = this.animalGeo[an.kind];
+      m.visible = true;
+      const run = an.flee > 0 && !an.dead;
+      m.position.set(an.x, run ? Math.abs(Math.sin(an.anim * 1.5)) * (an.kind === 'hirsch' ? 0.18 : 0.12) : 0, an.y);
+      if (an.dead) m.rotation.set(Math.PI / 2 * Math.min(1, an.deadT * 3), -an.a, 0, 'YXZ');
+      else m.rotation.set(0, -an.a, run ? Math.sin(an.anim * 1.5) * 0.12 : Math.sin(this.time * 0.8 + an.x) * 0.03, 'YXZ');
+    }
+    for (; n < this.animalMeshes.length; n++) this.animalMeshes[n].visible = false;
   }
 
   /** cars you can drive, drawn where they are */
@@ -1319,6 +1359,14 @@ export class Renderer3D {
     // sky and fog
     const sky = new THREE.Color(0x98a0a2).lerp(new THREE.Color(0xd08a5a), warm * 0.6).lerp(new THREE.Color(0x060a14), dark * 0.95).lerp(new THREE.Color(0x7a8088), overcast * 0.4 * day);
     if (game.fog > 0.01) sky.lerp(new THREE.Color(0xbcc4cc), game.fog * day * 0.8);
+    // the blood moon
+    const blood = game.story.bloodMoon ? dark : 0;
+    if (blood > 0.05) {
+      sky.lerp(new THREE.Color(0x3a0606), blood * 0.85);
+      this.sun.color.lerp(new THREE.Color(1, 0.25, 0.2), blood);
+      this.sun.intensity = Math.max(this.sun.intensity, 0.45 * blood);
+      this.hemi.color.lerp(new THREE.Color(0x882020), blood * 0.8);
+    }
     this.scene.background = sky;
     const fog = this.scene.fog as THREE.Fog;
     fog.color.copy(sky);
@@ -1356,6 +1404,11 @@ export class Renderer3D {
       all.unshift({ x: fz.x, y: fz.y, d: 0, flame: true });
     }
     for (const z of this.visible) if (!z.dead && z.burn && z.burn > 0) live.push({ x: z.x, y: z.y, h: 0.9, s: 0.9 });
+    for (const c of this.game.campfires) {
+      const k = Math.min(1, (c.dur - c.t) / 20);
+      live.push({ x: c.x, y: c.y, h: 0.3, s: 0.6 * k }, { x: c.x + 0.08, y: c.y - 0.06, h: 0.25, s: 0.45 * k });
+      all.unshift({ x: c.x, y: c.y, d: 0, flame: true });
+    }
     const st = this.game.story;
     if (st.shipActive) all.unshift({ x: st.rescue.x, y: st.rescue.y, d: 0, flame: false });
     if (st.heliActive) all.unshift({ x: st.heli.x + 3, y: st.heli.y, d: 0, flame: false });
@@ -1775,6 +1828,14 @@ export class Renderer3D {
       this.m4.makeRotationY(this.time * 12).multiply(this.mT.makeRotationZ(this.time * 9)).scale(new THREE.Vector3(0.12, 0.26, 0.12)).setPosition(q.x, h, q.y);
       this.things.setMatrixAt(tn, this.m4);
       this.things.setColorAt(tn++, this.c3.set(q.id === 'molotow' ? '#6a8a4a' : '#c0392b'));
+    }
+    for (const c of game.campfires) {
+      for (const rot of [0.4, -0.5, 1.6]) {
+        if (tn >= 30) break;
+        this.m4.makeRotationY(rot).scale(new THREE.Vector3(0.7, 0.1, 0.12)).setPosition(c.x, 0.06, c.y);
+        this.things.setMatrixAt(tn, this.m4);
+        this.things.setColorAt(tn++, this.c3.set('#4a2e18'));
+      }
     }
     for (const a of game.alarms) {
       if (tn >= 30) break;

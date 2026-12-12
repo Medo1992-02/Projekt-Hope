@@ -36,6 +36,40 @@ export class UI {
   private miniT = 0;
   private lastInvKey = '';
   private mapTeleport = false;
+  /** dark over the parts of the map you have not seen yet */
+  private fog = document.createElement('canvas');
+  private tipT = 2;
+  private tipsSeen: Set<string> = (() => { try { return new Set<string>(JSON.parse(localStorage.getItem('projekt-hope-tips') || '[]')); } catch { return new Set<string>(); } })();
+
+  /** a hint the first time something comes up */
+  private lastTip = -99;
+  private tip(id: string, text: string) {
+    if (this.tipsSeen.has(id) || !settings.hints) return;
+    const now = performance.now() / 1000;
+    if (now - this.lastTip < 20) return;
+    this.lastTip = now;
+    this.tipsSeen.add(id);
+    try { localStorage.setItem('projekt-hope-tips', JSON.stringify([...this.tipsSeen])); } catch { /* storage blocked */ }
+    this.toast(`Tipp: ${text}`, 'info');
+  }
+
+  private checkTips() {
+    const g = this.game, p = g.player, t = this.target, touch = this.input.touchMode;
+    const k = (key: string, btn: string) => (touch ? btn : key);
+    if (t?.kind === 'window' && g.world.obj[t.i] === 4) this.tip('fenster', `Mit ${k('E', 'der Hand')} öffnest du das Fenster – danach kletterst du hindurch.`);
+    if (t?.alt === 'force') this.tip('aufbrechen', `Abgeschlossen! Mit ${k('B', 'dem Knopf daneben')} brichst du die Tür auf. Eine Brechstange ist am leisesten.`);
+    if (t?.alt === 'push') this.tip('schieben', `Mit ${k('B', '„Schieben“')} kannst du Möbel verrücken – zum Beispiel vor eine Tür.`);
+    if (t?.alt === 'drive') this.tip('auto', `Dieses Auto springt noch an! Mit ${k('B', '„Einsteigen“')} fährst du los.`);
+    if (t?.kind === 'tree') this.tip('baum', 'Mit der Axt kannst du Bäume fällen und bekommst Bretter.');
+    if (g.zombies.some((z) => !z.dead && z.state === 'chase' && Math.hypot(z.x - p.x, z.y - p.y) < 12)) this.tip('verfolgt', 'Ein Zombie ist hinter dir her. Rennen macht Lärm und lockt weitere an – kämpfe oder versteck dich.');
+    if (p.hunger > 55) this.tip('hunger', 'Du hast Hunger. Iss etwas über die Schnellleiste unten oder im Rucksack.');
+    if (p.bleeding) this.tip('blutung', 'Du blutest! Benutze schnell einen Verband – aus Stoffresten kannst du welche bauen.');
+    if (g.darkness() > 0.6) this.tip('nacht', 'Es ist Nacht. Die Toten sehen schlechter, aber du auch. Bleib leise.');
+    if (g.hasItem('wodka') && g.hasItem('stoff')) this.tip('molotow', `Wodka + Stoffreste ergeben einen Molotow-Cocktail. Öffne „Bauen“ ${touch ? 'im Rucksack' : 'mit C'}.`);
+    if (g.story.heard > g.story.read) this.tip('funk', `Neue Funkmeldung! ${touch ? 'Tippe auf das Radio oben rechts' : 'Drücke N oder klicke auf die Ziel-Anzeige'}.`);
+    if (g.animals.some((a) => !a.dead && Math.hypot(a.x - p.x, a.y - p.y) < 10)) this.tip('tier', 'Ein Tier! Erlegst du es, kannst du es mit einer Klinge zerlegen und das Fleisch am Lagerfeuer braten.');
+    if (g.story.bloodMoon) this.tip('blutmond', 'Blutmond: Heute Nacht zieht eine Horde umher. Verbarrikadiere dich oder schieb Möbel vor die Türen.');
+  }
   private invCat: 'alle' | 'essen' | 'medizin' | 'waffen' | 'sonst' = 'alle';
   private invTab: 'rucksack' | 'bauen' | 'faehigkeiten' = 'rucksack';
   private selected: Item | null = null;
@@ -45,6 +79,14 @@ export class UI {
 
   constructor(private game: Game, private input: Input, private renderer: View) {
     game.onMsg = (t, k) => this.toast(t, k);
+    this.fog.width = game.world.W; this.fog.height = game.world.H;
+    {
+      const fg = this.fog.getContext('2d')!;
+      fg.fillStyle = 'rgba(8,10,14,0.88)';
+      fg.fillRect(0, 0, this.fog.width, this.fog.height);
+      for (let i = 0; i < game.explored.length; i++) if (game.explored[i]) fg.clearRect(i % game.world.W, Math.floor(i / game.world.W), 1, 1);
+      game.newlyExplored.length = 0;
+    }
     game.onAchievement = (name) => this.achievement(name);
     game.onRadio = () => this.openRadio();
     game.onNote = (n) => this.openNote(n);
@@ -221,6 +263,14 @@ export class UI {
   update(dt: number) {
     const g = this.game;
     const p = g.player;
+    this.tipT -= dt;
+    if (this.tipT <= 0) { this.tipT = 1; this.checkTips(); }
+    if (g.newlyExplored.length) {
+      const fg = this.fog.getContext('2d')!;
+      const W = g.world.W;
+      for (const i of g.newlyExplored) fg.clearRect(i % W, Math.floor(i / W), 1, 1);
+      g.newlyExplored.length = 0;
+    }
     // vitals as rings: full is good
     const ring = (id: string, f: number) => {
       const e = $(id);
@@ -446,6 +496,7 @@ export class UI {
     g.rotate(Math.PI / 4);
     g.scale(s, s);
     g.drawImage(this.renderer.minimap, -p.x, -p.y);
+    g.drawImage(this.fog, -p.x, -p.y);
     // where to go, clamped to the edge
     const lim = span / 2 - 3;
     for (const m of this.game.story.markers()) {
@@ -481,6 +532,7 @@ export class UI {
     const s = (size * dpr) / w.W;
     g.imageSmoothingEnabled = false;
     g.drawImage(this.renderer.minimap, 0, 0, c.width, c.height);
+    g.drawImage(this.fog, 0, 0, c.width, c.height);
     g.font = `bold ${Math.round(12 * dpr)}px system-ui, sans-serif`;
     g.textAlign = 'center';
     for (const st of w.settlements) {

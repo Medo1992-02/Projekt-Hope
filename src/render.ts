@@ -324,6 +324,26 @@ export class Renderer {
     for (const zb of game.zombies) if (!zb.dead && this.visible.has(zb)) addAt(zb.x, zb.y, () => this.drawZombie(zb));
     if (this.showPlayer && !game.driving) addAt(p.x, p.y, () => this.drawPlayer());
     for (const v of game.vehicles) addAt(v.x, v.y, () => this.drawVehicle(v));
+    for (const an of game.animals) {
+      if (Math.abs(an.x - p.x) > 30 || Math.abs(an.y - p.y) > 30) continue;
+      addAt(an.x, an.y, () => {
+        const sx = isoX(an.x, an.y), sy = isoY(an.x, an.y);
+        const big = an.kind === 'hirsch';
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.beginPath(); ctx.ellipse(sx, sy, big ? 14 : 6, big ? 7 : 3, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = big ? '#8a5a32' : '#8a7a62';
+        if (an.dead) { ctx.beginPath(); ctx.ellipse(sx, sy - 3, big ? 14 : 6, big ? 5 : 3, 0, 0, Math.PI * 2); ctx.fill(); return; }
+        const bob = an.flee > 0 ? Math.abs(Math.sin(an.anim * 1.5)) * 4 : 0;
+        ctx.beginPath(); ctx.ellipse(sx, sy - (big ? 20 : 6) - bob, big ? 12 : 5, big ? 7 : 4, 0, 0, Math.PI * 2); ctx.fill();
+        if (big) { ctx.fillRect(sx - 9, sy - 18 - bob, 2, 16); ctx.fillRect(sx + 7, sy - 18 - bob, 2, 16); ctx.fillRect(sx + (Math.cos(an.a) > 0 ? 8 : -12), sy - 34 - bob, 4, 12); }
+      });
+    }
+    for (const c of game.campfires) addAt(c.x, c.y, () => {
+      const sx = isoX(c.x, c.y), sy = isoY(c.x, c.y), fl = Math.sin(performance.now() / 80) * 0.5 + 0.5;
+      ctx.fillStyle = '#4a2e18'; ctx.fillRect(sx - 9, sy - 3, 18, 4);
+      ctx.fillStyle = `rgba(255,${130 + fl * 80},30,0.85)`;
+      ctx.beginPath(); ctx.ellipse(sx, sy - 9 - fl * 3, 6, 10 + fl * 4, 0, 0, Math.PI * 2); ctx.fill();
+    });
     for (const q of game.particles) {
       if (q.x < x0 || q.x > x1 || q.y < y0 || q.y > y1) continue;
       addAt(q.x, q.y, () => this.drawParticle(q));
@@ -750,6 +770,11 @@ export class Renderer {
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = `rgba(200,208,215,${0.28 * game.fog})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // the blood moon
+    if (game.story.bloodMoon) {
+      ctx.fillStyle = `rgba(120,10,10,${0.22 * game.darkness()})`;
       ctx.fillRect(0, 0, W, H);
     }
     // snow: a white veil over the ground and flakes drifting down

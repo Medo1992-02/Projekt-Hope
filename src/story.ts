@@ -85,6 +85,12 @@ export class Story {
   private now() { return this.g.day + this.g.hour / 24; }
   private at(b: { day: number; hour: number }) { return b.day + b.hour / 24; }
 
+  /** every third night the moon turns red and a horde roams */
+  get bloodMoon() {
+    const g = this.g;
+    return (g.day % 3 === 0 && g.hour >= 21.5) || (g.day > 1 && (g.day - 1) % 3 === 0 && g.hour < 5);
+  }
+
   get shipActive() { const g = this.g; return !g.rescued && g.day === this.rescueDay && g.hour >= 5.5 && g.hour < 10; }
   get heliActive() { const g = this.g; return !g.rescued && g.day === this.rescueDay + 3 && g.hour >= 11.5 && g.hour < 15; }
 
@@ -128,7 +134,10 @@ export class Story {
     this.once('drop', g.day >= 3 && (g.day > 3 || g.hour >= 12), () => this.supplyDrop());
     this.once('heli1', g.day === 2 && g.hour >= 15, () => this.startFlyover());
     this.once('heli2', g.day === 5 && g.hour >= 9.5, () => this.startFlyover());
-    for (let d = 3; d <= 30; d += 3) this.once(`horde${d}`, g.day === d && g.hour >= 23, () => this.horde(d));
+    for (let d = 3; d <= 30; d += 3) {
+      this.once(`moon${d}`, g.day === d && g.hour >= 21.5, () => g.msg('Der Mond färbt sich blutrot … heute Nacht kommt eine Horde.', 'bad'));
+      this.once(`horde${d}`, g.day === d && g.hour >= 23, () => this.horde(d));
+    }
     this.once('horn', this.shipActive && g.hour >= 6, () => {
       g.onSound('horn', g.player.x, g.player.y);
       g.noise(this.rescue.x, this.rescue.y, 45);
