@@ -1457,6 +1457,7 @@ export class Renderer3D {
       this.sun.intensity = Math.max(this.sun.intensity, 0.45 * blood);
       this.hemi.color.lerp(new THREE.Color(0x882020), blood * 0.8);
     }
+    game.lightning = Math.max(0, game.lightning - 0.05);
     if (game.lightning > 0.01) { this.hemi.intensity += game.lightning * 2.5; sky.lerp(new THREE.Color(0xc8d0e8), game.lightning * 0.6); }
     this.scene.background = sky;
     const fog = this.scene.fog as THREE.Fog;

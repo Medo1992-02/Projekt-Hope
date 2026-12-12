@@ -427,9 +427,14 @@ export class Game {
         if (c.up > 14) {
           // they settle somewhere else
           c.up = 0;
-          c.x += this.rng.range(-25, 25); c.y += this.rng.range(-25, 25);
           const w = this.world;
-          if (!w.isLand(Math.floor(c.x), Math.floor(c.y)) || w.solid(Math.floor(c.x), Math.floor(c.y))) { c.x -= 10; c.y -= 10; }
+          for (let k = 0; k < 8; k++) {
+            const nx = c.x + this.rng.range(-25, 25), ny = c.y + this.rng.range(-25, 25);
+            const tx = Math.floor(nx), ty = Math.floor(ny);
+            if (!w.inside(tx, ty) || !w.isLand(tx, ty) || w.solid(tx, ty) || w.bid[w.idx(tx, ty)] >= 0) continue;
+            c.x = nx; c.y = ny;
+            break;
+          }
         }
         continue;
       }
@@ -447,7 +452,6 @@ export class Game {
   private updateSky(dt: number) {
     const p = this.player;
     // thunderstorms when it rains hard
-    this.lightning = Math.max(0, this.lightning - dt * 3);
     if (this.rain > 0.7) {
       this.boltT -= dt;
       if (this.boltT <= 0) {
@@ -849,7 +853,7 @@ export class Game {
       if (z.dead) continue;
       const d = Math.hypot(z.x - x, z.y - y);
       if (d > 3.2) continue;
-      this.hitZombie(z, 160 * (1 - d / 3.4), 1.2 * (1 - d / 3.4), d < 1.5 ? 'flinte-nah' : 'flinte');
+      this.hitZombie(z, 160 * (1 - d / 3.4), 1.2 * (1 - d / 3.4), 'granate');
     }
     const pd = Math.hypot(p.x - x, p.y - y);
     if (pd < 3.2) { this.hurt(70 * (1 - pd / 3.4), 'Eigene Granate'); this.msg('Viel zu nah dran!', 'bad'); }
@@ -1015,6 +1019,7 @@ export class Game {
       const z = this.zombies[this.zombies.length - 1];
       z.look = this.rng.int(0, 9999) * 100 + 97;
       z.hp = z.maxHp = this.rng.range(110, 170);
+      z.speed = this.rng.range(0.75, 1.15) * KIND_STATS.soldat.speed * this.diff.speed;
     }
   }
 
@@ -1480,7 +1485,7 @@ export class Game {
     z.hits = (z.hits ?? 0) + 1;
     const gun = weapon === 'pistole' || weapon.startsWith('flinte') || weapon === 'bogen';
     this.stats.hits++;
-    if (!gun && weapon !== 'feuer' && weapon !== 'hund' && weapon !== 'auto') this.xp('kampf', 2);
+    if (!gun && !['feuer', 'hund', 'auto', 'granate'].includes(weapon)) this.xp('kampf', 2);
     const a = Math.atan2(z.y - p.y, z.x - p.x);
     this.move(z, Math.cos(a) * knock, Math.sin(a) * knock, 0.28);
     z.stagger = 0.45;
@@ -1489,7 +1494,7 @@ export class Game {
     this.onSound(z.hp <= 0 ? 'hit' : 'zombiehit', z.x, z.y);
     const gore = settings.gore;
     if (gore !== 'aus') this.onSound('gore', z.x, z.y);
-    const heavy = ['axt', 'schaufel', 'schlaeger', 'brechstange', 'flinte-nah'].includes(weapon);
+    const heavy = ['axt', 'schaufel', 'schlaeger', 'brechstange', 'flinte-nah', 'granate'].includes(weapon);
     if (gore !== 'aus') {
       this.bloodSpray(z.x, z.y, 30, a, gore === 'extrem' ? (heavy ? 16 : 10) : 6, heavy ? 1.4 : 1);
       this.addDecal({ x: z.x + Math.cos(a) * 0.3, y: z.y + Math.sin(a) * 0.3, r: this.rng.range(0.15, 0.3), a, kind: 'blood', seed: this.rng.int(0, 1e6) });
@@ -1512,12 +1517,12 @@ export class Game {
       this.stats.kills++;
       if (weapon === 'feuer') this.stats.fireKills++;
       else if (gun) { this.stats.gunKills++; this.xp('schiessen', 6); }
-      else if (weapon !== 'hund' && weapon !== 'auto') { this.stats.meleeKills++; this.xp('kampf', 6); }
+      else if (!['hund', 'auto', 'granate'].includes(weapon)) { this.stats.meleeKills++; this.xp('kampf', 6); }
       this.onSound('gurgle', z.x, z.y);
       setTimeout(() => this.onSound('thud', z.x, z.y), 450);
       if (gore === 'extrem') {
         // a heavy blow can take the head off, a close shotgun blast tears the body apart
-        const decap = { axt: 0.6, 'flinte-nah': 0.75, flinte: 0.3, schaufel: 0.35, schlaeger: 0.25, brechstange: 0.2, pistole: 0.12, messer: 0.05 }[weapon] ?? 0;
+        const decap = { granate: 0.6, axt: 0.6, 'flinte-nah': 0.75, flinte: 0.3, schaufel: 0.35, schlaeger: 0.25, brechstange: 0.2, pistole: 0.12, messer: 0.05 }[weapon] ?? 0;
         if (this.rng.chance(decap)) {
           z.headless = true;
           z.spurtT = 1.4;
@@ -1529,7 +1534,7 @@ export class Game {
           this.stats.decaps++;
           this.onSound('headpop', z.x, z.y);
         }
-        if (weapon === 'flinte-nah' || (heavy && this.rng.chance(0.35))) {
+        if (weapon === 'flinte-nah' || weapon === 'granate' || (heavy && this.rng.chance(0.35))) {
           const n = weapon === 'flinte-nah' ? this.rng.int(4, 7) : this.rng.int(2, 3);
           for (let k = 0; k < n; k++) {
             const ga = a + this.rng.range(-0.8, 0.8), sp = this.rng.range(1.5, 4);
@@ -2016,7 +2021,6 @@ export class Game {
         }
         if (!t.alt && FURNITURE.includes(o) && w.bid[i] >= 0) { t.barricade = 'Schieben'; t.alt = 'push'; }
         if (!t.alt && o === O.WINDOW_OPEN && !w.planks.get(i)) { t.barricade = 'Fenster schließen'; t.alt = 'close'; }
-        if (o === O.BED) { t.barricade = 'Hier wohne ich'; t.alt = 'home'; }
         const s = Math.hypot(cx - fx, cy - fy);
         if (s < bs) { bs = s; best = t; }
       }
@@ -2112,6 +2116,10 @@ export class Game {
         this.msg('Du trinkst kaltes Brunnenwasser.', 'good');
         return null;
       case 'bed':
+        if (!this.home || Math.floor(this.home.x) !== t.x || Math.floor(this.home.y) !== t.y) {
+          this.home = { x: t.x + 0.5, y: t.y + 0.5 };
+          this.msg('Hier ist jetzt dein Zuhause – es steht auf der Karte.', 'info');
+        }
         this.sleep();
         return null;
       case 'furniture':
@@ -2128,7 +2136,8 @@ export class Game {
             this.onInvChange();
           },
         };
-        for (let k = 0; k < 4; k++) setTimeout(() => { if (this.busy) this.onSound('click', t.x + 0.5, t.y + 0.5); }, k * 700);
+        const pumpJob = this.busy;
+        for (let k = 0; k < 4; k++) setTimeout(() => { if (this.busy && this.busy === pumpJob) this.onSound('click', t.x + 0.5, t.y + 0.5); }, k * 700);
         this.noise(t.x + 0.5, t.y + 0.5, 5);
         return null;
       }
@@ -2180,7 +2189,8 @@ export class Game {
             this.onInvChange();
           },
         };
-        for (let k = 0; k < 6; k++) setTimeout(() => { if (this.busy) this.onSound('hammer', t.x + 0.5, t.y + 0.5); }, 200 + k * 650);
+        const treeJob = this.busy;
+        for (let k = 0; k < 6; k++) setTimeout(() => { if (this.busy && this.busy === treeJob) this.onSound('hammer', t.x + 0.5, t.y + 0.5); }, 200 + k * 650);
         this.noise(t.x + 0.5, t.y + 0.5, 9);
         return null;
     }
@@ -2255,7 +2265,8 @@ export class Game {
       },
     };
     const n = Math.floor(total / 0.7);
-    for (let k = 0; k < n; k++) setTimeout(() => { if (this.busy) this.onSound(tool === 'brechstange' ? 'click' : 'bang', t.x + 0.5, t.y + 0.5); }, 300 + k * 700);
+    const doorJob = this.busy;
+    for (let k = 0; k < n; k++) setTimeout(() => { if (this.busy && this.busy === doorJob) this.onSound(tool === 'brechstange' ? 'click' : 'bang', t.x + 0.5, t.y + 0.5); }, 300 + k * 700);
     this.noise(t.x + 0.5, t.y + 0.5, tool === 'brechstange' ? 4 : 10);
   }
 

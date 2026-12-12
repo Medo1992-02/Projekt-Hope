@@ -7,7 +7,7 @@ export type Job = 'arbeitslos' | 'polizist' | 'zimmermann' | 'sanitaeter' | 'jae
 /** what each job brings: skills to start with, and a few things in your pockets */
 export const JOBS: Record<Job, { name: string; desc: string; skills: Partial<Record<string, number>>; items: [string, number][] }> = {
   arbeitslos: { name: 'Arbeitslos', desc: 'Keine Vorteile – aber mehr Glück beim Plündern.', skills: {}, items: [['schokolade', 1]] },
-  polizist: { name: 'Polizist', desc: 'Schießen Stufe 2. Dienstpistole mit 12 Schuss.', skills: { schiessen: 80 }, items: [['pistole', 1], ['mun9', 12]] },
+  polizist: { name: 'Polizist', desc: 'Schießen Stufe 2. Geladene Dienstpistole und 12 Schuss Reserve.', skills: { schiessen: 80 }, items: [['pistole', 1], ['mun9', 12]] },
   zimmermann: { name: 'Zimmermann', desc: 'Zimmern Stufe 2. Hammer, Nägel und Bretter.', skills: { zimmern: 80 }, items: [['hammer', 1], ['naegel', 10], ['bretter', 2]] },
   sanitaeter: { name: 'Sanitäterin', desc: 'Erste Hilfe Stufe 2. Verbände und Nähzeug.', skills: { medizin: 80 }, items: [['verband', 3], ['naehzeug', 1], ['schmerzmittel', 1]] },
   jaeger: { name: 'Jäger', desc: 'Schleichen und Schießen Stufe 1. Bogen, Pfeile und Messer.', skills: { schleichen: 30, schiessen: 30 }, items: [['bogen', 1], ['pfeil', 6], ['messer', 1]] },

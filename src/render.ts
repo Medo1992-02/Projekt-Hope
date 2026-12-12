@@ -467,6 +467,10 @@ export class Renderer {
       ctx.fillStyle = q.id === 'molotow' ? '#6a8a4a' : q.id === 'granate' ? '#3a4820' : '#c0392b';
       ctx.fillRect(isoX(q.x, q.y) - 3, isoY(q.x, q.y) - 26 - Math.sin(f * Math.PI) * 40, 6, 8);
     }
+    for (const f of game.fuses) {
+      ctx.fillStyle = Math.floor(tt * 8) % 2 ? '#ff3020' : '#3a4820';
+      ctx.beginPath(); ctx.arc(isoX(f.x, f.y), isoY(f.x, f.y) - 4, 4, 0, Math.PI * 2); ctx.fill();
+    }
     for (const a of game.alarms) {
       ctx.fillStyle = Math.floor(tt * 4) % 2 ? '#ff3a2a' : '#8a1a12';
       ctx.fillRect(isoX(a.x, a.y) - 4, isoY(a.x, a.y) - 6, 8, 6);
@@ -815,6 +819,7 @@ export class Renderer {
       ctx.fillStyle = `rgba(200,208,215,${0.28 * game.fog})`;
       ctx.fillRect(0, 0, W, H);
     }
+    game.lightning = Math.max(0, game.lightning - 0.05);
     if (game.lightning > 0.01) { ctx.fillStyle = `rgba(220,230,255,${game.lightning * 0.5})`; ctx.fillRect(0, 0, W, H); }
     const pl = game.player;
     if (pl.infected && (game.time - pl.infectedAt) / 60 > 4) { ctx.fillStyle = `rgba(70,100,20,${0.12 + Math.sin(t * 1.5) * 0.05})`; ctx.fillRect(0, 0, W, H); }

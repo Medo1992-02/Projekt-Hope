@@ -95,7 +95,7 @@ export class Story {
       { day: D, hour: 10.1, title: 'Abgefahren', tag: 'heli', text: `Das Schiff musste ablegen. Letzte Chance: Ein Hubschrauber landet am Tag ${D + 3} zwischen 12 und 15 Uhr bei ${place}. Der Landeplatz ist markiert.` },
       { day: D + 3, hour: 11.5, title: 'Hubschrauber im Anflug', text: `Der Hubschrauber landet gleich bei ${place}. Er wartet bis 15 Uhr.` },
       { day: D + 3, hour: 15.1, title: 'Funkstille', tag: 'last', text: 'Der Hubschrauber ist ohne Sie zurückgeflogen. Wir verlieren den Kontakt zur Insel. Halten Sie durch, so lange Sie können.' },
-    ].sort((a, b) => a.day - b.day || a.hour - b.hour);
+    ].filter((b) => b.tag !== 'outpost' || this.g.world.outpost).sort((a, b) => a.day - b.day || a.hour - b.hour);
   }
 
   /** time as days since the start, so broadcasts can be compared */
@@ -220,11 +220,14 @@ export class Story {
   }
 
   save() {
-    return { heard: this.heard, read: this.read, done: [...this.done], drops: this.drops };
+    // progress is kept as a point in time, so new broadcasts in an update do not shift it
+    const upTo = (n: number) => (n > 0 ? this.at(this.broadcasts[n - 1]) : 0);
+    return { heard: this.heard, read: this.read, heardUpTo: upTo(this.heard), readUpTo: upTo(this.read), done: [...this.done], drops: this.drops };
   }
-  load(d: { heard: number; read: number; done: string[]; drops?: { x: number; y: number }[] }) {
-    this.heard = d.heard ?? 0;
-    this.read = d.read ?? 0;
+  load(d: { heard: number; read: number; heardUpTo?: number; readUpTo?: number; done: string[]; drops?: { x: number; y: number }[] }) {
+    const count = (t: number) => this.broadcasts.filter((b) => this.at(b) <= t + 1e-6).length;
+    this.heard = d.heardUpTo !== undefined ? count(d.heardUpTo) : d.heard ?? 0;
+    this.read = d.readUpTo !== undefined ? count(d.readUpTo) : d.read ?? 0;
     this.done = new Set(d.done ?? []);
     this.drops = d.drops ?? [];
   }
