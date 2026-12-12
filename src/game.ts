@@ -95,6 +95,11 @@ function unpackBits(b64: string, out: Uint8Array) {
   } catch { /* broken save: forget the map */ }
 }
 
+/** a stray dog that can become your friend */
+export interface Dog { x: number; y: number; a: number; tame: boolean; hp: number; anim: number; atkCd: number; barkT: number; name: string; dead: boolean; hx: number; hy: number; moving: boolean }
+const DOG_NAMES = ['Bello', 'Rex', 'Wolke', 'Mischa', 'Bruno', 'Laika', 'Fussel', 'Burek'];
+const DOG_FOOD = ['fleisch', 'fleisch_roh', 'wurst', 'konserve'];
+
 export type ParticleKind = 'blood' | 'gib' | 'head' | 'bone' | 'splinter' | 'glass' | 'dust' | 'smoke';
 export interface Particle {
   x: number; y: number; z: number; // z in world pixels above the ground
@@ -134,7 +139,7 @@ export interface Player {
 
 export interface Target {
   i: number; x: number; y: number;
-  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal';
+  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop';
   label: string;
   barricade?: string; // label of the second action (barricade, break open, push)
   alt?: 'barricade' | 'force' | 'push' | 'drive';
@@ -195,6 +200,9 @@ export class Game {
   alarms: { x: number; y: number; t: number; dur: number; next: number }[] = [];
   vehicles: Vehicle[] = [];
   animals: Animal[] = [];
+  dog: Dog | null = null;
+  /** potatoes in the ground: when they went in, in game minutes */
+  crops: { x: number; y: number; at: number }[] = [];
   campfires: { x: number; y: number; t: number; dur: number }[] = [];
   /** the parts of the island you have seen; newly seen tiles wait here for the map */
   explored: Uint8Array;
@@ -268,6 +276,7 @@ export class Game {
     this.explored = new Uint8Array(this.world.W * this.world.H);
     this.spawnHorde();
     this.spawnAnimals();
+    this.spawnDog();
     this.story = new Story(this);
     for (const b of this.world.startBlood) this.decals.push({ x: b.x, y: b.y, r: b.r, a: b.x * 7, kind: 'blood', seed: (b.x * 1000 + b.y) | 0 });
   }
@@ -395,6 +404,87 @@ export class Game {
     }
   }
 
+  private spawnDog() {
+    const w = this.world, r = this.rng;
+    for (let k = 0; k < 4000; k++) {
+      const a = r.range(0, Math.PI * 2), d = r.range(18, 40);
+      const x = Math.floor(w.start.x + Math.cos(a) * d), y = Math.floor(w.start.y + Math.sin(a) * d);
+      if (!w.inside(x, y) || w.solid(x, y) || w.bid[w.idx(x, y)] >= 0 || !w.isLand(x, y)) continue;
+      this.dog = { x: x + 0.5, y: y + 0.5, a: 0, tame: false, hp: 60, anim: 0, atkCd: 0, barkT: 0, name: r.pick(DOG_NAMES), dead: false, hx: x + 0.5, hy: y + 0.5, moving: false };
+      return;
+    }
+  }
+
+  private updateDog(dt: number) {
+    const dg = this.dog, p = this.player;
+    if (!dg || dg.dead) return;
+    dg.atkCd -= dt; dg.barkT -= dt;
+    dg.hp = Math.min(60, dg.hp + dt * 0.1);
+    const d = Math.hypot(dg.x - p.x, dg.y - p.y);
+    let tx = dg.x, ty = dg.y, speed = 0;
+    if (!dg.tame) {
+      // wary: keeps its distance unless you carry food
+      const food = DOG_FOOD.some((id) => this.hasItem(id));
+      if (d < 5 && !food) { const a = Math.atan2(dg.y - p.y, dg.x - p.x); tx = dg.x + Math.cos(a) * 3; ty = dg.y + Math.sin(a) * 3; speed = 3; }
+      else if (Math.hypot(dg.hx - dg.x, dg.hy - dg.y) > 6) { tx = dg.hx; ty = dg.hy; speed = 1.5; }
+      else if (Math.random() < dt * 0.3) { dg.a = this.rng.range(0, 6.28); }
+      if (food && d < 8 && Math.random() < dt * 0.5) this.onSound('whine', dg.x, dg.y);
+    } else {
+      // the nearest dead thing close to you or the dog
+      let foe: Zombie | null = null, fd = 5;
+      for (const z of this.zombies) {
+        if (z.dead) continue;
+        const zd = Math.min(Math.hypot(z.x - dg.x, z.y - dg.y), Math.hypot(z.x - p.x, z.y - p.y) + 1);
+        if (zd < fd) { fd = zd; foe = z; }
+      }
+      if (foe && !this.driving) {
+        tx = foe.x; ty = foe.y; speed = 4.8;
+        if (Math.hypot(foe.x - dg.x, foe.y - dg.y) < 0.85 && dg.atkCd <= 0) {
+          dg.atkCd = 0.9;
+          this.onSound('bark', dg.x, dg.y);
+          this.hitZombie(foe, 16, 0.2, 'hund');
+          foe.stagger = 0.6;
+        }
+        // the dead fight back
+        if (Math.hypot(foe.x - dg.x, foe.y - dg.y) < 0.9 && Math.random() < dt * 0.6) {
+          dg.hp -= 6;
+          this.onSound('whine', dg.x, dg.y);
+          if (dg.hp <= 0) { dg.dead = true; this.msg(`${dg.name} ist tot … er hat dich bis zuletzt beschützt.`, 'bad'); return; }
+        }
+      } else if (d > 2.5 && !(this.driving && d > 14)) { tx = p.x; ty = p.y; speed = d > 6 ? 5 : 3; }
+      // a warning growl when the dead come close
+      const near = this.zombies.some((z) => !z.dead && z.state !== 'chase' && Math.hypot(z.x - p.x, z.y - p.y) < 13);
+      if (near && dg.barkT <= 0) { dg.barkT = 30; this.onSound('bark', dg.x, dg.y); this.msg(`${dg.name} knurrt – Zombies in der Nähe!`, 'warn'); }
+    }
+    dg.moving = false;
+    if (speed) {
+      const a = Math.atan2(ty - dg.y, tx - dg.x);
+      const dd = Math.hypot(tx - dg.x, ty - dg.y);
+      if (dd > 0.4) {
+        dg.a = a;
+        const ox = dg.x, oy = dg.y;
+        this.move(dg, Math.cos(a) * Math.min(dd, speed * dt), Math.sin(a) * Math.min(dd, speed * dt), 0.25);
+        dg.anim += Math.hypot(dg.x - ox, dg.y - oy) * 4;
+        dg.moving = Math.hypot(dg.x - ox, dg.y - oy) > 0.001;
+      }
+    }
+  }
+
+  private feedDog() {
+    const dg = this.dog!;
+    const food = DOG_FOOD.map((id) => this.player.inv.find((i) => i.id === id)).find(Boolean);
+    if (!food) { this.msg(`${dg.name} schnuppert an dir. Mit Fleisch oder Wurst könntest du ihn zähmen.`); return; }
+    this.consumeOne(food);
+    dg.hp = Math.min(60, dg.hp + 30);
+    this.onSound('eat', dg.x, dg.y);
+    if (!dg.tame) {
+      dg.tame = true;
+      this.stats.dog = 1;
+      this.msg(`Der Hund frisst gierig … und wedelt mit dem Schwanz. Du nennst ihn ${dg.name}. Er folgt dir jetzt!`, 'good');
+    } else this.msg(`${dg.name} frisst und leckt dir die Hand.`, 'good');
+    this.onInvChange();
+  }
+
   /** a hit on an animal; returns true if one was hit */
   private hitAnimal(x: number, y: number, a: number, reach: number, dmg: number, arc: number) {
     const p = this.player;
@@ -410,6 +500,7 @@ export class Game {
       this.bloodSpray(an.x, an.y, 12, an.a, 5, 0.8);
       if (an.hp <= 0) {
         an.dead = true; an.deadT = 0;
+        this.stats.hunted = (this.stats.hunted ?? 0) + 1;
         this.onSound('thud', an.x, an.y);
         this.msg(`${an.kind === 'hirsch' ? 'Ein Hirsch' : 'Ein Hase'} – zerlege ihn mit einer Klinge.`, 'good');
       }
@@ -563,7 +654,9 @@ export class Game {
       for (const z of this.zombies) {
         if (z.dead || Math.hypot(z.x - v.x, z.y - v.y) > 0.95) continue;
         const sp = Math.abs(v.speed);
+        const wasAlive = !z.dead;
         this.hitZombie(z, sp * 14, sp * 0.18, 'auto');
+        if (wasAlive && z.dead) this.stats.roadkill = (this.stats.roadkill ?? 0) + 1;
         z.down = 1.2;
         v.speed *= 0.82;
         v.hp = Math.max(0, v.hp - 1.5);
@@ -1066,6 +1159,7 @@ export class Game {
     this.updateThrown(dt);
     this.story.update(dt);
     this.updateAnimals(dt);
+    this.updateDog(dt);
     this.exploreT -= dt;
     if (this.exploreT <= 0) { this.exploreT = 0.4; this.explore(); }
     this.achT += dt;
@@ -1121,13 +1215,15 @@ export class Game {
         const t = this.aimTarget(w.reach!);
         if (t) p.angle = Math.atan2(t.y - p.y, t.x - p.x);
       }
-      this.onSound(w.pellets ? 'shotgun' : 'shot', p.x, p.y);
-      this.shoot(w.damage!, w.reach!, w.pellets ?? 1);
+      const bow = w.id === 'bogen';
+      this.onSound(bow ? 'bow' : w.pellets ? 'shotgun' : 'shot', p.x, p.y);
+      this.shoot(w.damage!, w.reach!, w.pellets ?? 1, w.id);
       if (!this.mods.ammo) p.weapon!.loaded!--;
       p.atkCd = w.cooldown!;
+      this.noise(p.x, p.y, w.noise!);
+      if (bow) { p.swingKind = 'faust'; p.swingMax = 0.3; p.swing = 0.3; return; }
       p.muzzle = 0.08;
       this.shake = 0.4;
-      this.noise(p.x, p.y, w.noise!);
       this.addDecal({ x: p.x + this.rng.range(-0.3, 0.3), y: p.y + this.rng.range(-0.3, 0.3), r: 0.05, a: this.rng.range(0, 6), kind: 'shell', seed: 0 });
       // gun smoke
       for (let k = 0; k < 3; k++) this.particles.push({
@@ -1179,7 +1275,7 @@ export class Game {
     }
   }
 
-  private shoot(dmg: number, range: number, pellets: number) {
+  private shoot(dmg: number, range: number, pellets: number, id = 'pistole') {
     const p = this.player;
     this.stats.shots++;
     this.xp('schiessen', 1);
@@ -1201,7 +1297,11 @@ export class Game {
         if (perp < 0.38) { best = z; bt = t; }
       }
       if (!best) this.hitAnimal(p.x, p.y, a, Math.min(wall, 10), dmg, 0.06);
-      if (best) this.hitZombie(best, dmg * this.rng.range(0.85, 1.2) * (1 + this.skill('schiessen') * 0.05), 0.25, pellets > 1 && bt < 3 ? 'flinte-nah' : pellets > 1 ? 'flinte' : 'pistole');
+      if (best) {
+        this.hitZombie(best, dmg * this.rng.range(0.85, 1.2) * (1 + this.skill('schiessen') * 0.05), 0.25, id === 'bogen' ? 'bogen' : pellets > 1 && bt < 3 ? 'flinte-nah' : pellets > 1 ? 'flinte' : 'pistole');
+        // arrows can often be pulled out again
+        if (id === 'bogen' && this.rng.chance(0.6)) this.dropAt(Math.floor(best.x), Math.floor(best.y), makeItem('pfeil', 1));
+      }
       this.tracers.push({ x0: p.x + dx * 0.5, y0: p.y + dy * 0.5, x1: p.x + dx * bt, y1: p.y + dy * bt, t: 0.06 });
     }
   }
@@ -1211,9 +1311,9 @@ export class Game {
     const p = this.player;
     z.hp -= dmg;
     z.hits = (z.hits ?? 0) + 1;
-    const gun = weapon === 'pistole' || weapon.startsWith('flinte');
+    const gun = weapon === 'pistole' || weapon.startsWith('flinte') || weapon === 'bogen';
     this.stats.hits++;
-    if (!gun && weapon !== 'feuer') this.xp('kampf', 2);
+    if (!gun && weapon !== 'feuer' && weapon !== 'hund' && weapon !== 'auto') this.xp('kampf', 2);
     const a = Math.atan2(z.y - p.y, z.x - p.x);
     this.move(z, Math.cos(a) * knock, Math.sin(a) * knock, 0.28);
     z.stagger = 0.45;
@@ -1236,7 +1336,7 @@ export class Game {
       this.stats.kills++;
       if (weapon === 'feuer') this.stats.fireKills++;
       else if (gun) { this.stats.gunKills++; this.xp('schiessen', 6); }
-      else { this.stats.meleeKills++; this.xp('kampf', 6); }
+      else if (weapon !== 'hund' && weapon !== 'auto') { this.stats.meleeKills++; this.xp('kampf', 6); }
       this.onSound('gurgle', z.x, z.y);
       setTimeout(() => this.onSound('thud', z.x, z.y), 450);
       if (gore === 'extrem') {
@@ -1412,9 +1512,9 @@ export class Game {
     if (w.kind !== 'gun') return false;
     if ((p.weapon.loaded ?? 0) >= w.magazine!) return false;
     if (!this.hasItem(w.ammo!)) return false;
-    p.reloadT = (w.magazine! > 2 ? 1.6 : 1.2) * (1 - this.skill('schiessen') * 0.06);
-    this.onSound('reload', p.x, p.y);
-    this.msg('Lade nach …');
+    p.reloadT = (w.id === 'bogen' ? 0.6 : w.magazine! > 2 ? 1.6 : 1.2) * (1 - this.skill('schiessen') * 0.06);
+    this.onSound(w.id === 'bogen' ? 'click' : 'reload', p.x, p.y);
+    if (w.id !== 'bogen') this.msg('Lade nach …');
     return true;
   }
   private finishReload() {
@@ -1738,6 +1838,22 @@ export class Game {
         const s = Math.hypot(cx - fx, cy - fy);
         if (s < bs) { bs = s; best = t; }
       }
+    // potatoes
+    if (!best) {
+      const fx2 = Math.floor(p.x + Math.cos(p.angle) * 0.7), fy2 = Math.floor(p.y + Math.sin(p.angle) * 0.7);
+      const crop = this.crops.find((c) => (c.x === fx2 && c.y === fy2) || (c.x === Math.floor(p.x) && c.y === Math.floor(p.y)));
+      if (crop) {
+        const days = (this.time - crop.at) / 60 / 24;
+        best = { i: w.idx(crop.x, crop.y), x: crop.x, y: crop.y, kind: 'crop', label: days >= 2 ? 'Kartoffeln ernten' : `Kartoffeln wachsen (${Math.min(99, Math.round(days * 50))} %)` };
+      }
+    }
+    // the dog
+    const dg = this.dog;
+    if (dg && !dg.dead && !best && Math.hypot(dg.x - p.x, dg.y - p.y) < 1.6) {
+      const dx = Math.floor(dg.x), dy = Math.floor(dg.y);
+      const food = DOG_FOOD.some((id) => this.hasItem(id));
+      best = { i: w.idx(dx, dy), x: dx, y: dy, kind: 'dog', label: dg.tame ? (food && dg.hp < 50 ? `${dg.name} füttern` : `${dg.name} streicheln`) : food ? 'Hund füttern' : 'Ein streunender Hund' };
+    }
     // an animal you killed
     const body = this.nearAnimalBody();
     if (body && !best) {
@@ -1814,6 +1930,26 @@ export class Game {
       case 'furniture':
         this.msg('Ein schwerer Tisch. Du kannst ihn schieben – zum Beispiel vor eine Tür.');
         return null;
+      case 'crop': {
+        const k = this.crops.findIndex((c) => c.x === t.x && c.y === t.y);
+        if (k < 0) return null;
+        if ((this.time - this.crops[k].at) / 60 / 24 < 2) { this.msg('Noch nicht reif.'); return null; }
+        this.crops.splice(k, 1);
+        addItem(p.inv, makeItem('kartoffel', this.rng.int(3, 5)));
+        if (this.rng.chance(0.5)) addItem(p.inv, makeItem('saatgut', 1));
+        this.stats.harvested = (this.stats.harvested ?? 0) + 1;
+        this.xp('zimmern', 4);
+        this.onSound('pickup', p.x, p.y);
+        this.msg('Geerntet! Brate die Kartoffeln am Feuer.', 'good');
+        this.onInvChange();
+        return null;
+      }
+      case 'dog': {
+        const dg = this.dog!;
+        if (!dg.tame || (dg.hp < 50 && DOG_FOOD.some((id) => this.hasItem(id)))) this.feedDog();
+        else { this.msg(`${dg.name} wedelt mit dem Schwanz.`, 'good'); this.onSound('whine', dg.x, dg.y); }
+        return null;
+      }
       case 'animal': {
         const an = this.nearAnimalBody();
         if (an) this.butcher(an);
@@ -2158,6 +2294,19 @@ export class Game {
         break;
       case 'tool':
         if (it.id === 'funkgeraet') { this.onRadio(); return; }
+        if (it.id === 'saatgut') {
+          const w = this.world;
+          const tx = Math.floor(p.x + Math.cos(p.angle) * 0.9), ty = Math.floor(p.y + Math.sin(p.angle) * 0.9);
+          const tt = w.t(tx, ty);
+          if ((tt !== T.FIELD && tt !== T.GRASS && tt !== T.DIRT) || w.o(tx, ty) !== O.NONE || w.bid[w.idx(tx, ty)] >= 0 || this.crops.some((c) => c.x === tx && c.y === ty)) {
+            this.msg('Hier kannst du nichts pflanzen – such ein Feld oder eine Wiese.', 'warn'); return;
+          }
+          this.crops.push({ x: tx, y: ty, at: this.time });
+          this.consumeOne(it);
+          this.onSound('step_gras', p.x, p.y);
+          this.msg('Kartoffeln gepflanzt. In zwei Tagen kannst du ernten.', 'good');
+          break;
+        }
         if (it.id === 'lagerfeuer') {
           const fx = p.x + Math.cos(p.angle) * 0.9, fy = p.y + Math.sin(p.angle) * 0.9;
           if (this.collides(fx, fy, 0.3)) { this.msg('Hier ist kein Platz für ein Feuer.', 'warn'); return; }
@@ -2280,6 +2429,8 @@ export class Game {
       vehicles: this.vehicles,
       animals: this.animals.filter((a) => !a.dead || a.meat > 0).map((a) => [a.kind === 'hirsch' ? 1 : 0, Math.round(a.x * 10) / 10, Math.round(a.y * 10) / 10, a.dead ? 1 : 0, a.meat]),
       campfires: this.campfires,
+      dog: this.dog,
+      crops: this.crops,
       explored: packBits(this.explored),
       driving: this.driving ? this.vehicles.indexOf(this.driving) : -1,
     };
@@ -2337,6 +2488,8 @@ export class Game {
     if (data.vehicles) g.vehicles = data.vehicles;
     if (data.animals) g.animals = data.animals.map(([k, x, y, dead, meat]: number[]) => ({ kind: k ? 'hirsch' : 'hase', x, y, a: 0, hp: dead ? 0 : k ? 60 : 12, flee: 0, tx: x, ty: y, anim: 0, dead: !!dead, deadT: 9, meat }));
     if (data.campfires) g.campfires = data.campfires;
+    if (data.dog !== undefined) g.dog = data.dog;
+    if (data.crops) g.crops = data.crops;
     if (data.explored) unpackBits(data.explored, g.explored);
     if (data.driving >= 0) g.driving = g.vehicles[data.driving] ?? null;
     if (data.story) g.story.load(data.story);

@@ -105,6 +105,7 @@ export class Renderer3D {
   private shadows!: THREE.InstancedMesh;
   private doors!: THREE.InstancedMesh;
   private things!: THREE.InstancedMesh;
+  private cropMesh!: THREE.InstancedMesh;
   private ship!: THREE.Group;
   private dinghy!: THREE.Group;
   private heli!: THREE.Group;
@@ -113,6 +114,8 @@ export class Renderer3D {
   private snowPts!: THREE.Points;
   private animalGeo: Record<string, THREE.BufferGeometry> = {};
   private animalMeshes: THREE.Mesh[] = [];
+  private dogMesh: THREE.Group | null = null;
+  private dogTail: THREE.Mesh | null = null;
   private decals!: THREE.InstancedMesh;
   private decalNext = 0;
   private pools!: THREE.InstancedMesh;
@@ -286,7 +289,11 @@ export class Renderer3D {
     this.things.frustumCulled = false;
     this.things.count = 0;
     this.things.setColorAt(0, new THREE.Color(1, 1, 1));
-    this.scene.add(this.shadows, this.decals, this.pools, this.bits, this.smoke, this.doors, this.things);
+    this.cropMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.22, 0.5, 6).translate(0, 0.25, 0), new THREE.MeshLambertMaterial({ color: 0xffffff }), 240);
+    this.cropMesh.frustumCulled = false;
+    this.cropMesh.count = 0;
+    this.cropMesh.setColorAt(0, new THREE.Color(1, 1, 1));
+    this.scene.add(this.shadows, this.decals, this.pools, this.bits, this.smoke, this.doors, this.things, this.cropMesh);
     this.buildRescueModels();
     for (const d of game.decals) this.addDecal(d);
     game.onDecal = (d) => this.addDecal(d);
@@ -545,6 +552,36 @@ export class Renderer3D {
       else m.rotation.set(0, -an.a, run ? Math.sin(an.anim * 1.5) * 0.12 : Math.sin(this.time * 0.8 + an.x) * 0.03, 'YXZ');
     }
     for (; n < this.animalMeshes.length; n++) this.animalMeshes[n].visible = false;
+    // the dog
+    const dg = g.dog;
+    if (!this.dogMesh) {
+      const b = new Batch();
+      b.box(-0.3, 0.32, -0.12, 0.28, 0.56, 0.12, '#8a6a42');
+      b.box(0.22, 0.46, -0.1, 0.46, 0.68, 0.1, '#8a6a42');
+      b.box(0.44, 0.5, -0.06, 0.6, 0.6, 0.06, '#7a5a36');
+      b.box(0.58, 0.55, -0.025, 0.62, 0.6, 0.025, '#1a1a1a');
+      for (const z of [-0.07, 0.07]) b.box(0.26, 0.66, z - 0.03, 0.34, 0.78, z + 0.03, '#5a3e22');
+      for (const [x, z] of [[-0.22, -0.08], [-0.22, 0.08], [0.2, -0.08], [0.2, 0.08]]) b.box(x - 0.035, 0, z - 0.035, x + 0.035, 0.36, z + 0.035, '#6a4a2a');
+      b.box(-0.02, 0.54, -0.125, 0.06, 0.56, 0.125, '#c0392b');
+      this.dogMesh = new THREE.Group();
+      const body = b.mesh(this.mat.prop)!;
+      body.castShadow = true;
+      this.dogMesh.add(body);
+      const tb = new Batch();
+      tb.box(-0.02, 0, -0.025, 0.02, 0.26, 0.025, '#8a6a42');
+      this.dogTail = tb.mesh(this.mat.prop)!;
+      this.dogTail.position.set(-0.3, 0.52, 0);
+      this.dogMesh.add(this.dogTail);
+      this.scene.add(this.dogMesh);
+    }
+    this.dogMesh.visible = !!dg;
+    if (dg) {
+      const run = dg.moving && !dg.dead;
+      this.dogMesh.position.set(dg.x, run ? Math.abs(Math.sin(dg.anim * 1.6)) * 0.07 : 0, dg.y);
+      if (dg.dead) this.dogMesh.rotation.set(Math.PI / 2, -dg.a, 0, 'YXZ');
+      else this.dogMesh.rotation.set(0, -dg.a, run ? Math.sin(dg.anim * 1.6) * 0.1 : 0, 'YXZ');
+      this.dogTail!.rotation.set(Math.sin(this.time * (dg.tame ? 14 : 4)) * (dg.tame ? 0.6 : 0.2), 0, -0.6);
+    }
   }
 
   /** cars you can drive, drawn where they are */
@@ -1819,6 +1856,22 @@ export class Renderer3D {
       }
     this.pools.count = pools;
     this.pools.instanceMatrix.needsUpdate = true;
+    // potato plants: little mounds that grow green, then flower when ripe
+    let cn = 0;
+    for (const c of game.crops) {
+      if (cn >= 240 || Math.abs(c.x - p.x) > 26 || Math.abs(c.y - p.y) > 26) continue;
+      const grow = Math.min(1, (game.time - c.at) / 60 / 48);
+      const sz = 0.25 + grow * 0.85;
+      for (const [ox, oz] of [[0.3, 0.3], [0.7, 0.35], [0.5, 0.72]]) {
+        if (cn >= 240) break;
+        this.m4.makeScale(sz, sz * (0.6 + grow * 0.6), sz).setPosition(c.x + ox, 0, c.y + oz);
+        this.cropMesh.setMatrixAt(cn, this.m4);
+        this.cropMesh.setColorAt(cn++, this.c3.set(grow >= 1 ? '#8ac03a' : grow > 0.4 ? '#4a8a2a' : '#6a5a3a'));
+      }
+    }
+    this.cropMesh.count = cn;
+    this.cropMesh.instanceMatrix.needsUpdate = true;
+    if (this.cropMesh.instanceColor) this.cropMesh.instanceColor.needsUpdate = true;
     // bottles and clocks flying, clocks ringing on the ground
     let tn = 0;
     for (const q of game.projectiles) {
@@ -1903,16 +1956,17 @@ export class Renderer3D {
       const b = new Batch();
       const len = d.kind === 'gun' ? (id === 'flinte' ? 0.9 : 0.35) : Math.min(1.2, (d.reach ?? 1) * 0.85);
       const wood = ['axt', 'schaufel', 'schlaeger', 'hammer', 'nagelschlaeger', 'speer'].includes(id);
-      b.box(-0.08, -0.03, -0.03, len, 0.03, 0.03, d.kind === 'gun' ? '#222222' : wood ? '#8a6038' : '#a8aeb4');
+      if (id !== 'bogen') b.box(-0.08, -0.03, -0.03, len, 0.03, 0.03, d.kind === 'gun' ? '#222222' : wood ? '#8a6038' : '#a8aeb4');
       if (id === 'axt') b.box(len - 0.12, -0.02, -0.18, len, 0.02, 0.05, '#c0c6cb');
       if (id === 'schaufel') b.box(len - 0.05, -0.12, -0.1, len + 0.25, 0.02, 0.1, '#8a9096');
       if (id === 'hammer') b.box(len - 0.06, -0.06, -0.1, len + 0.04, 0.06, 0.1, '#555555');
       if (id === 'schlaeger' || id === 'nagelschlaeger') b.box(len * 0.55, -0.055, -0.055, len, 0.055, 0.055, '#9a6a40');
       if (id === 'nagelschlaeger') for (let k = 0; k < 6; k++) { const x0 = len * (0.62 + k * 0.06); const up = k % 2 ? 1 : -1; b.box(x0, up > 0 ? 0.05 : -0.1, -0.01, x0 + 0.015, up > 0 ? 0.1 : -0.05, 0.01, '#c8ccd0'); }
       if (id === 'speer') b.box(len, -0.03, -0.012, len + 0.22, 0.03, 0.012, '#d0d4d8');
+      if (id === 'bogen') { b.add(new THREE.TorusGeometry(0.45, 0.02, 4, 12, Math.PI * 0.9).rotateZ(Math.PI * 0.55).translate(0.1, 0, 0), col('#8a5a2a')); b.box(0.12, -0.42, -0.005, 0.13, 0.42, 0.005, '#e8e4d8'); }
       if (id === 'machete') b.box(0.1, -0.06, -0.01, len, 0.04, 0.01, '#c8ccd0');
       if (id === 'pfanne') b.add(new THREE.CylinderGeometry(0.17, 0.15, 0.05, 12).rotateX(Math.PI / 2).translate(len + 0.12, 0, 0), col('#2a2a2e'));
-      if (d.kind === 'gun') b.box(0.02, -0.15, -0.03, 0.1, 0, 0.03, '#222222');
+      if (d.kind === 'gun' && id !== 'bogen') b.box(0.02, -0.15, -0.03, 0.1, 0, 0.03, '#222222');
       const mesh = b.mesh(this.mat.prop);
       this.weapon.geometry.dispose();
       this.weapon.geometry = mesh ? mesh.geometry : new THREE.BufferGeometry();

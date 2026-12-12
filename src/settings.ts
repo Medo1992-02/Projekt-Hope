@@ -4,6 +4,7 @@ export interface Settings {
   quality: 'auto' | 'niedrig' | 'mittel' | 'hoch' | 'ultra';
   style: '3d' | '2d';
   sound: 'aus' | 'leise' | 'normal' | 'laut';
+  music: 'aus' | 'leise' | 'normal';
   zoom: 'nah' | 'normal' | 'weit';
   nights: 'hell' | 'normal' | 'dunkel';
   shake: boolean;
@@ -19,6 +20,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quality: 'auto',
   style: '3d',
   sound: 'normal',
+  music: 'normal',
   zoom: 'normal',
   nights: 'normal',
   shake: true,

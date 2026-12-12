@@ -805,7 +805,7 @@ export class UI {
       case 'melee': case 'gun': return p.weapon === it ? 'Wegstecken' : 'Ausrüsten';
       case 'ammo': return 'Nachladen';
       case 'bag': return p.bag === it ? 'Abnehmen' : 'Anlegen';
-      case 'tool': return it.id === 'geschenk' ? 'Auspacken' : it.id === 'funkgeraet' ? 'Zuhören' : it.id === 'notiz' ? 'Lesen' : it.id === 'benzin' ? 'Tanken' : '';
+      case 'tool': return it.id === 'geschenk' ? 'Auspacken' : it.id === 'funkgeraet' ? 'Zuhören' : it.id === 'notiz' ? 'Lesen' : it.id === 'benzin' ? 'Tanken' : it.id === 'saatgut' ? 'Pflanzen' : it.id === 'lagerfeuer' ? 'Anzünden' : '';
       case 'throw': return 'Werfen';
       default: return '';
     }

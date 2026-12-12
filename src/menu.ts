@@ -11,7 +11,7 @@ import {
 } from './character';
 
 /** shown in the menus, so you can tell which build you are playing */
-export const VERSION = '2.1 · Autos, Jagd & Schnee';
+export const VERSION = '2.2 · Hund, Bogen & Musik';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -69,6 +69,7 @@ export function buildSettings(): HTMLElement {
       : { niedrig: 'Für schwache Handys: weniger Pixel, keine Schatten, kein Wind.', mittel: 'Wind, Wasser, Wolken und Regen. Gut für die meisten Handys.', hoch: 'Echte Schatten, Grasbüschel, Feuerschein. Für neue Handys und PCs.', ultra: 'Alles an, dazu Filmkorn und mehr Regen. Für starke PCs.' }[v]));
   box.append(el('h3', '', 'Ton'));
   box.append(segmented('Lautstärke', settings.sound, [['aus', 'Aus'], ['leise', 'Leise'], ['normal', 'Normal'], ['laut', 'Laut']], set('sound')));
+  box.append(segmented('Musik', settings.music, [['aus', 'Aus'], ['leise', 'Leise'], ['normal', 'Normal']], set('music')));
   box.append(el('h3', '', 'Bild'));
   box.append(segmented('Zoom', settings.zoom, [['nah', 'Nah'], ['normal', 'Normal'], ['weit', 'Weit']], set('zoom')));
   box.append(segmented('Nächte', settings.nights, [['hell', 'Hell'], ['normal', 'Normal'], ['dunkel', 'Stockdunkel']], set('nights'),

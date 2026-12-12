@@ -8,7 +8,7 @@ import { icon } from './icons';
 import { ACHIEVEMENTS } from './progress';
 import { Menu } from './menu';
 import { playIntro } from './intro';
-import { unlockAudio, play, setVolume, updateAmbience } from './audio';
+import { unlockAudio, play, setVolume, updateAmbience, updateMusic } from './audio';
 import { hash2 } from './rng';
 import { O } from './world';
 import { trackFrame, currentLevel, LEVEL_NAMES } from './quality';
@@ -187,8 +187,11 @@ function loop(now: number) {
           const burning = (o === O.CAR && hash2(x, y, w.seed + 99) < 0.22) || (o === O.BARREL && hash2(x, y, w.seed + 55) < 0.3);
           if (burning) fire = Math.max(fire, 1 - Math.hypot(x - p.x, y - p.y) / 7);
         }
+      for (const f of [...game.fires, ...game.campfires]) fire = Math.max(fire, 1 - Math.hypot(f.x - p.x, f.y - p.y) / 8);
       updateAmbience({ rain: game.rain, night: game.darkness(), fire, indoors: game.playerBuilding() >= 0, menu: false, heart: game.player.hp > 0 && game.player.hp < 35 ? 1 - game.player.hp / 35 : 0 });
-    } else updateAmbience({ rain: 0, night: 0.6, fire: 0, indoors: false, menu: true });
+      const hunted = game.zombies.some((z) => !z.dead && z.state === 'chase' && Math.hypot(z.x - game!.player.x, z.y - game!.player.y) < 14);
+      updateMusic(game.over ? 'none' : hunted || game.story.bloodMoon ? 'danger' : game.darkness() > 0.5 ? 'night' : 'day');
+    } else { updateAmbience({ rain: 0, night: 0.6, fire: 0, indoors: false, menu: true }); updateMusic(document.getElementById('intro') ? 'none' : 'menu'); }
   }
   if (fpsT > 500) {
     if (settings.fps) $('fps').textContent = `${Math.round((fpsN * 1000) / fpsT)} FPS · ${LEVEL_NAMES[currentLevel()]}`;

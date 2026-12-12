@@ -338,6 +338,30 @@ export class Renderer {
         if (big) { ctx.fillRect(sx - 9, sy - 18 - bob, 2, 16); ctx.fillRect(sx + 7, sy - 18 - bob, 2, 16); ctx.fillRect(sx + (Math.cos(an.a) > 0 ? 8 : -12), sy - 34 - bob, 4, 12); }
       });
     }
+    for (const c of game.crops) {
+      if (Math.abs(c.x - p.x) > 30 || Math.abs(c.y - p.y) > 30) continue;
+      addAt(c.x + 0.5, c.y + 0.5, () => {
+        const grow = Math.min(1, (game.time - c.at) / 60 / 48);
+        ctx.fillStyle = grow >= 1 ? '#8ac03a' : grow > 0.4 ? '#4a8a2a' : '#6a5a3a';
+        for (const [ox, oy] of [[0.3, 0.3], [0.7, 0.35], [0.5, 0.72]]) {
+          const sx = isoX(c.x + ox, c.y + oy), sy = isoY(c.x + ox, c.y + oy);
+          ctx.beginPath(); ctx.moveTo(sx - 4 - grow * 3, sy); ctx.lineTo(sx, sy - 5 - grow * 10); ctx.lineTo(sx + 4 + grow * 3, sy); ctx.fill();
+        }
+      });
+    }
+    const dg = game.dog;
+    if (dg) addAt(dg.x, dg.y, () => {
+      const sx = isoX(dg.x, dg.y), sy = isoY(dg.x, dg.y);
+      const bob = dg.moving ? Math.abs(Math.sin(dg.anim * 1.6)) * 3 : 0;
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath(); ctx.ellipse(sx, sy, 9, 4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#8a6a42';
+      if (dg.dead) { ctx.beginPath(); ctx.ellipse(sx, sy - 3, 10, 4, 0, 0, Math.PI * 2); ctx.fill(); return; }
+      ctx.beginPath(); ctx.ellipse(sx, sy - 11 - bob, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
+      const f = Math.cos(dg.a) - Math.sin(dg.a) > 0 ? 1 : -1;
+      ctx.beginPath(); ctx.ellipse(sx + f * 9, sy - 16 - bob, 5, 4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#c0392b'; ctx.fillRect(sx + f * 4 - 1, sy - 15 - bob, 3, 3);
+    });
     for (const c of game.campfires) addAt(c.x, c.y, () => {
       const sx = isoX(c.x, c.y), sy = isoY(c.x, c.y), fl = Math.sin(performance.now() / 80) * 0.5 + 0.5;
       ctx.fillStyle = '#4a2e18'; ctx.fillRect(sx - 9, sy - 3, 18, 4);

@@ -7,7 +7,7 @@ type Sound =
   | 'step' | 'swing' | 'hit' | 'gore' | 'shot' | 'shotgun' | 'reload' | 'door' | 'glass' | 'hammer' | 'bang'
   | 'groan' | 'growl' | 'hurt' | 'eat' | 'drink' | 'pickup' | 'click' | 'death' | 'smash'
   | 'step_gras' | 'step_holz' | 'step_wasser' | 'whoosh' | 'headpop' | 'thud' | 'boom' | 'scream' | 'gurgle'
-  | 'intro' | 'climb' | 'push' | 'levelup' | 'achieve' | 'radio' | 'heli' | 'horn' | 'fire' | 'throw' | 'ring' | 'glassbreak' | 'craft' | 'plane' | 'engine' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
+  | 'intro' | 'climb' | 'push' | 'levelup' | 'achieve' | 'radio' | 'heli' | 'horn' | 'fire' | 'throw' | 'ring' | 'glassbreak' | 'craft' | 'plane' | 'engine' | 'bow' | 'bark' | 'whine' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
 
 const VOLUME = { aus: 0, leise: 0.35, normal: 0.7, laut: 1 };
 
@@ -237,6 +237,9 @@ export function play(name: Sound, dist = 0, pan = 0) {
     case 'ring': for (let k = 0; k < 8; k++) setTimeout(() => { if (ctx) tone('square', k % 2 ? 2400 : 2000, k % 2 ? 2400 : 2000, 0.06, 0.07, out); }, k * 70); break;
     case 'craft': burst(0.08, 0.3, 'bandpass', 1500, out, 3); setTimeout(() => { if (ctx) { burst(0.08, 0.3, 'bandpass', 1100, out, 3); tone('triangle', 880, 1320, 0.12, 0.08, out); } }, 160); break;
     case 'engine': tone('sawtooth', 48 + Math.random() * 6, 44, 0.5, 0.1, out); burst(0.5, 0.12, 'lowpass', 200, out, 1, 0.05); break;
+    case 'bow': tone('triangle', 180, 90, 0.12, 0.3, out); { const s2 = noise(0.2); const f = filtered('bandpass', 1800, 2); const g = ctx.createGain(); env(g, 0.25, 0.01, 0.18); s2.connect(f).connect(g).connect(out); } break;
+    case 'bark': for (let k = 0; k < 2; k++) setTimeout(() => { if (ctx) { tone('sawtooth', 420, 260, 0.12, 0.22, out); burst(0.1, 0.25, 'bandpass', 900, out, 3); } }, k * 220); break;
+    case 'whine': tone('sine', 900, 600, 0.6, 0.08, out); break;
     case 'thud': tone('sine', 85, 35, 0.4, 0.8, out); burst(0.25, 0.4, 'lowpass', 400, out); break;
     case 'boom': {
       tone('sine', 70, 28, 2.2, 1.0, out); tone('triangle', 140, 50, 1.2, 0.35, out);
@@ -336,4 +339,76 @@ function beat(at: number, vol: number) {
   g.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
   o.connect(g).connect(master!);
   o.start(at); o.stop(at + 0.2);
+}
+
+// ------------------------------------------------------------------ music
+
+type MusicMode = 'menu' | 'day' | 'night' | 'danger' | 'none';
+const MUSIC_VOL = { aus: 0, leise: 0.35, normal: 0.7 };
+let music: { bus: GainNode; danger: GainNode; next: number; step: number; dangerNext: number } | null = null;
+/** chords as MIDI notes: a slow, sad progression in D minor */
+const CHORDS = [[50, 57, 62, 65], [46, 53, 58, 62], [41, 48, 53, 57], [45, 52, 57, 61], [50, 57, 60, 65], [43, 50, 55, 58]];
+const SCALE = [62, 65, 67, 69, 72, 74, 77];
+const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+
+function pad(freq: number, at: number, dur: number, vol: number, out: AudioNode) {
+  for (const det of [-6, 5]) {
+    const o = ctx!.createOscillator(); const g = ctx!.createGain(); const f = filtered('lowpass', 900, 0.4);
+    o.type = 'sawtooth'; o.frequency.value = freq; o.detune.value = det;
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(vol, at + dur * 0.35);
+    g.gain.setValueAtTime(vol, at + dur * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur * 1.15);
+    o.connect(f).connect(g).connect(out);
+    o.start(at); o.stop(at + dur * 1.2);
+  }
+}
+function pluck(freq: number, at: number, vol: number, out: AudioNode) {
+  const o = ctx!.createOscillator(); const g = ctx!.createGain();
+  o.type = 'triangle'; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(vol, at + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + 2.4);
+  o.connect(g).connect(out);
+  o.start(at); o.stop(at + 2.5);
+}
+
+/** generated background music that follows the mood of the game */
+export function updateMusic(mode: MusicMode) {
+  if (!ctx || !master) return;
+  if (!music) {
+    const bus = ctx.createGain(); bus.gain.value = 0; bus.connect(master);
+    const danger = ctx.createGain(); danger.gain.value = 0; danger.connect(master);
+    music = { bus, danger, next: ctx.currentTime + 0.5, step: 0, dangerNext: ctx.currentTime };
+  }
+  const t = ctx.currentTime;
+  const vol = MUSIC_VOL[settings.music] * (settings.sound === 'aus' ? 0 : 1);
+  const want = mode === 'none' ? 0 : mode === 'danger' ? 0.5 : mode === 'day' ? 0.6 : 1;
+  music.bus.gain.setTargetAtTime(vol * want * 0.5, t, 1.5);
+  music.danger.gain.setTargetAtTime(mode === 'danger' ? vol * 0.55 : 0, t, 0.8);
+  if (vol <= 0 || mode === 'none') return;
+  // the next chord and a few notes over it
+  if (t > music.next - 0.2) {
+    const dur = mode === 'menu' ? 7 : mode === 'night' ? 8 : 6;
+    const ch = CHORDS[music.step % CHORDS.length];
+    const shift = mode === 'night' ? -12 : 0;
+    ch.forEach((m, k) => pad(hz(m + shift + (k === 0 ? -12 : 0)), music!.next, dur, k === 0 ? 0.05 : 0.03, music!.bus));
+    const notes = mode === 'day' ? 2 : 3;
+    for (let k = 0; k < notes; k++) if (Math.random() < 0.75) pluck(hz(SCALE[Math.floor(Math.random() * SCALE.length)] + (mode === 'night' ? -12 : 0)), music.next + 0.8 + k * (dur / notes) + Math.random() * 0.4, 0.05, music.bus);
+    music.step++;
+    music.next += dur;
+    if (music.next < t) music.next = t + 0.5;
+  }
+  // when you are hunted: a pulsing low drone
+  if (mode === 'danger' && t > music.dangerNext - 0.1) {
+    for (let k = 0; k < 4; k++) {
+      const at = Math.max(t, music.dangerNext) + k * 0.5;
+      const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.type = 'sawtooth'; o.frequency.value = k % 2 ? 43.6 : 41.2;
+      const f = filtered('lowpass', 260, 2);
+      g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.16, at + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.45);
+      o.connect(f).connect(g).connect(music.danger); o.start(at); o.stop(at + 0.5);
+    }
+    music.dangerNext = Math.max(t, music.dangerNext) + 2;
+  }
 }
