@@ -1,8 +1,9 @@
+import { character } from './character';
 // 3D view in the style of early-2000s console games, drawn with WebGL (three.js).
 // Low-poly models, small textures, vertex colours, fog, and a dynamic resolution that keeps the game above 30 fps.
 
 import * as THREE from 'three';
-import { Game, Zombie } from './game';
+import { Game, Zombie, zombieKind, ZombieKind, SwingKind } from './game';
 import { World, T, O, B, Building } from './world';
 import { hash2 } from './rng';
 import { ITEMS } from './items';
@@ -11,13 +12,34 @@ import { settings, onSettingsChange } from './settings';
 import { quality, onQualityChange, currentLevel } from './quality';
 import { anyGroundColor, groundColor, waterDepth, buildMinimap } from './colors';
 import {
-  Batch, col, noiseTexture, wallTexture, roofTexture, blobTexture, splatTexture, flameTexture, labelTexture,
+  Batch, col, noiseTexture, waterTexture, wallTexture, roofTexture, blobTexture, splatTexture, flameTexture, labelTexture,
   burntWallTexture, graffitiTexture, shirtTexture, jeansTexture, skinTexture, headTexture,
 } from './three-kit';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 type Rig = 'p' | 'z';
-const PART_NAMES = ['chest', 'pelvis', 'neck', 'head', 'hair', 'sleeve', 'upper', 'fore', 'hand', 'thigh', 'shin', 'foot'] as const;
+const PART_NAMES = ['chest', 'pelvis', 'neck', 'head', 'hair', 'sleeve', 'upper', 'fore', 'hand', 'thigh', 'shin', 'foot', 'eyes', 'wound', 'band', 'beard', 'hairlong', 'pack'] as const;
+/** [torso twist, right upper arm, right elbow, left upper arm, left elbow, right arm out, lean] for an attack at progress u (0..1) */
+function attackPose(kind: SwingKind, u: number): number[] {
+  const idle = [0, 0.75, 0.95, 0.65, 1.05, 0.1, 0];
+  const P: Record<SwingKind, number[][]> = {
+    // pull the blade back, then a fast thrust forward
+    stich: [[0.4, 0.45, 2.0, 0.6, 1.0, 0.25, -0.05], [-0.3, 1.55, 0.05, 0.45, 1.3, 0.05, 0.18]],
+    faust: [[0.45, 0.5, 2.2, 1.1, 1.9, 0.3, -0.05], [-0.35, 1.5, 0.08, 0.9, 1.9, 0.0, 0.15]],
+    // wound back over the right shoulder, then a wide two-handed swing across
+    schwung: [[1.15, 1.4, 0.55, 1.3, 0.7, 0.9, -0.05], [-1.2, 1.45, 0.15, 1.45, 0.25, -0.15, 0.12]],
+    // raised high above the head, then brought down hard
+    hieb: [[0.15, 2.95, 0.75, 2.75, 0.85, 0.15, -0.2], [0.0, 0.8, 0.12, 0.75, 0.25, 0.05, 0.4]],
+  };
+  const [wind, hit] = P[kind];
+  const mix = (a: number[], b: number[], k: number) => a.map((v, i) => v + (b[i] - v) * k);
+  const ease = (k: number) => k * k * (3 - 2 * k);
+  if (u < 0.35) return mix(idle, wind, ease(u / 0.35));
+  if (u < 0.55) { const k = (u - 0.35) / 0.2; return mix(wind, hit, k * k); }
+  return mix(hit, idle, ease((u - 0.55) / 0.45));
+}
+
+const PART_COUNT: Partial<Record<string, number>> = { sleeve: 2, upper: 2, fore: 2, hand: 2, thigh: 2, shin: 2, foot: 2, wound: 10, band: 6, pack: 3 };
 type PartName = typeof PART_NAMES[number];
 interface Fire { x: number; y: number; flame: boolean }
 
@@ -81,6 +103,23 @@ export class Renderer3D {
   private ash: THREE.Points;
   private graffiti = new Map<string, { tex: THREE.CanvasTexture; aspect: number }>();
   private shadows!: THREE.InstancedMesh;
+  private doors!: THREE.InstancedMesh;
+  private things!: THREE.InstancedMesh;
+  private cropMesh!: THREE.InstancedMesh;
+  private crowMesh!: THREE.InstancedMesh;
+  private ship!: THREE.Group;
+  private dinghy!: THREE.Group;
+  private heli!: THREE.Group;
+  private rotor!: THREE.Mesh;
+  private cars = new Map<object, THREE.Group>();
+  private fishBoat: THREE.Mesh | null = null;
+  private snowPts!: THREE.Points;
+  private waterTex!: THREE.Texture;
+  private waterTex2!: THREE.Texture;
+  private animalGeo: Record<string, THREE.BufferGeometry> = {};
+  private animalMeshes: THREE.Mesh[] = [];
+  private dogMesh: THREE.Group | null = null;
+  private dogTail: THREE.Mesh | null = null;
   private decals!: THREE.InstancedMesh;
   private decalNext = 0;
   private pools!: THREE.InstancedMesh;
@@ -116,7 +155,11 @@ export class Renderer3D {
     this.mat.propFade = lam({ vertexColors: true, map: this.tex.noise, transparent: true, opacity: 0.28, depthWrite: false });
     this.mat.roof = lam({ vertexColors: true, map: this.tex.roof, side: THREE.DoubleSide });
     this.mat.roofFade = lam({ vertexColors: true, map: this.tex.roof, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
-    this.mat.water = lam({ vertexColors: true, map: this.tex.noise, transparent: true, opacity: 0.82, depthWrite: false });
+    this.waterTex = waterTexture();
+    this.waterTex2 = this.waterTex.clone();
+    this.mat.water = currentLevel() === 'niedrig'
+      ? lam({ vertexColors: true, map: this.waterTex, transparent: true, opacity: 0.84, depthWrite: false })
+      : new THREE.MeshPhongMaterial({ vertexColors: true, map: this.waterTex, specularMap: this.waterTex2, shininess: 70, specular: new THREE.Color(0x8fa4b8), transparent: true, opacity: 0.85, depthWrite: false });
     this.mat.glass = lam({ color: 0xa9d3e6, transparent: true, opacity: 0.45, depthWrite: false });
     this.mat.shadow = new THREE.MeshBasicMaterial({ map: this.tex.blob, transparent: true, depthWrite: false });
     this.mat.decal = new THREE.MeshLambertMaterial({ alphaMap: this.tex.splat, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -188,6 +231,13 @@ export class Renderer3D {
       thigh: lathe([[0.09, 0.02], [0.092, -0.06], [0.082, -0.2], [0.066, -0.36], [0.062, -0.44]], 12),
       shin: lathe([[0.064, 0.03], [0.068, -0.08], [0.062, -0.17], [0.048, -0.34], [0.043, -0.44]], 12),
       foot: new THREE.BoxGeometry(0.25, 0.08, 0.1).translate(0.045, 0, 0),
+      // glowing eyes, a lump of blood and a ring of bandage
+      eyes: mergeGeometries([new THREE.SphereGeometry(0.016, 6, 4).translate(0.094, 0.026, 0.036), new THREE.SphereGeometry(0.016, 6, 4).translate(0.094, 0.026, -0.036)], false)!,
+      wound: new THREE.IcosahedronGeometry(1, 1),
+      band: new THREE.CylinderGeometry(1, 1, 1, 12, 1, true),
+      beard: new THREE.SphereGeometry(0.1, 12, 6, Math.PI / 2, Math.PI, Math.PI * 0.5, Math.PI * 0.4).scale(1.08, 1.05, 0.9).translate(0.006, -0.012, 0),
+      hairlong: new THREE.SphereGeometry(0.106, 12, 8, -Math.PI / 2, Math.PI, Math.PI * 0.25, Math.PI * 0.5).scale(1.12, 1.35, 0.94).translate(-0.012, -0.02, 0),
+      pack: new THREE.BoxGeometry(1, 1, 1),
     };
     const tex = { shirtP: shirtTexture(false), shirtZ: shirtTexture(true), legP: jeansTexture(false), legZ: jeansTexture(true), waistP: jeansTexture(false, true), waistZ: jeansTexture(true, true) };
     const mats = {
@@ -198,19 +248,23 @@ export class Renderer3D {
       face: { p: lam({ map: headTexture(false) }), z: lam({ map: headTexture(true) }) },
     };
     const plain = lam({});
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+    const woundMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x220000 });
+    const bandMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     for (const rig of ['p', 'z'] as Rig[]) {
       const matFor: Record<PartName, THREE.Material> = {
         chest: mats.shirt[rig], sleeve: mats.shirt[rig], pelvis: mats.waist[rig], thigh: mats.legs[rig], shin: mats.legs[rig],
         upper: mats.skin[rig], fore: mats.skin[rig], hand: mats.skin[rig], neck: mats.skin[rig], head: mats.face[rig], hair: plain, foot: plain,
+        eyes: eyeMat, wound: woundMat, band: bandMat, beard: plain, hairlong: plain, pack: plain,
       };
       for (const name of PART_NAMES) {
-        const count = ['sleeve', 'upper', 'fore', 'hand', 'thigh', 'shin', 'foot'].includes(name) ? 2 : 1;
+        const count = PART_COUNT[name] ?? 1;
         const m = new THREE.InstancedMesh(geo[name], matFor[name], (rig === 'p' ? 2 : MAX_PEOPLE) * count);
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         m.setColorAt(0, new THREE.Color(1, 1, 1));
         m.count = 0;
         m.frustumCulled = false;
-        m.castShadow = true;
+        m.castShadow = name !== 'eyes' && name !== 'wound';
         this.parts[rig][name] = m;
         this.scene.add(m);
       }
@@ -234,7 +288,29 @@ export class Renderer3D {
     this.smoke = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.5, 0), this.mat.smoke, 120);
     this.smoke.frustumCulled = false;
     this.smoke.count = 0;
-    this.scene.add(this.shadows, this.decals, this.pools, this.bits, this.smoke);
+    this.doors = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), 40);
+    this.doors.frustumCulled = false;
+    this.doors.count = 0;
+    this.doors.castShadow = true;
+    this.doors.setColorAt(0, new THREE.Color('#6b4423'));
+    this.things = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x111111 }), 30);
+    this.things.frustumCulled = false;
+    this.things.count = 0;
+    this.things.setColorAt(0, new THREE.Color(1, 1, 1));
+    this.cropMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.22, 0.5, 6).translate(0, 0.25, 0), new THREE.MeshLambertMaterial({ color: 0xffffff }), 240);
+    this.cropMesh.frustumCulled = false;
+    this.cropMesh.count = 0;
+    this.cropMesh.setColorAt(0, new THREE.Color(1, 1, 1));
+    const bird = new Batch();
+    bird.box(-0.09, 0, -0.04, 0.07, 0.08, 0.04, '#141418');
+    bird.box(0.05, 0.05, -0.03, 0.12, 0.11, 0.03, '#141418');
+    bird.box(0.12, 0.07, -0.01, 0.16, 0.09, 0.01, '#8a7020');
+    bird.box(-0.04, 0.07, -0.16, 0.04, 0.085, 0.16, '#1e1e24');
+    this.crowMesh = new THREE.InstancedMesh(bird.mesh(this.mat.prop)!.geometry, this.mat.prop, 260);
+    this.crowMesh.frustumCulled = false;
+    this.crowMesh.count = 0;
+    this.scene.add(this.shadows, this.decals, this.pools, this.bits, this.smoke, this.doors, this.things, this.cropMesh, this.crowMesh);
+    this.buildRescueModels();
     for (const d of game.decals) this.addDecal(d);
     game.onDecal = (d) => this.addDecal(d);
 
@@ -262,6 +338,14 @@ export class Renderer3D {
     this.ash = new THREE.Points(ag, new THREE.PointsMaterial({ color: 0xb8b4ae, size: 0.07, transparent: true, opacity: 0.75, depthWrite: false }));
     this.ash.frustumCulled = false;
     this.scene.add(this.ash);
+    const sg = new THREE.BufferGeometry();
+    const sp = new Float32Array(1200 * 3);
+    for (let k = 0; k < 1200; k++) { sp[k * 3] = Math.random() * 40 - 20; sp[k * 3 + 1] = Math.random() * 12; sp[k * 3 + 2] = Math.random() * 40 - 20; }
+    sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+    this.snowPts = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xf4f8ff, size: 0.09, transparent: true, opacity: 0.9, depthWrite: false }));
+    this.snowPts.frustumCulled = false;
+    this.snowPts.visible = false;
+    this.scene.add(this.snowPts);
 
     game.world.onChange = (i) => this.tileChanged(i);
     onSettingsChange(() => this.resize());
@@ -378,7 +462,7 @@ export class Renderer3D {
     this.camX += (p.x - this.camX) * k;
     this.camY += (p.y - this.camY) * k;
     // __camZoom: a closer camera for testing and screenshots
-    const z = ZOOM[settings.zoom] * ((window as unknown as { __camZoom?: number }).__camZoom ?? 1);
+    const z = ZOOM[settings.zoom] * ((window as unknown as { __camZoom?: number }).__camZoom ?? 1) * (game.over ? Math.max(0.55, 1 - game.deathT * 0.13) : 1);
     const shake = settings.shake ? game.shake * 0.25 : 0;
     const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
     this.camera.position.set(this.camX + 13 * z + sx, 17 * z, this.camY + 13 * z + sy);
@@ -390,7 +474,12 @@ export class Renderer3D {
     this.updatePeople();
     this.updateGore();
     this.updateFires();
+    this.updateRescue();
+    this.updateVehicles();
+    this.updateAnimals();
     this.updateRain(dt);
+    this.updateWater();
+    this.updateSnow(dt);
     this.updateAsh(dt);
     this.updateHighlight();
     this.gl.render(this.scene, this.camera);
@@ -398,6 +487,213 @@ export class Renderer3D {
   }
 
   // ------------------------------------------------------------------ world chunks
+
+  /** the navy ship, its rubber boat and the helicopter */
+  private buildRescueModels() {
+    const mk = (fill: (b: Batch) => void) => { const b = new Batch(); fill(b); const m = b.mesh(this.mat.prop)!; m.castShadow = true; return m; };
+    this.ship = new THREE.Group();
+    this.ship.add(mk((b) => {
+      b.box(-5, -0.4, -1.3, 4, 1.1, 1.3, '#5a646c');
+      b.add(new THREE.CylinderGeometry(0.01, 1.3, 2.2, 4, 1).rotateZ(-Math.PI / 2).rotateX(Math.PI / 4).scale(1, 0.75, 1).translate(5.1, 0.35, 0), col('#5a646c'));
+      b.box(-5, 1.1, -1.32, 4, 1.18, 1.32, '#3a4248');
+      b.box(-2.5, 1.1, -0.9, 0.8, 2.3, 0.9, '#6e7880');
+      b.box(-1.8, 2.3, -0.7, 0.3, 3.1, 0.7, '#7a848c');
+      b.box(-1.0, 2.5, -0.72, 0.2, 2.8, 0.72, '#1a2a3a');
+      b.box(-1.3, 3.1, -0.05, -1.2, 5.2, 0.05, '#2a2a2a');
+      b.box(-1.9, 4.6, -0.6, -0.6, 4.65, 0.6, '#2a2a2a');
+      b.box(2.6, 1.18, -0.25, 3.4, 1.6, 0.25, '#4a545c');
+      b.box(3.0, 1.38, -0.05, 4.0, 1.46, 0.05, '#3a3a3a');
+      b.box(-5.02, 0.2, -0.5, -4.98, 0.8, 0.5, '#e8e4d8');
+    }));
+    this.ship.visible = false;
+    this.dinghy = new THREE.Group();
+    this.dinghy.add(mk((b) => {
+      b.add(new THREE.CapsuleGeometry(0.22, 1.6, 4, 8).rotateZ(Math.PI / 2).translate(0, 0.22, 0.55), col('#2a2a2e'));
+      b.add(new THREE.CapsuleGeometry(0.22, 1.6, 4, 8).rotateZ(Math.PI / 2).translate(0, 0.22, -0.55), col('#2a2a2e'));
+      b.box(-0.9, 0.05, -0.6, 0.9, 0.15, 0.6, '#3a3a40');
+      b.box(-1.1, 0.15, -0.3, -0.9, 0.7, 0.3, '#1a1a1a');
+      b.box(0.9, 0.12, -0.55, 1.1, 0.35, 0.55, '#2a2a2e');
+    }));
+    this.dinghy.visible = false;
+    this.heli = new THREE.Group();
+    this.heli.add(mk((b) => {
+      b.box(-1.1, 0.5, -0.5, 1.0, 1.45, 0.5, '#3e4a32');
+      b.box(0.6, 0.65, -0.46, 1.25, 1.35, 0.46, '#6a8aa8');
+      b.box(-3.2, 1.0, -0.13, -1.1, 1.25, 0.13, '#3e4a32');
+      b.box(-3.3, 1.0, -0.04, -2.9, 1.9, 0.04, '#3e4a32');
+      b.box(-1.0, 0.0, -0.62, 1.1, 0.06, -0.54, '#1a1a1a');
+      b.box(-1.0, 0.0, 0.54, 1.1, 0.06, 0.62, '#1a1a1a');
+      for (const x of [-0.6, 0.6]) for (const z of [-0.58, 0.58]) b.box(x - 0.03, 0.06, z - 0.03, x + 0.03, 0.55, z + 0.03, '#1a1a1a');
+      b.box(-0.1, 1.45, -0.1, 0.1, 1.65, 0.1, '#1a1a1a');
+      b.box(-0.6, 0.9, -0.51, 0.2, 1.1, -0.5, '#e8e4d8');
+    }));
+    this.rotor = mk((b) => { b.box(-2.6, 0, -0.1, 2.6, 0.04, 0.1, '#111111'); b.box(-0.1, 0, -2.6, 0.1, 0.04, 2.6, '#111111'); });
+    this.rotor.matrixAutoUpdate = true;
+    this.rotor.position.y = 1.66;
+    this.heli.add(this.rotor);
+    this.heli.visible = false;
+    this.scene.add(this.ship, this.dinghy, this.heli);
+  }
+
+  /** deer and hares: one shared shape each, moved around */
+  private updateAnimals() {
+    const g = this.game;
+    if (!this.animalGeo.hirsch) {
+      const d = new Batch();
+      d.box(-0.45, 0.62, -0.15, 0.45, 1.02, 0.15, '#8a5a32');
+      d.box(0.3, 0.9, -0.08, 0.5, 1.3, 0.08, '#8a5a32');
+      d.box(0.42, 1.22, -0.07, 0.7, 1.38, 0.07, '#7a4e2a');
+      d.box(0.68, 1.26, -0.04, 0.74, 1.32, 0.04, '#1a1a1a');
+      for (const z of [-0.06, 0.06]) { d.box(0.48, 1.38, z - 0.015, 0.52, 1.62, z + 0.015, '#5a3a1a'); d.box(0.42, 1.52, z - 0.015, 0.62, 1.55, z + 0.015, '#5a3a1a'); }
+      for (const [x, z] of [[-0.35, -0.1], [-0.35, 0.1], [0.35, -0.1], [0.35, 0.1]]) d.box(x - 0.04, 0, z - 0.04, x + 0.04, 0.66, z + 0.04, '#6a4020');
+      d.box(-0.5, 0.88, -0.04, -0.42, 0.98, 0.04, '#e8e0d0');
+      this.animalGeo.hirsch = d.mesh(this.mat.prop)!.geometry;
+      const h = new Batch();
+      h.box(-0.18, 0.06, -0.09, 0.14, 0.26, 0.09, '#8a7a62');
+      h.box(0.1, 0.16, -0.06, 0.24, 0.3, 0.06, '#8a7a62');
+      for (const z of [-0.03, 0.03]) h.box(0.1, 0.3, z - 0.015, 0.14, 0.48, z + 0.015, '#9a8a72');
+      h.box(-0.22, 0.14, -0.04, -0.16, 0.2, 0.04, '#f0ece4');
+      this.animalGeo.hase = h.mesh(this.mat.prop)!.geometry;
+    }
+    let n = 0;
+    const p = g.player;
+    for (const an of g.animals) {
+      if (Math.abs(an.x - p.x) > 26 || Math.abs(an.y - p.y) > 26) continue;
+      let m = this.animalMeshes[n];
+      if (!m) { m = new THREE.Mesh(this.animalGeo.hirsch, this.mat.prop); m.castShadow = true; this.animalMeshes.push(m); this.scene.add(m); }
+      n++;
+      m.geometry = this.animalGeo[an.kind];
+      m.visible = true;
+      const run = an.flee > 0 && !an.dead;
+      m.position.set(an.x, run ? Math.abs(Math.sin(an.anim * 1.5)) * (an.kind === 'hirsch' ? 0.18 : 0.12) : 0, an.y);
+      if (an.dead) m.rotation.set(Math.PI / 2 * Math.min(1, an.deadT * 3), -an.a, 0, 'YXZ');
+      else m.rotation.set(0, -an.a, run ? Math.sin(an.anim * 1.5) * 0.12 : Math.sin(this.time * 0.8 + an.x) * 0.03, 'YXZ');
+    }
+    for (; n < this.animalMeshes.length; n++) this.animalMeshes[n].visible = false;
+    // the dog
+    const dg = g.dog;
+    if (!this.dogMesh) {
+      const b = new Batch();
+      b.box(-0.3, 0.32, -0.12, 0.28, 0.56, 0.12, '#8a6a42');
+      b.box(0.22, 0.46, -0.1, 0.46, 0.68, 0.1, '#8a6a42');
+      b.box(0.44, 0.5, -0.06, 0.6, 0.6, 0.06, '#7a5a36');
+      b.box(0.58, 0.55, -0.025, 0.62, 0.6, 0.025, '#1a1a1a');
+      for (const z of [-0.07, 0.07]) b.box(0.26, 0.66, z - 0.03, 0.34, 0.78, z + 0.03, '#5a3e22');
+      for (const [x, z] of [[-0.22, -0.08], [-0.22, 0.08], [0.2, -0.08], [0.2, 0.08]]) b.box(x - 0.035, 0, z - 0.035, x + 0.035, 0.36, z + 0.035, '#6a4a2a');
+      b.box(-0.02, 0.54, -0.125, 0.06, 0.56, 0.125, '#c0392b');
+      this.dogMesh = new THREE.Group();
+      const body = b.mesh(this.mat.prop)!;
+      body.castShadow = true;
+      this.dogMesh.add(body);
+      const tb = new Batch();
+      tb.box(-0.02, 0, -0.025, 0.02, 0.26, 0.025, '#8a6a42');
+      this.dogTail = tb.mesh(this.mat.prop)!;
+      this.dogTail.matrixAutoUpdate = true;
+      this.dogTail.position.set(-0.3, 0.52, 0);
+      this.dogMesh.add(this.dogTail);
+      this.scene.add(this.dogMesh);
+    }
+    this.dogMesh.visible = !!dg;
+    if (dg) {
+      const run = dg.moving && !dg.dead;
+      this.dogMesh.position.set(dg.x, run ? Math.abs(Math.sin(dg.anim * 1.6)) * 0.07 : 0, dg.y);
+      if (dg.dead) this.dogMesh.rotation.set(Math.PI / 2, -dg.a, 0, 'YXZ');
+      else this.dogMesh.rotation.set(0, -dg.a, run ? Math.sin(dg.anim * 1.6) * 0.1 : 0, 'YXZ');
+      this.dogTail!.rotation.set(Math.sin(this.time * (dg.tame ? 14 : 4)) * (dg.tame ? 0.6 : 0.2), 0, -0.6);
+    }
+  }
+
+  /** cars you can drive, drawn where they are */
+  private updateVehicles() {
+    const g = this.game;
+    const seen = new Set<object>();
+    for (const v of g.vehicles) {
+      seen.add(v);
+      let m = this.cars.get(v);
+      if (!m) {
+        const b = new Batch();
+        b.add(new THREE.BoxGeometry(1.7, 0.45, 0.82).translate(0, 0.42, 0), col(v.color, 0.05, 1));
+        b.add(new THREE.BoxGeometry(0.95, 0.38, 0.74).translate(-0.05, 0.83, 0), col('#2a3a44'));
+        for (const [ox, oz] of [[-0.55, -0.42], [0.55, -0.42], [-0.55, 0.42], [0.55, 0.42]]) b.add(new THREE.CylinderGeometry(0.2, 0.2, 0.14, 10).rotateX(Math.PI / 2).translate(ox, 0.2, oz), col('#1a1a1a'));
+        b.add(new THREE.BoxGeometry(0.04, 0.1, 0.18).translate(0.86, 0.48, 0.28), col('#fff2b0'));
+        b.add(new THREE.BoxGeometry(0.04, 0.1, 0.18).translate(0.86, 0.48, -0.28), col('#fff2b0'));
+        b.add(new THREE.BoxGeometry(0.04, 0.1, 0.16).translate(-0.86, 0.5, 0.3), col('#b01010'));
+        b.add(new THREE.BoxGeometry(0.04, 0.1, 0.16).translate(-0.86, 0.5, -0.3), col('#b01010'));
+        const mesh = b.mesh(this.mat.prop)!;
+        mesh.castShadow = true;
+        m = new THREE.Group();
+        m.add(mesh);
+        this.cars.set(v, m);
+        this.scene.add(m);
+      }
+      const bounce = v === g.driving ? Math.sin(this.time * 30) * 0.008 * Math.min(1, Math.abs(v.speed)) : 0;
+      m.position.set(v.x, bounce, v.y);
+      m.rotation.set(0, -v.a, v === g.driving ? -v.speed * 0.004 : 0);
+    }
+    for (const [v, m] of this.cars) if (!seen.has(v)) { this.scene.remove(m); this.cars.delete(v); }
+  }
+
+  private updateRescue() {
+    const g = this.game, st = g.story, t = this.time;
+    // Jurek's old fishing boat, pulled up on the sand
+    if (!this.fishBoat) {
+      const b = new Batch();
+      b.add(new THREE.CylinderGeometry(0.55, 0.3, 2.6, 8, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(Math.PI).scale(1, 0.9, 1).translate(0, 0.45, 0), col('#2a5a8a'));
+      b.box(-1.3, 0.42, -0.56, 1.3, 0.5, 0.56, '#e8e4d8');
+      b.box(-0.3, 0.45, -0.5, 0.1, 0.55, 0.5, '#7a5a3a');
+      b.box(-1.45, 0.3, -0.12, -1.25, 0.75, 0.12, '#3a3a3e');
+      b.box(0.4, 0.45, -0.04, 0.48, 1.9, 0.04, '#7a5a3a');
+      b.add(new THREE.BoxGeometry(0.02, 1.2, 0.9).translate(0.7, 1.25, 0).rotateY(0.2), col('#c8c0a8'));
+      this.fishBoat = b.mesh(this.mat.prop)!;
+      this.fishBoat.matrixAutoUpdate = true;
+      this.fishBoat.castShadow = true;
+      this.scene.add(this.fishBoat);
+    }
+    const r0 = st.rescue;
+    this.fishBoat.position.set(g.boat.x, 0, g.boat.y);
+    this.fishBoat.rotation.set(0, -Math.atan2(r0.sea.y, r0.sea.x) + 0.3, 0.12);
+    const r = st.rescue;
+    const around = g.day === st.rescueDay && g.hour >= 5 && g.hour < 10.3 && !g.won;
+    this.ship.visible = around;
+    if (around) {
+      const a = Math.atan2(r.sea.y, r.sea.x);
+      this.ship.position.set(r.x + r.sea.x * 14, Math.sin(t * 0.7) * 0.05, r.y + r.sea.y * 14);
+      this.ship.rotation.set(Math.sin(t * 0.5) * 0.015, -a + Math.PI / 2, 0);
+    }
+    this.dinghy.visible = st.shipActive && g.hour >= 6;
+    if (this.dinghy.visible) {
+      this.dinghy.position.set(r.x + r.sea.x * 0.9, 0, r.y + r.sea.y * 0.9);
+      this.dinghy.rotation.y = -Math.atan2(r.sea.y, r.sea.x);
+    }
+    const f = st.flyover;
+    if (f) {
+      const k = f.t / f.dur;
+      this.heli.visible = true;
+      this.heli.position.set(f.x0 + (f.x1 - f.x0) * k, 9, f.y0 + (f.y1 - f.y0) * k);
+      this.heli.rotation.set(0, -Math.atan2(f.y1 - f.y0, f.x1 - f.x0), -0.15);
+    } else if (st.heliActive) {
+      const land = Math.min(1, Math.max(0, (g.hour - 11.5) / 0.5));
+      this.heli.visible = true;
+      this.heli.position.set(st.heli.x, (1 - land) * 14, st.heli.y);
+      this.heli.rotation.set(0, 0.6, 0);
+    } else this.heli.visible = false;
+    if (this.heli.visible) this.rotor.rotation.y = t * 30;
+  }
+
+  /** something outdoors changed (a tree felled, a crate dropped): build that piece of land again */
+  private rebuildChunkAt(x: number, y: number) {
+    const cx = Math.floor(x / CH), cy = Math.floor(y / CH), key = cy * 1000 + cx;
+    const ch = this.chunks.get(key);
+    if (!ch) return;
+    this.scene.remove(ch.group);
+    ch.group.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); });
+    for (const id of ch.buildings) {
+      const b = this.bm.get(id);
+      if (b) { b.label?.material.dispose(); this.bm.delete(id); }
+    }
+    this.chunks.delete(key);
+    this.buildChunk(cx, cy);
+  }
 
   private loadChunks() {
     const w = this.game.world;
@@ -527,10 +823,15 @@ export class Renderer3D {
     const c = new THREE.Color();
     for (let y = cy * CH; y < Math.min(w.H, cy * CH + CH); y++)
       for (let x = cx * CH; x < Math.min(w.W, cx * CH + CH); x++) {
-        const t = w.t(x, y);
-        if (t !== T.DEEP && t !== T.SHALLOW) continue;
+        const isWater = (xx: number, yy: number) => { const t = w.t(xx, yy); return t === T.DEEP || t === T.SHALLOW; };
+        // water also reaches over the sloping edge of the shore, so the coastline follows the ground
+        let shore: [number, number] | null = null;
+        if (!isWater(x, y)) {
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) if (isWater(x + dx, y + dy)) { shore = [x + dx, y + dy]; break; }
+          if (!shore) continue;
+        }
         const base = pos.length / 3;
-        c.set(groundColor(w, this.depth, x, y) ?? '#1d5272');
+        c.set(groundColor(w, this.depth, shore ? shore[0] : x, shore ? shore[1] : y) ?? '#1d5272');
         for (const [vx, vy] of [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]]) {
           pos.push(vx, -0.06, vy);
           colr.push(c.r, c.g, c.b);
@@ -678,6 +979,81 @@ export class Renderer3D {
         // rust and broken glass
         b.add(new THREE.BoxGeometry(0.4, 0.02, 0.3).translate(0.3, flipped ? 0.83 : 0.655, 0.2).rotateY(rot).translate(cx, 0, cz), col('#6a3a1a'));
         if (burning) fires.push({ x: cx, y: cz, flame: true });
+        break;
+      }
+      case O.PUMP: {
+        // an old fuel pump with a little roof
+        blob(0.6);
+        b.box(cx - 0.22, 0, cz - 0.16, cx + 0.22, 1.25, cz + 0.16, col('#c0392b', 0.05, x));
+        b.box(cx - 0.16, 0.8, cz + 0.16, cx + 0.16, 1.1, cz + 0.18, '#e8f0e0');
+        b.box(cx - 0.24, 1.25, cz - 0.18, cx + 0.24, 1.33, cz + 0.18, '#f0f0ec');
+        b.box(cx + 0.22, 0.45, cz - 0.04, cx + 0.28, 0.85, cz + 0.04, '#1a1a1a');
+        b.box(cx - 0.3, 0, cz - 0.3, cx + 0.3, 0.06, cz + 0.3, '#9a9a96');
+        break;
+      }
+      case O.TENT: {
+        // an olive army tent
+        blob(1.4);
+        b.add(new THREE.CylinderGeometry(0.95, 0.95, 1.9, 3, 1).rotateZ(Math.PI / 2).rotateX(Math.PI / 2).rotateY(Math.PI / 2).scale(1, 0.85, 1).translate(cx, 0.48, cz), col('#5a6440', 0.05, x));
+        b.box(cx - 0.05, 0, cz - 0.98, cx + 0.05, 1.3, cz - 0.9, '#3a3a2a');
+        b.box(cx - 0.3, 0.02, cz + 0.88, cx + 0.3, 0.75, cz + 0.92, '#2a2e1e');
+        break;
+      }
+      case O.MILCRATE: {
+        b.box(cx - 0.42, 0, cz - 0.28, cx + 0.42, 0.46, cz + 0.28, col('#4a5434', 0.05, x));
+        b.box(cx - 0.44, 0.38, cz - 0.3, cx + 0.44, 0.46, cz + 0.3, '#3a4228');
+        b.box(cx - 0.2, 0.15, cz + 0.28, cx + 0.2, 0.3, cz + 0.3, '#e8e4d8');
+        break;
+      }
+      case O.SANDBAG: {
+        blob(0.6);
+        for (let row = 0; row < 3; row++) for (let k = 0; k < 3 - (row === 2 ? 1 : 0); k++) {
+          const g2 = new THREE.SphereGeometry(0.2, 6, 4).scale(1.5, 0.55, 0.9).translate(cx - 0.33 + k * 0.33 + (row % 2) * 0.16, 0.11 + row * 0.2, cz);
+          b.add(g2, col('#7a7450', 0.15, row * 3 + k));
+        }
+        break;
+      }
+      case O.CRATE: {
+        // a supply crate under a spent parachute, red smoke curling up
+        blob(1.2);
+        b.box(cx - 0.4, 0, cz - 0.4, cx + 0.4, 0.62, cz + 0.4, col('#5a6a3a', 0.05, x));
+        b.box(cx - 0.42, 0.12, cz - 0.42, cx + 0.42, 0.18, cz + 0.42, '#2a2a2a');
+        b.box(cx - 0.42, 0.46, cz - 0.42, cx + 0.42, 0.52, cz + 0.42, '#2a2a2a');
+        b.box(cx - 0.12, 0.3, cz + 0.41, cx + 0.12, 0.4, cz + 0.43, '#e8e4d8');
+        b.add(new THREE.CylinderGeometry(1.3, 1.5, 0.04, 10).translate(cx + 1.1, 0.02, cz + 0.6), col('#e86a20'));
+        b.add(new THREE.CylinderGeometry(0.7, 0.9, 0.05, 10).translate(cx + 1.0, 0.03, cz + 0.5), col('#f4f0e8'));
+        fires.push({ x: cx, y: cz, flame: false });
+        break;
+      }
+      case O.SLEIGH: {
+        // Santa's sleigh, nose-down in the grass, presents everywhere, smoke rising
+        blob(2.2);
+        const rot = h * Math.PI * 2;
+        const put = (g: THREE.BufferGeometry, c: string) => b.add(g.rotateZ(-0.16).rotateX(0.1).rotateY(rot).translate(cx, 0, cz), col(c, 0.05, x));
+        put(new THREE.BoxGeometry(1.6, 0.5, 0.92).translate(0, 0.55, 0), '#b01818');
+        put(new THREE.BoxGeometry(0.28, 0.75, 0.92).translate(0.86, 0.72, 0), '#b01818');
+        put(new THREE.BoxGeometry(0.3, 1.0, 0.92).translate(-0.78, 0.86, 0), '#9a1414');
+        put(new THREE.BoxGeometry(1.7, 0.07, 0.96).translate(0, 0.82, 0), '#d8b040');
+        put(new THREE.BoxGeometry(0.32, 0.07, 0.96).translate(-0.78, 1.38, 0), '#d8b040');
+        put(new THREE.BoxGeometry(0.55, 0.14, 0.8).translate(-0.42, 0.86, 0), '#5a0c0c');
+        for (const z of [-0.4, 0.4]) {
+          put(new THREE.BoxGeometry(2.1, 0.06, 0.07).translate(0.05, 0.08, z), '#d8b040');
+          put(new THREE.TorusGeometry(0.22, 0.035, 5, 8, Math.PI).rotateZ(-Math.PI / 2).translate(1.1, 0.3, z), '#d8b040');
+          for (const sx of [-0.6, 0, 0.6]) put(new THREE.BoxGeometry(0.05, 0.3, 0.05).translate(sx, 0.22, z), '#a8882a');
+        }
+        put(new THREE.SphereGeometry(0.38, 8, 6).scale(1, 0.8, 1).translate(0.15, 1.0, 0), '#6a4a2a');
+        const gifts = ['#c0392b', '#2e8a3a', '#2a5aa8', '#e0b020', '#8a2aa0', '#e8e4dc'];
+        for (let k = 0; k < 7; k++) {
+          const a = hash2(x, k, 70) * Math.PI * 2, d = 0.9 + hash2(k, y, 71) * 1.1, sz = 0.18 + hash2(x + k, y, 72) * 0.16;
+          const gx = cx + Math.cos(a) * d, gz = cz + Math.sin(a) * d;
+          const c = gifts[k % gifts.length];
+          b.add(new THREE.BoxGeometry(sz * 1.2, sz, sz).rotateY(a).translate(gx, sz / 2, gz), col(c));
+          b.add(new THREE.BoxGeometry(sz * 1.24, sz * 1.02, sz * 0.2).rotateY(a).translate(gx, sz / 2, gz), col(k % 2 ? '#f0d040' : '#f4f0e8'));
+        }
+        for (let k = 0; k < 3; k++) put(new THREE.BoxGeometry(0.26, 0.22, 0.26).translate(-0.3 + k * 0.28, 0.92, (k - 1) * 0.22), gifts[k + 2]);
+        // a snapped-off runner lying in the grass
+        b.add(new THREE.BoxGeometry(0.9, 0.06, 0.07).rotateY(rot + 0.9).translate(cx + Math.cos(rot) * 1.6, 0.04, cz + Math.sin(rot) * 1.6), col('#d8b040'));
+        fires.push({ x: cx - Math.cos(rot) * 0.5, y: cz - Math.sin(rot) * 0.5, flame: true });
         break;
       }
       case O.DEBRIS: {
@@ -1010,9 +1386,23 @@ export class Renderer3D {
   private tileChanged(i: number) {
     const w = this.game.world;
     const id = w.bid[i];
-    if (id < 0) return;
+    if (id < 0) { this.rebuildChunkAt(i % w.W, Math.floor(i / w.W)); return; }
     const bm = this.bm.get(id);
-    if (bm) this.buildOpenings(w.buildings[id], bm);
+    if (bm) { this.buildOpenings(w.buildings[id], bm); this.rebuildFurniture(w.buildings[id], bm); }
+  }
+
+  /** furniture can be pushed around, so it is rebuilt when a tile in the house changes */
+  private rebuildFurniture(b: Building, bm: BMesh) {
+    const w = this.game.world;
+    if (bm.furniture) { bm.group.remove(bm.furniture); bm.furniture.geometry.dispose(); bm.furniture = null; }
+    const furn = new Batch();
+    for (let y = b.y; y < b.y + b.h; y++)
+      for (let x = b.x; x < b.x + b.w; x++) {
+        const o = w.obj[w.idx(x, y)];
+        if (o === O.CONTAINER || o === O.BED || o === O.TABLE) this.furnitureAt(furn, w, x, y, o);
+      }
+    const fm = furn.mesh(bm.faded ? this.mat.propFade : this.mat.prop);
+    if (fm) { fm.castShadow = true; fm.receiveShadow = true; bm.group.add(fm); bm.furniture = fm; }
   }
 
   /** cut open the house you are in, make houses in front of you see-through */
@@ -1079,6 +1469,16 @@ export class Renderer3D {
     // sky and fog
     const sky = new THREE.Color(0x98a0a2).lerp(new THREE.Color(0xd08a5a), warm * 0.6).lerp(new THREE.Color(0x060a14), dark * 0.95).lerp(new THREE.Color(0x7a8088), overcast * 0.4 * day);
     if (game.fog > 0.01) sky.lerp(new THREE.Color(0xbcc4cc), game.fog * day * 0.8);
+    // the blood moon
+    const blood = game.story.bloodMoon ? dark : 0;
+    if (blood > 0.05) {
+      sky.lerp(new THREE.Color(0x3a0606), blood * 0.85);
+      this.sun.color.lerp(new THREE.Color(1, 0.25, 0.2), blood);
+      this.sun.intensity = Math.max(this.sun.intensity, 0.45 * blood);
+      this.hemi.color.lerp(new THREE.Color(0x882020), blood * 0.8);
+    }
+    game.lightning = Math.max(0, game.lightning - 0.05);
+    if (game.lightning > 0.01) { this.hemi.intensity += game.lightning * 2.5; sky.lerp(new THREE.Color(0xc8d0e8), game.lightning * 0.6); }
     this.scene.background = sky;
     const fog = this.scene.fog as THREE.Fog;
     fog.color.copy(sky);
@@ -1093,7 +1493,7 @@ export class Renderer3D {
     // light around you at night, and the flashlight
     this.nearLight.position.set(p.x, 1.6, p.y);
     this.nearLight.intensity = dark * (settings.nights === 'dunkel' ? 1.5 : 3);
-    const lamp = game.hasLight() && dark > 0.3 && this.showPlayer;
+    const lamp = (game.hasLight() || !!game.driving) && dark > 0.3 && this.showPlayer;
     this.flash.intensity = lamp ? 40 * dark : 0;
     this.flash.position.set(p.x, 1.4, p.y);
     this.flash.target.position.set(p.x + Math.cos(p.angle) * 6, 0, p.y + Math.sin(p.angle) * 6);
@@ -1105,15 +1505,42 @@ export class Renderer3D {
     const all: { x: number; y: number; d: number; flame: boolean }[] = [];
     for (const ch of this.chunks.values()) for (const f of ch.fires) all.push({ ...f, d: Math.hypot(f.x - p.x, f.y - p.y) });
     all.sort((a, b) => a.d - b.d);
+    // fires you started and zombies burning: always drawn first
+    const live: { x: number; y: number; h: number; s: number }[] = [];
+    for (const fz of this.game.fires) {
+      const k = Math.min(1, fz.t * 4) * (fz.t > fz.dur - 2 ? Math.max(0, (fz.dur - fz.t) / 2) : 1);
+      for (let n = 0; n < 7; n++) {
+        const a = n * 0.9 + fz.x, rr = n === 0 ? 0 : fz.r * 0.65 * ((n * 37) % 10) / 10 + 0.3;
+        live.push({ x: fz.x + Math.cos(a) * rr, y: fz.y + Math.sin(a) * rr, h: 0.35, s: k * (0.8 + (n % 3) * 0.2) });
+      }
+      all.unshift({ x: fz.x, y: fz.y, d: 0, flame: true });
+    }
+    for (const z of this.visible) if (!z.dead && z.burn && z.burn > 0) live.push({ x: z.x, y: z.y, h: 0.9, s: 0.9 });
+    for (const c of this.game.campfires) {
+      const k = Math.min(1, (c.dur - c.t) / 20);
+      live.push({ x: c.x, y: c.y, h: 0.3, s: 0.6 * k }, { x: c.x + 0.08, y: c.y - 0.06, h: 0.25, s: 0.45 * k });
+      all.unshift({ x: c.x, y: c.y, d: 0, flame: true });
+    }
+    const st = this.game.story;
+    if (st.shipActive) all.unshift({ x: st.rescue.x, y: st.rescue.y, d: 0, flame: false });
+    if (st.heliActive) all.unshift({ x: st.heli.x + 3, y: st.heli.y, d: 0, flame: false });
     // sprites for the nearest fires
-    while (this.flames.length < Math.min(24, all.length * 3)) {
+    while (this.flames.length < Math.min(64, all.length * 3 + live.length)) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.flame, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
       this.flames.push(s);
       this.scene.add(s);
     }
     let n = 0;
     const t = this.time;
-    for (const f of all.filter((q) => q.flame).slice(0, 8)) {
+    for (const f of live) {
+      if (n >= this.flames.length) break;
+      const s = this.flames[n++];
+      const fl = Math.sin(t * 13 + f.x * 3 + f.y) * 0.5 + 0.5;
+      s.visible = f.s > 0.05;
+      s.position.set(f.x, f.h + fl * 0.12 * f.s, f.y);
+      s.scale.set((0.7 + fl * 0.25) * f.s, (1.1 + fl * 0.6) * f.s, 1);
+    }
+    for (const f of all.filter((q) => q.flame && q.d > 0).slice(0, 8)) {
       for (let k = 0; k < 3 && n < this.flames.length; k++, n++) {
         const s = this.flames[n];
         const fl = Math.sin(t * 11 + k * 2 + f.x) * 0.5 + 0.5;
@@ -1155,6 +1582,12 @@ export class Renderer3D {
     a[k * 6 + 3] = x + 0.08; a[k * 6 + 4] = y - 0.5; a[k * 6 + 5] = z + 0.08;
   }
 
+  private updateWater() {
+    // two layers of ripples drifting in different directions
+    this.waterTex.offset.set(this.time * 0.018, this.time * 0.011);
+    this.waterTex2.offset.set(-this.time * 0.013, this.time * 0.02);
+  }
+
   private updateRain(dt: number) {
     const amount = this.game.rain;
     const n = Math.round(Math.min(700, quality().rain * 2) * amount);
@@ -1169,6 +1602,26 @@ export class Renderer3D {
       if (a[k * 6 + 4] < 0 || Math.abs(a[k * 6] - p.x) > 20 || Math.abs(a[k * 6 + 2] - p.y) > 20) this.resetDrop(k);
     }
     (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private updateSnow(dt: number) {
+    const amount = this.game.snow;
+    const n = Math.round((currentLevel() === 'niedrig' ? 400 : 1200) * amount);
+    this.snowPts.visible = n > 0;
+    // snow settles on the ground: a cold, bright cast
+    (this.mat.ground as THREE.MeshLambertMaterial).emissive.setRGB(0.32 * amount, 0.34 * amount, 0.38 * amount);
+    if (!n) return;
+    this.snowPts.geometry.setDrawRange(0, n);
+    const a = (this.snowPts.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
+    const p = this.game.player;
+    for (let k = 0; k < n; k++) {
+      a[k * 3 + 1] -= dt * (1.1 + (k % 5) * 0.15);
+      a[k * 3] += Math.sin(this.time * 0.8 + k) * dt * 0.5;
+      if (a[k * 3 + 1] < 0 || Math.abs(a[k * 3] - p.x) > 20 || Math.abs(a[k * 3 + 2] - p.y) > 20) {
+        a[k * 3] = p.x + (Math.random() - 0.5) * 36; a[k * 3 + 1] = 10 + Math.random() * 4; a[k * 3 + 2] = p.y + (Math.random() - 0.5) * 36;
+      }
+    }
+    (this.snowPts.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   }
 
   private updateAsh(dt: number) {
@@ -1220,6 +1673,37 @@ export class Renderer3D {
     mesh.setColorAt(i, this.c3);
   }
 
+  /** a part at an offset from a joint, stretched by sx, sy, sz */
+  private putAt(rig: Rig, name: PartName, parent: THREE.Matrix4, x: number, y: number, z: number, sx: number, sy: number, sz: number, color: string) {
+    this.mT.makeScale(sx, sy, sz).setPosition(x, y, z);
+    this.m4.multiplyMatrices(parent, this.mT);
+    this.put(rig, name, this.m4, color);
+  }
+
+  /** blood lumps and bandages on one body part */
+  private woundsOn(rig: Rig, wounds: { part: number; bandaged: boolean }[] | undefined, part: number, m: THREE.Matrix4, kind: 'chest' | 'arm' | 'leg' | 'head') {
+    if (!wounds) return;
+    let k = 0, banded = false;
+    for (const w of wounds) {
+      if (w.part !== part) continue;
+      const j = k++;
+      if (kind === 'chest') {
+        const a = (j * 2.1) % 3 - 1.2;
+        this.putAt(rig, 'wound', m, Math.cos(a) * 0.15, 0.2 + (j % 3) * 0.09, Math.sin(a) * 0.12, 0.022, 0.05, 0.045, w.bandaged ? '#6a1010' : '#9a0e0e');
+        if (w.bandaged && !banded) { banded = true; this.putAt(rig, 'band', m, 0, 0.26, 0, 0.168, 0.07, 0.15, '#e8e4d8'); }
+      } else if (kind === 'arm') {
+        this.putAt(rig, 'wound', m, 0.035, -0.1 - j * 0.07, (j % 2 ? 1 : -1) * 0.012, 0.016, 0.035, 0.03, '#9a0e0e');
+        if (w.bandaged && !banded) { banded = true; this.putAt(rig, 'band', m, 0, -0.12, 0, 0.05, 0.08, 0.05, '#ece8dc'); }
+      } else if (kind === 'leg') {
+        this.putAt(rig, 'wound', m, 0.07, -0.16 - j * 0.08, (j % 2 ? 1 : -1) * 0.02, 0.022, 0.05, 0.04, '#8a0c0c');
+        if (w.bandaged && !banded) { banded = true; this.putAt(rig, 'band', m, 0, -0.2, 0, 0.088, 0.09, 0.088, '#ece8dc'); }
+      } else {
+        this.putAt(rig, 'wound', m, 0.07, 0.06, 0.05 - j * 0.04, 0.025, 0.03, 0.03, '#8a0c0c');
+        if (w.bandaged && !banded) { banded = true; this.putAt(rig, 'band', m, 0, 0.045, 0, 0.112, 0.035, 0.095, '#ece8dc'); }
+      }
+    }
+  }
+
   /** out = parent × translate(x, y, z) × rotateZ(rz) */
   private joint(out: THREE.Matrix4, parent: THREE.Matrix4, x: number, y: number, z: number, rz: number, rx = 0) {
     this.mT.makeRotationZ(rz);
@@ -1233,20 +1717,42 @@ export class Renderer3D {
     shirt: string; pants: string; skin: string; hair: string; phase: number; moving: boolean; zombie: boolean;
     headless?: boolean; oneArm?: boolean; hit?: number; lunge?: number; fall?: number; fallDir?: number;
     weapon?: boolean; swing?: number; recoil?: boolean;
+    hurt?: number; wounds?: { part: number; bandaged: boolean }[];
+    hairStyle?: string; beard?: string; bag?: string | null; build?: [number, number, number]; crawl?: boolean;
+    attack?: { kind: SwingKind; u: number }; prone?: number; kneel?: number; climb?: number; eat?: boolean;
   }) {
     const flash = o.hit ?? 0;
     this.mBase.makeRotationY(-angle).setPosition(x, 0, y);
+    if (o.build) this.mBase.multiply(this.mT.makeScale(o.build[0], o.build[1], o.build[2]));
+    // climbing over a sill: up, tucked and leaning forward
+    const cl = o.climb !== undefined ? Math.sin(o.climb * Math.PI) : 0;
+    const kneel = Math.max(o.kneel ?? 0, cl * 0.55);
+    if (kneel || cl) this.mBase.multiply(this.mT.makeTranslation(0, -0.45 * kneel + cl * 0.62, 0));
+    // falling flat on the face (or on the back when negative)
+    if (o.prone) {
+      this.mBase.multiply(this.mT.makeTranslation(0, Math.abs(o.prone) * 0.1, 0));
+      this.mBase.multiply(this.mT.makeRotationZ(-o.prone * Math.PI / 2 * 0.95));
+    }
+    if (o.crawl && !o.fall) {
+      // dragging itself along on its belly
+      this.mBase.multiply(this.mT.makeTranslation(-0.7, 0.14 + Math.abs(Math.sin(o.phase)) * 0.02, 0));
+      this.mBase.multiply(this.mT.makeRotationZ(-Math.PI / 2 * 0.93));
+    }
     if (o.fall) this.mBase.multiply(this.mT.makeRotationX((o.fallDir ?? 1) * o.fall * Math.PI / 2));
     const run = o.moving ? 1 : 0;
     const bob = run ? Math.abs(Math.cos(o.phase)) * 0.035 : Math.sin(this.time * 2 + x) * 0.008;
-    const lean = (o.zombie ? 0.18 : 0.04 * run) + (o.lunge ?? 0);
+    const hurt = o.hurt ?? 0;
+    const lean = (o.zombie ? 0.18 : 0.04 * run) + (o.lunge ?? 0) + hurt * 0.22;
     // legs: hip swing and a bent knee on the leg that moves forward
     for (const side of [-1, 1]) {
       const ph = o.phase + (side < 0 ? 0 : Math.PI);
-      const swing = run * Math.sin(ph) * (o.zombie ? 0.38 : 0.55);
-      const knee = run ? 0.1 + Math.max(0, -Math.cos(ph)) * (o.zombie ? 0.45 : 0.8) : 0.04;
-      this.joint(this.mA, this.mBase, 0, 0.92 + bob, side * 0.088, swing);
+      const limp = side > 0 ? 1 - hurt * 0.6 : 1;
+      const swing = run * Math.sin(ph) * (o.zombie ? 0.38 : 0.55) * limp + kneel * (side < 0 ? 0.25 : 0.1);
+      const knee = (run ? 0.1 + Math.max(0, -Math.cos(ph)) * (o.zombie ? 0.45 : 0.8) : 0.04) * limp + hurt * 0.12 + kneel * (side < 0 ? 1.65 : 1.45);
+      this.joint(this.mA, this.mBase, 0, 0.92 + bob - hurt * 0.03, side * 0.088, swing);
       this.put(rig, 'thigh', this.mA, o.pants, flash);
+      this.woundsOn(rig, o.wounds, side < 0 ? 3 : 4, this.mA, 'leg');
+      if (o.crawl) { this.putAt(rig, 'wound', this.mA, 0, -0.43, 0, 0.06, 0.03, 0.06, '#6a0808'); continue; }
       this.joint(this.mB, this.mA, 0, -0.43, 0, -knee);
       this.put(rig, 'shin', this.mB, o.pants, flash);
       this.joint(this.mC, this.mB, 0, -0.44, 0, knee * 0.6 - swing * 0.4);
@@ -1254,12 +1760,31 @@ export class Renderer3D {
     }
     this.joint(this.mA, this.mBase, 0, 0.97 + bob, 0, 0);
     this.put(rig, 'pelvis', this.mA, o.pants, flash);
-    // upper body leans forward from the hips; a swing twists it
+    // upper body leans forward from the hips; an attack twists it
     const sw = o.swing ?? 0;
-    this.joint(this.mTorso, this.mBase, 0, 0.98 + bob, 0, -lean);
-    if (sw) this.mTorso.multiply(this.mT.makeRotationY((sw - 0.5) * 0.9));
+    const pose = o.attack ? attackPose(o.attack.kind, o.attack.u) : null;
+    const eatBob = o.eat ? 0.75 + Math.sin(this.time * 6 + x) * 0.18 : 0;
+    this.joint(this.mTorso, this.mBase, 0, 0.98 + bob - hurt * 0.03, 0, -(lean + (pose ? pose[6] : 0) + cl * 0.7 + kneel * 0.15 + eatBob));
+    if (hurt) this.mTorso.multiply(this.mT.makeRotationX(hurt * 0.12 + (run ? Math.sin(o.phase) * hurt * 0.08 : 0)));
+    if (pose) this.mTorso.multiply(this.mT.makeRotationY(pose[0]));
+    else if (sw) this.mTorso.multiply(this.mT.makeRotationY((sw - 0.5) * 0.9));
     this.joint(this.mA, this.mTorso, 0, 0, 0, 0);
     this.put(rig, 'chest', this.mA, o.shirt, flash);
+    this.woundsOn(rig, o.wounds, 0, this.mA, 'chest');
+    // the bag you wear
+    if (o.bag === 'rucksack') {
+      this.putAt(rig, 'pack', this.mA, -0.2, 0.3, 0, 0.13, 0.3, 0.26, '#4a6a3a');
+      this.putAt(rig, 'pack', this.mA, -0.27, 0.24, 0, 0.04, 0.14, 0.2, '#3a5a2a');
+    } else if (o.bag === 'wanderrucksack') {
+      this.putAt(rig, 'pack', this.mA, -0.21, 0.32, 0, 0.15, 0.42, 0.28, '#b8561e');
+      this.putAt(rig, 'pack', this.mA, -0.2, 0.56, 0, 0.1, 0.08, 0.3, '#3a5a8a');
+      this.putAt(rig, 'pack', this.mA, -0.29, 0.25, 0, 0.04, 0.16, 0.22, '#9a4414');
+    } else if (o.bag === 'sporttasche') {
+      this.putAt(rig, 'pack', this.mA, -0.05, 0.05, -0.2, 0.3, 0.15, 0.13, '#2a4a8a');
+      this.putAt(rig, 'pack', this.mA, 0.02, 0.32, 0.02, 0.32, 0.03, 0.34, '#1a2a4a');
+    } else if (o.bag === 'plastiktuete') {
+      this.putAt(rig, 'pack', this.mA, 0.02, 0.02, 0.22, 0.14, 0.18, 0.07, '#e8e8e0');
+    }
     if (o.headless) {
       this.joint(this.mA, this.mTorso, 0.01, 0.58, 0, 0);
       this.put(rig, 'neck', this.mA, '#5e0606', 0, 1.4);
@@ -1267,24 +1792,41 @@ export class Renderer3D {
       const tilt = o.zombie ? Math.sin(this.time * 1.3 + x) * 0.25 : 0;
       this.joint(this.mA, this.mTorso, 0.005, 0.585, 0, 0);
       this.put(rig, 'neck', this.mA, o.skin, flash);
-      this.joint(this.mA, this.mTorso, 0.015, 0.74, 0, o.zombie ? -0.15 : 0, tilt);
+      this.joint(this.mA, this.mTorso, 0.015, 0.74, 0, o.crawl && !o.fall ? 1.15 : o.zombie ? -0.15 : 0, tilt);
       this.put(rig, 'head', this.mA, o.skin, flash);
-      if (o.hair !== 'bald') this.put(rig, 'hair', this.mA, o.hair);
+      if (o.hairStyle === 'muetze') this.put(rig, 'hair', this.mA, o.hair, 0, 1.08);
+      else if (o.hair !== 'bald') this.put(rig, 'hair', this.mA, o.hair);
+      if (o.hairStyle === 'lang') this.put(rig, 'hairlong', this.mA, o.hair);
+      if (o.beard) this.put(rig, 'beard', this.mA, o.beard);
+      this.woundsOn(rig, o.wounds, 5, this.mA, 'head');
     }
     // arms
     for (const side of [-1, 1]) {
-      let upper: number, elbow: number;
-      if (o.zombie) {
+      let upper: number, elbow: number, rx = side * (o.zombie ? 0.05 : 0.1);
+      if (pose) {
+        upper = side > 0 ? pose[1] : pose[3];
+        elbow = side > 0 ? pose[2] : pose[4];
+        if (side > 0) rx = pose[5];
+      } else if (cl) {
+        upper = 1.1; elbow = 0.5; // hands on the sill
+      } else if (o.eat) {
+        upper = 0.8 + Math.sin(this.time * 7 + side * 2 + x) * 0.45;
+        elbow = 1.1 + Math.cos(this.time * 7 + side) * 0.3;
+      } else if (o.zombie && o.crawl && !o.fall) {
+        upper = 2.75 + Math.sin(o.phase + (side < 0 ? 0 : Math.PI)) * 0.45;
+        elbow = 0.35 + Math.max(0, Math.cos(o.phase + (side < 0 ? 0 : Math.PI))) * 0.5;
+      } else if (o.zombie) {
         upper = 1.3 + Math.sin(this.time * 2.4 + side + x) * 0.12 + (o.lunge ?? 0) * 1.3;
         elbow = 0.12 + Math.sin(this.time * 1.7 + side) * 0.08;
       } else if (o.weapon) {
         upper = side > 0 ? 0.75 + sw * 1.9 - (o.recoil ? 0.2 : 0) : 0.65 + sw * 0.6;
         elbow = side > 0 ? 0.95 - sw * 0.5 : 1.05;
       } else {
-        upper = run ? -Math.sin(o.phase + (side < 0 ? Math.PI : 0)) * 0.45 : 0.06;
+        upper = run ? -Math.sin(o.phase + (side < 0 ? Math.PI : 0)) * 0.45 * (1 - hurt * 0.5) : 0.06;
         elbow = 0.2 + Math.max(0, upper) * 0.6;
+        if (side < 0 && hurt > 0.3) { upper = 0.35; elbow = 1.6; } // clutching the side
       }
-      this.joint(this.mA, this.mTorso, 0, 0.455, side * 0.2, upper, side * (o.zombie ? 0.05 : 0.1));
+      this.joint(this.mA, this.mTorso, 0, 0.455, side * 0.2, upper, rx);
       if (side > 0 && o.oneArm) {
         this.put(rig, 'sleeve', this.mA, o.shirt, flash);
         continue;
@@ -1294,22 +1836,54 @@ export class Renderer3D {
       this.put(rig, 'upper', this.mA, o.skin, flash);
       this.joint(this.mB, this.mA, 0, -0.3, 0, elbow);
       this.put(rig, 'fore', this.mB, o.skin, flash);
+      this.woundsOn(rig, o.wounds, side < 0 ? 1 : 2, this.mB, 'arm');
       this.joint(this.mC, this.mB, 0, -0.29, 0, 0);
       this.put(rig, 'hand', this.mC, o.skin, flash);
       if (side > 0) this.mHand.copy(this.mC);
     }
   }
 
+  /** clothes soak up blood as health drops */
+  private bloodied(color: string, hp: number) {
+    const k = Math.max(0, Math.min(1, (100 - hp) / 100)) * 0.55;
+    return k ? '#' + this.c3.set(color).lerp(this.bloodC, k).getHexString() : color;
+  }
+  private bloodC = new THREE.Color('#7a0a0a');
+
   private looks(look: number) {
     const shirts = ['#6f7a45', '#4a4c52', '#8a3a32', '#3d5470', '#c8c4b8', '#5a4a3a', '#7a6a4a', '#2e3036', '#6a2e40', '#4a6a5a', '#9a8a5a', '#3a3a6a'];
     const pants = ['#6f8fb5', '#4a4c55', '#5a7aa0', '#7a6a50', '#3e4a5e', '#8aa0be'];
-    const skins = ['#b4c0a0', '#a9b896', '#9eb08c', '#c0c4a8'];
+    // pale, grey and yellowish dead skin with a hint of blue
+    const skins = ['#c4bca8', '#b2b6ac', '#bcb0a0', '#a8aeac', '#c0b494', '#a6a49a', '#b8a8a0'];
     const hairs = ['bald', '#2a2018', '#4a3a28', '#777777', 'bald', '#6b4a2a', 'bald', '#8a7a5a'];
-    return {
+    const kind = zombieKind(look);
+    const o: {
+      shirt: string; pants: string; skin: string; hair: string; oneArm: boolean; kind: ZombieKind;
+      hairStyle?: string; build?: [number, number, number]; crawl?: boolean;
+    } = {
       shirt: shirts[look % shirts.length], pants: pants[(look >> 2) % pants.length],
-      skin: skins[(look >> 3) % skins.length], hair: hairs[(look >> 5) % hairs.length], oneArm: (look >> 11) % 7 === 0,
+      skin: skins[(look >> 3) % skins.length], hair: hairs[(look >> 5) % hairs.length], oneArm: (look >> 11) % 7 === 0, kind,
     };
+    if (kind === 'fett') { o.build = [1.32, 0.98, 1.38]; o.shirt = ['#c8c4b8', '#8a3a32', '#5a4a3a'][look % 3]; }
+    else if (kind === 'duerr') o.build = [0.8, 1.05, 0.8];
+    else if (kind === 'riese') { o.build = [1.55, 1.45, 1.6]; o.shirt = '#3a2a22'; o.pants = '#2a2a2e'; o.hair = 'bald'; }
+    else if (kind === 'schreier') { o.build = [0.82, 1.04, 0.8]; o.shirt = '#d8d2c4'; o.pants = '#cfc8b8'; o.hair = '#b8b4ac'; o.hairStyle = 'lang'; }
+    else if (kind === 'kriecher') o.crawl = true;
+    else if (kind === 'polizist') { o.shirt = '#2c3c5c'; o.pants = '#1e2430'; o.hair = '#1a2236'; o.hairStyle = 'muetze'; }
+    else if (kind === 'arbeiter') { o.shirt = '#e0761a'; o.pants = '#3a3e44'; if (look % 2) { o.hair = '#e8c020'; o.hairStyle = 'muetze'; } }
+    else if (kind === 'arzt') { o.shirt = '#e6e6e0'; o.pants = '#8aa6ae'; }
+    else if (kind === 'soldat') { o.shirt = '#5a6040'; o.pants = '#4a5038'; o.hair = '#4a5034'; o.hairStyle = 'muetze'; o.build = [1.05, 1.02, 1.08]; }
+    return o;
   }
+
+  /** bites, gashes and bullet holes on a zombie: some from before, more for every hit */
+  private zombieWounds(look: number, hits: number) {
+    const n = Math.min(7, ((look >> 7) % 3) + hits);
+    const out: { part: number; bandaged: boolean }[] = [];
+    for (let k = 0; k < n; k++) out.push({ part: (look >> (k * 3)) % 6, bandaged: false });
+    return out;
+  }
+
 
   private updatePeople() {
     const game = this.game;
@@ -1340,15 +1914,19 @@ export class Renderer3D {
     };
     for (const z of this.visible) {
       const lk = this.looks(z.look);
+      if (z.burnt) { lk.shirt = '#1e1a18'; lk.pants = '#1a1816'; lk.skin = '#3a2e28'; lk.hair = 'bald'; }
       if (z.dead) {
         const fall = Math.min(1, z.deadT / 0.45);
-        this.person('z', z.x, z.y, z.angle, { ...lk, phase: 0, moving: false, zombie: true, headless: z.headless, fall: fall * fall, fallDir: z.fallDir });
+        this.person('z', z.x, z.y, z.angle, { ...lk, phase: 0, moving: false, zombie: true, headless: z.headless, fall: fall * fall, fallDir: z.fallDir, wounds: this.zombieWounds(z.look, z.hits ?? 0) });
         pool(z.x + Math.cos(z.angle) * 0.2, z.y + Math.sin(z.angle) * 0.2, Math.min(1.6, 0.4 + z.deadT * 0.35) * (settings.gore === 'extrem' ? 1.3 : 1), z.look);
         continue;
       }
+      const down = z.down && z.down > 0 ? Math.min(1, z.down / 0.55) : 0;
+      if (z.armOff) lk.oneArm = true;
       this.person('z', z.x, z.y, z.angle, {
-        ...lk, phase: z.anim * 3.2, moving: z.state !== 'idle', zombie: true, headless: z.headless,
+        ...lk, phase: z.anim * (lk.crawl ? 2 : 3.2), moving: z.state !== 'idle' && !down && !z.eat, zombie: true, headless: z.headless, wounds: this.zombieWounds(z.look, z.hits ?? 0),
         hit: z.hitT > 0 ? 0.6 : 0, lunge: z.lunge > 0 ? Math.sin((z.lunge / 0.3) * Math.PI) * 0.35 : 0,
+        prone: down ? down * down * (3 - 2 * down) : 0, kneel: z.eat ? 1 : 0, eat: !!z.eat, crawl: lk.crawl && !down,
       });
       blobAt(z.x, z.y, 0.75);
     }
@@ -1361,14 +1939,121 @@ export class Renderer3D {
       }
     this.pools.count = pools;
     this.pools.instanceMatrix.needsUpdate = true;
+    // crows pecking on the ground, or scattering into the sky
+    let bn = 0;
+    for (const c of game.crows) {
+      if (Math.abs(c.x - p.x) > 28 || Math.abs(c.y - p.y) > 28) continue;
+      for (const bd of c.birds) {
+        if (bn >= 260) break;
+        let x = c.x + bd.ox, y = c.y + bd.oy, h = 0, rot = bd.ph, flap = 1;
+        if (c.up > 0) {
+          const k = c.up;
+          x += Math.cos(bd.ph) * k * 2.5; y += Math.sin(bd.ph) * k * 2.5;
+          h = Math.min(12, k * 3 + Math.sin(k * 4 + bd.ph) * 0.3);
+          rot = bd.ph;
+          flap = 0.4 + Math.abs(Math.sin(this.time * 18 + bd.ph)) * 1.2;
+        } else {
+          h = Math.max(0, Math.sin(this.time * 3 + bd.ph * 5)) * 0.06;
+          rot = bd.ph + Math.sin(this.time * 0.7 + bd.ph) * 0.8;
+        }
+        this.m4.makeRotationY(-rot).multiply(this.mT.makeScale(2.2, 2.2, 2.2 * flap)).setPosition(x, h, y);
+        this.crowMesh.setMatrixAt(bn++, this.m4);
+      }
+    }
+    this.crowMesh.count = bn;
+    this.crowMesh.instanceMatrix.needsUpdate = true;
+    // potato plants: little mounds that grow green, then flower when ripe
+    let cn = 0;
+    for (const c of game.crops) {
+      if (cn >= 240 || Math.abs(c.x - p.x) > 26 || Math.abs(c.y - p.y) > 26) continue;
+      const grow = Math.min(1, (game.time - c.at) / 60 / 48);
+      const sz = 0.25 + grow * 0.85;
+      for (const [ox, oz] of [[0.3, 0.3], [0.7, 0.35], [0.5, 0.72]]) {
+        if (cn >= 240) break;
+        this.m4.makeScale(sz, sz * (0.6 + grow * 0.6), sz).setPosition(c.x + ox, 0, c.y + oz);
+        this.cropMesh.setMatrixAt(cn, this.m4);
+        this.cropMesh.setColorAt(cn++, this.c3.set(grow >= 1 ? '#8ac03a' : grow > 0.4 ? '#4a8a2a' : '#6a5a3a'));
+      }
+    }
+    this.cropMesh.count = cn;
+    this.cropMesh.instanceMatrix.needsUpdate = true;
+    if (this.cropMesh.instanceColor) this.cropMesh.instanceColor.needsUpdate = true;
+    // bottles and clocks flying, clocks ringing on the ground
+    let tn = 0;
+    for (const q of game.projectiles) {
+      if (tn >= 30) break;
+      const f = Math.min(1, q.t / q.dur);
+      const h = 1.3 + Math.sin(f * Math.PI) * 2.2 - f * 1.2;
+      this.m4.makeRotationY(this.time * 12).multiply(this.mT.makeRotationZ(this.time * 9)).scale(new THREE.Vector3(0.12, 0.26, 0.12)).setPosition(q.x, h, q.y);
+      this.things.setMatrixAt(tn, this.m4);
+      this.things.setColorAt(tn++, this.c3.set(q.id === 'molotow' ? '#6a8a4a' : q.id === 'granate' ? '#3a4820' : '#c0392b'));
+    }
+    for (const c of game.campfires) {
+      for (const rot of [0.4, -0.5, 1.6]) {
+        if (tn >= 30) break;
+        this.m4.makeRotationY(rot).scale(new THREE.Vector3(0.7, 0.1, 0.12)).setPosition(c.x, 0.06, c.y);
+        this.things.setMatrixAt(tn, this.m4);
+        this.things.setColorAt(tn++, this.c3.set('#4a2e18'));
+      }
+    }
+    for (const f of game.fuses) {
+      if (tn >= 30) break;
+      this.m4.makeScale(0.16, 0.16, 0.16).setPosition(f.x, 0.08, f.y);
+      this.things.setMatrixAt(tn, this.m4);
+      this.things.setColorAt(tn++, this.c3.set(Math.floor(this.time * 8) % 2 ? '#ff3020' : '#3a4820'));
+    }
+    for (const a of game.alarms) {
+      if (tn >= 30) break;
+      const shake = Math.sin(this.time * 60) * 0.04;
+      this.m4.makeRotationY(shake * 3).scale(new THREE.Vector3(0.2, 0.18, 0.1)).setPosition(a.x + shake, 0.1, a.y);
+      this.things.setMatrixAt(tn, this.m4);
+      this.things.setColorAt(tn++, this.c3.set(Math.floor(this.time * 4) % 2 ? '#ff3a2a' : '#c0392b'));
+    }
+    this.things.count = tn;
+    this.things.instanceMatrix.needsUpdate = true;
+    if (this.things.instanceColor) this.things.instanceColor.needsUpdate = true;
+    // doors knocked flat into the room
+    const fd = game.fallenDoors;
+    this.doors.count = Math.min(fd.length, 40);
+    for (let k = 0; k < this.doors.count; k++) {
+      const d = fd[fd.length - 1 - k];
+      this.m4.makeRotationY(-d.a).scale(new THREE.Vector3(1.45, 0.07, 0.8)).setPosition(d.x + Math.cos(d.a) * 0.25, 0.04, d.y + Math.sin(d.a) * 0.25);
+      this.doors.setMatrixAt(k, this.m4);
+      this.doors.setColorAt(k, this.c3.set('#6b4423'));
+    }
+    this.doors.instanceMatrix.needsUpdate = true;
+    if (this.doors.instanceColor) this.doors.instanceColor.needsUpdate = true;
     if (this.pools.instanceColor) this.pools.instanceColor.needsUpdate = true;
     // the player, and the weapon in hand
     const wid = p.weapon ? p.weapon.id : '';
-    if (this.showPlayer) {
-      const swing = p.swing > 0 && wid && ITEMS[wid].kind !== 'gun' ? p.swing / 0.25 : 0;
+    // Mirek the trader
+    const tr = game.trader;
+    if (tr && Math.abs(tr.x - p.x) < 30 && Math.abs(tr.y - p.y) < 30) {
+      this.person('p', tr.x, tr.y, tr.a, {
+        shirt: '#5a4a3a', pants: '#3a3a40', skin: '#d8b090', hair: '#3a4a2a', hairStyle: 'muetze', beard: '#b8b4ac',
+        phase: 0, moving: false, zombie: false, weapon: true, swing: 0,
+      });
+      blobAt(tr.x, tr.y, 0.8);
+    }
+    if (this.showPlayer && !game.driving) {
+      const melee = !(wid && ITEMS[wid].kind === 'gun');
+      const swing = 0;
+      const attack = p.swing > 0 && melee && p.swingKind ? { kind: p.swingKind, u: 1 - p.swing / (p.swingMax ?? 0.25) } : undefined;
+      let prone = 0, kneel = 0, fall = 0;
+      if (game.over) {
+        const t = game.deathT;
+        if (game.deathKind === 'zusammenbruch') { kneel = Math.min(1, t / 0.7); const k = Math.max(0, Math.min(1, (t - 0.7) / 0.6)); prone = k * k; }
+        else if (game.deathKind === 'umgerissen') { const k = Math.min(1, t / 0.45); fall = k * k; }
+        else { const k = Math.min(1, t / 0.6); prone = -k * k; }
+      }
       this.person('p', p.x, p.y, p.angle, {
-        shirt: '#7a8448', pants: '#7c9cc4', skin: '#e2ae8c', hair: 'bald', phase: p.anim * 2.2, moving: p.moving, zombie: false,
+        attack, prone, kneel, fall, fallDir: game.deathDir, climb: game.climb ? Math.min(1, game.climb.t / game.climb.dur) : undefined,
+        shirt: this.bloodied(character.shirt, p.hp), pants: this.bloodied(character.pants, p.hp + 25), skin: character.skin,
+        hair: character.hair === 'glatze' ? 'bald' : character.hairColor, hairStyle: character.hair,
+        beard: character.beard === 'vollbart' ? character.hairColor : undefined, bag: p.bag ? p.bag.id : null,
+        phase: p.anim * 2.2, moving: p.moving, zombie: false,
         hit: p.hurtT > 0.2 ? 0.5 : 0, weapon: !!wid, swing, recoil: p.muzzle > 0,
+        hurt: p.hp < 40 ? (40 - p.hp) / 40 : 0, wounds: p.wounds,
       });
       blobAt(p.x, p.y, 0.8);
       this.updateWeapon(wid, this.mHand, swing, p.muzzle > 0);
@@ -1391,13 +2076,18 @@ export class Renderer3D {
       const d = ITEMS[id];
       const b = new Batch();
       const len = d.kind === 'gun' ? (id === 'flinte' ? 0.9 : 0.35) : Math.min(1.2, (d.reach ?? 1) * 0.85);
-      const wood = ['axt', 'schaufel', 'schlaeger', 'hammer'].includes(id);
-      b.box(-0.08, -0.03, -0.03, len, 0.03, 0.03, d.kind === 'gun' ? '#222222' : wood ? '#8a6038' : '#a8aeb4');
+      const wood = ['axt', 'schaufel', 'schlaeger', 'hammer', 'nagelschlaeger', 'speer'].includes(id);
+      if (id !== 'bogen') b.box(-0.08, -0.03, -0.03, len, 0.03, 0.03, d.kind === 'gun' ? '#222222' : wood ? '#8a6038' : '#a8aeb4');
       if (id === 'axt') b.box(len - 0.12, -0.02, -0.18, len, 0.02, 0.05, '#c0c6cb');
       if (id === 'schaufel') b.box(len - 0.05, -0.12, -0.1, len + 0.25, 0.02, 0.1, '#8a9096');
       if (id === 'hammer') b.box(len - 0.06, -0.06, -0.1, len + 0.04, 0.06, 0.1, '#555555');
-      if (id === 'schlaeger') b.box(len * 0.55, -0.055, -0.055, len, 0.055, 0.055, '#9a6a40');
-      if (d.kind === 'gun') b.box(0.02, -0.15, -0.03, 0.1, 0, 0.03, '#222222');
+      if (id === 'schlaeger' || id === 'nagelschlaeger') b.box(len * 0.55, -0.055, -0.055, len, 0.055, 0.055, '#9a6a40');
+      if (id === 'nagelschlaeger') for (let k = 0; k < 6; k++) { const x0 = len * (0.62 + k * 0.06); const up = k % 2 ? 1 : -1; b.box(x0, up > 0 ? 0.05 : -0.1, -0.01, x0 + 0.015, up > 0 ? 0.1 : -0.05, 0.01, '#c8ccd0'); }
+      if (id === 'speer') b.box(len, -0.03, -0.012, len + 0.22, 0.03, 0.012, '#d0d4d8');
+      if (id === 'bogen') { b.add(new THREE.TorusGeometry(0.45, 0.02, 4, 12, Math.PI * 0.9).rotateZ(Math.PI * 0.55).translate(0.1, 0, 0), col('#8a5a2a')); b.box(0.12, -0.42, -0.005, 0.13, 0.42, 0.005, '#e8e4d8'); }
+      if (id === 'machete') b.box(0.1, -0.06, -0.01, len, 0.04, 0.01, '#c8ccd0');
+      if (id === 'pfanne') b.add(new THREE.CylinderGeometry(0.17, 0.15, 0.05, 12).rotateX(Math.PI / 2).translate(len + 0.12, 0, 0), col('#2a2a2e'));
+      if (d.kind === 'gun' && id !== 'bogen') b.box(0.02, -0.15, -0.03, 0.1, 0, 0.03, '#222222');
       const mesh = b.mesh(this.mat.prop);
       this.weapon.geometry.dispose();
       this.weapon.geometry = mesh ? mesh.geometry : new THREE.BufferGeometry();
@@ -1415,13 +2105,13 @@ export class Renderer3D {
   // ------------------------------------------------------------------ blood
 
   private addDecal(d: { x: number; y: number; r: number; a: number; kind: string; seed: number }) {
-    if (d.kind !== 'shell' && settings.gore === 'aus') return;
+    if (d.kind !== 'shell' && d.kind !== 'scorch' && settings.gore === 'aus') return;
     const i = this.decalNext;
     this.decalNext = (this.decalNext + 1) % this.decals.instanceMatrix.count;
     const s = d.kind === 'shell' ? 0.08 : d.kind === 'drip' ? Math.max(0.12, d.r * 2.5) : d.r * 3.2;
     this.m4.makeRotationY(d.a + d.seed).scale(new THREE.Vector3(s, 1, s)).setPosition(d.x, 0.015 + (i % 7) * 0.0006, d.y);
     this.decals.setMatrixAt(i, this.m4);
-    this.decals.setColorAt(i, this.c3.set(d.kind === 'shell' ? '#c9a227' : d.seed % 2 ? '#5a0505' : '#760a0a'));
+    this.decals.setColorAt(i, this.c3.set(d.kind === 'shell' ? '#c9a227' : d.kind === 'scorch' ? '#14110e' : d.seed % 2 ? '#5a0505' : '#760a0a'));
     this.decals.count = Math.max(this.decals.count, i + 1);
     this.decals.instanceMatrix.needsUpdate = true;
     if (this.decals.instanceColor) this.decals.instanceColor.needsUpdate = true;
@@ -1490,6 +2180,19 @@ export class Renderer3D {
       g.addColorStop(0, 'rgba(120,0,0,0)');
       g.addColorStop(1, `rgba(140,0,0,${Math.min(0.7, a)})`);
       ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // fever: a sick green edge that pulses
+    if (this.showPlayer && p.infected && (game.time - p.infectedAt) / 60 > 4) {
+      const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.max(W, H) * 0.7);
+      g.addColorStop(0, 'rgba(60,90,20,0)');
+      g.addColorStop(1, `rgba(70,100,20,${0.22 + Math.sin(this.time * 1.5) * 0.08})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // lightning
+    if (game.lightning > 0.01) {
+      ctx.fillStyle = `rgba(220,230,255,${game.lightning * 0.55})`;
       ctx.fillRect(0, 0, W, H);
     }
     if (game.screenBlood.length && settings.gore !== 'aus') {

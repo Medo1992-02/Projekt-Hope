@@ -1,12 +1,17 @@
 // Main menu, new-game options, settings and the how-to-play page.
 
 import {
-  settings, setSetting, resetSettings, Settings, GameOptions, DEFAULT_OPTIONS, DIFFICULTY, Difficulty, StartTime,
+  settings, setSetting, resetSettings, modsUnlocked, setModsUnlocked, Settings, GameOptions, DEFAULT_OPTIONS, DIFFICULTY, Difficulty, StartTime,
 } from './settings';
 import { LEVEL_NAMES, currentLevel } from './quality';
+import { ACHIEVEMENTS, unlockedAchievements } from './progress';
+import { icon } from './icons';
+import {
+  character, setCharacter, drawPreview, SKINS, HAIR_COLORS, SHIRTS, PANTS, HAIR_NAMES, BEARD_NAMES, HairStyle, Beard, JOBS, Job,
+} from './character';
 
 /** shown in the menus, so you can tell which build you are playing */
-export const VERSION = '1.5 · PS2-Figuren';
+export const VERSION = '2.8 · Das große Update';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -64,6 +69,7 @@ export function buildSettings(): HTMLElement {
       : { niedrig: 'Für schwache Handys: weniger Pixel, keine Schatten, kein Wind.', mittel: 'Wind, Wasser, Wolken und Regen. Gut für die meisten Handys.', hoch: 'Echte Schatten, Grasbüschel, Feuerschein. Für neue Handys und PCs.', ultra: 'Alles an, dazu Filmkorn und mehr Regen. Für starke PCs.' }[v]));
   box.append(el('h3', '', 'Ton'));
   box.append(segmented('Lautstärke', settings.sound, [['aus', 'Aus'], ['leise', 'Leise'], ['normal', 'Normal'], ['laut', 'Laut']], set('sound')));
+  box.append(segmented('Musik', settings.music, [['aus', 'Aus'], ['leise', 'Leise'], ['normal', 'Normal']], set('music')));
   box.append(el('h3', '', 'Bild'));
   box.append(segmented('Zoom', settings.zoom, [['nah', 'Nah'], ['normal', 'Normal'], ['weit', 'Weit']], set('zoom')));
   box.append(segmented('Nächte', settings.nights, [['hell', 'Hell'], ['normal', 'Normal'], ['dunkel', 'Stockdunkel']], set('nights'),
@@ -94,26 +100,40 @@ export function buildHelp(): HTMLElement {
   const box = el('div', 'help-page');
   box.innerHTML = `
     <h3>Ziel</h3>
-    <p>Überlebe so lange wie möglich auf der Insel Nadeschda. Durchsuche Häuser nach Essen, Wasser, Waffen und Werkzeug, verbarrikadiere dich und meide die Horden.</p>
+    <p>Überlebe auf der Insel Nadeschda, bis die Rettung kommt. Hör dir mit deinem <b>Kurbelradio</b> den Notfunk an: Er verrät dir, wann und wo ein Schiff anlegt. Verpasst du es, gibt es noch eine letzte Chance. Durchsuche Häuser, baue Waffen, verbarrikadiere dich und meide die Horden.</p>
     <h3>Steuerung</h3>
     <table>
-      <tr><td>Laufen</td><td>WASD / Pfeiltasten · Handy: Bildschirm ziehen</td></tr>
-      <tr><td>Rennen</td><td>Shift · Handy: 🏃 (macht Lärm!)</td></tr>
-      <tr><td>Angreifen</td><td>Linksklick / Leertaste · Handy: ⚔️ (zielt automatisch)</td></tr>
-      <tr><td>Benutzen</td><td>E · Handy: ✋ (Türen, Fenster, Schränke, Brunnen, Betten)</td></tr>
-      <tr><td>Verbarrikadieren</td><td>B · Handy: 🔨 (Hammer + Bretter + 2 Nägel)</td></tr>
-      <tr><td>Rucksack · Karte</td><td>I · M · Handy: 🎒 · 🗺️</td></tr>
-      <tr><td>Waffe wechseln · Nachladen</td><td>Q · R · Handy: Waffe antippen · ⟳</td></tr>
-      <tr><td>Pause</td><td>Esc · Handy: ⏸</td></tr>
+      <tr><td>Laufen · Rennen</td><td>WASD / Pfeiltasten · Shift · Handy: Joystick · Rennen (macht Lärm!)</td></tr>
+      <tr><td>Angreifen</td><td>Linksklick / Leertaste · Handy: roter Knopf (zielt automatisch)</td></tr>
+      <tr><td>Benutzen</td><td>E · Handy: Hand (Türen, Fenster, Klettern, Schränke, Betten, Bäume)</td></tr>
+      <tr><td>Zweite Aktion</td><td>B · Handy: Knopf daneben (Verbarrikadieren, Aufbrechen, Möbel schieben)</td></tr>
+      <tr><td>Rucksack · Bauen · Karte</td><td>I · C · M · Handy: Rucksack-Knopf (Reiter „Bauen“) · Karte</td></tr>
+      <tr><td>Radio</td><td>N oder Ziel-Anzeige antippen · Handy: Radio-Knopf</td></tr>
+      <tr><td>Schnellleiste</td><td>1–5 · Handy: antippen (Waffen, Verband, Essen, Wurfwaffen)</td></tr>
+      <tr><td>Waffe wechseln · Nachladen</td><td>Q · R</td></tr>
+      <tr><td>Pause</td><td>Esc · Handy: Pause-Knopf</td></tr>
     </table>
     <h3>Tipps</h3>
     <ul>
-      <li>Zombies hören Lärm: Rennen, Schüsse und Hämmern locken sie an.</li>
-      <li>Ein Biss ist tödlich. Kratzer bluten – benutze sofort einen Verband.</li>
-      <li>Fenster kannst du leise öffnen und hindurchklettern.</li>
-      <li>Brunnen in den Dörfern geben unbegrenzt Wasser.</li>
-      <li>In Läden findest du Essen, in der Apotheke Verbände, bei der Polizei Waffen, in Werkstätten Werkzeug und Bretter.</li>
-      <li>Schlafe in einem Bett, wenn keine Zombies in der Nähe sind.</li>
+      <li>Zombies hören Lärm: Rennen, Schüsse und Hämmern locken sie an. Ein geworfener <b>Wecker</b> lockt sie weg.</li>
+      <li>Ein <b>Molotow-Cocktail</b> (Wodka + Stoffreste) setzt eine ganze Gruppe in Brand – geh nicht selbst ins Feuer.</li>
+      <li>Ein Biss ist tödlich. Kratzer bluten – benutze sofort einen Verband. Aus Stoffresten baust du neue.</li>
+      <li>Durch offene Fenster musst du klettern. An kaputten Fenstern kannst du dich schneiden.</li>
+      <li>Schieb einen Schrank vor die Tür: Ein einzelner Zombie kommt dann nicht mehr durch.</li>
+      <li>Abgeschlossene Türen brichst du mit der Brechstange leise auf, mit Axt oder Tritten laut.</li>
+      <li>Mit einer Axt fällst du Bäume und bekommst Bretter.</li>
+      <li>Fähigkeiten werden durch Benutzen besser: Kämpfe, baue, verbinde dich, renne und schleiche.</li>
+      <li>Alle drei Nächte zieht eine Horde umher. Sei vor 23 Uhr in Sicherheit.</li>
+      <li>Roter Rauch bedeutet eine Versorgungskiste.</li>
+      <li>Manche Autos springen noch an: einsteigen mit B, tanken mit Benzinkanistern – Zapfsäulen stehen in den Städten. Überfahren hilft, Hupen lockt an.</li>
+      <li>Ein streunender Hund lässt sich mit Fleisch oder Wurst zähmen. Er beißt Zombies und knurrt, wenn Gefahr naht.</li>
+      <li>Mirek, ein Überlebender im Dorf, tauscht Vorräte – und braucht Antibiotika für seine Enkelin.</li>
+      <li>Der Militärposten hat Waffen und Granaten, aber auch viele tote Soldaten.</li>
+      <li>Tiere jagen, zerlegen, am Lagerfeuer braten; Saatkartoffeln auf Feldern pflanzen und nach zwei Tagen ernten.</li>
+      <li>Krähen fliegen kreischend auf, wenn du ihnen zu nah kommst – das lockt Zombies an.</li>
+      <li>Ein Bett kannst du mit B als Zuhause markieren. Klebeband flickt kaputte Waffen.</li>
+      <li>Wähle im Charakter-Editor einen Beruf: Er bringt Fähigkeiten und Ausrüstung mit.</li>
+      <li>Am Strand liegt ein kaputtes Fischerboot. Mit 2 Motorteilen, 2 Benzinkanistern und einem Hammer kannst du es reparieren – und selbst fliehen.</li>
     </ul>`;
   return box;
 }
@@ -136,6 +156,37 @@ export class Menu {
     try { saved = JSON.parse(localStorage.getItem('projekt-hope-newgame') || '{}'); } catch { /* none */ }
     this.opts = { ...DEFAULT_OPTIONS, ...saved };
     this.main();
+    this.secretTaps();
+  }
+
+  /** tap the H of HOPE in the logo 15 times to unlock (or hide) the mod menu */
+  private secretTaps() {
+    const logo = this.root.querySelector('.logo-svg') as SVGSVGElement | null;
+    if (!logo) return;
+    let taps = 0, last = 0;
+    logo.addEventListener('pointerdown', (e) => {
+      const r = logo.getBoundingClientRect();
+      // the logo keeps its 600 × 300 shape; HOPE spans x 95–505, the H is the first quarter
+      const k = Math.min(r.width / 600, r.height / 300);
+      const ox = r.left + (r.width - 600 * k) / 2, oy = r.top + (r.height - 300 * k) / 2;
+      const x = (e.clientX - ox) / k, y = (e.clientY - oy) / k;
+      if (x < 90 || x > 205 || y < 150 || y > 275) { taps = 0; return; }
+      const now = performance.now();
+      if (now - last > 2500) taps = 0;
+      last = now;
+      if (++taps < 15) return;
+      taps = 0;
+      const on = !modsUnlocked();
+      setModsUnlocked(on);
+      this.secretNote(on ? 'Mod-Menü freigeschaltet. Du findest es im Spiel im Pausemenü.' : 'Mod-Menü wieder versteckt.');
+    });
+  }
+
+  private secretNote(text: string) {
+    const n = el('div', 'secret-note', text);
+    this.root.querySelector('.menu')?.append(n);
+    setTimeout(() => n.classList.add('out'), 3200);
+    setTimeout(() => n.remove(), 4000);
   }
 
   show() {
@@ -175,13 +226,126 @@ export class Menu {
     };
     if (this.h.hasSave()) btn('Weiterspielen', 'Dein gespeichertes Spiel', () => this.h.onContinue(), true);
     btn('Neues Spiel', 'Schwierigkeit, Startzeit und Insel wählen', () => this.newGame(), !this.h.hasSave());
+    btn('Charakter', character.name ? `${character.name} anpassen` : 'Aussehen deines Überlebenden', () => this.characterPage());
     btn('Einstellungen', 'Bild, Nächte, Handy-Steuerung', () => this.page('Einstellungen', buildSettings()));
+    const got = unlockedAchievements();
+    btn('Erfolge', `${got.size} von ${ACHIEVEMENTS.length} freigeschaltet`, () => this.achievementsPage());
+    btn('Was ist neu?', `Alles aus Version ${VERSION.split(' ')[0]}`, () => this.newsPage());
     btn('Anleitung', 'Steuerung und Tipps zum Überleben', () => this.page('Anleitung', buildHelp()));
     box.append(story, list);
     const foot = el('p', 'help', 'Tipp fürs iPhone: in Safari öffnen, Teilen → „Zum Home-Bildschirm“ für Vollbild.');
     foot.append(document.createElement('br'), `Version ${VERSION}`);
     box.append(foot);
     this.page(null, box, false);
+  }
+
+  private newsPage() {
+    const box = el('div', 'help-page news');
+    box.innerHTML = `
+      <h3>Ein Ziel: die Rettung</h3>
+      <ul>
+        <li><b>Kurbelradio:</b> Der Notfunk meldet sich über die Tage – mit einem Evakuierungsschiff und einer letzten Chance per Hubschrauber. Ziel-Anzeige oben rechts, Taste N.</li>
+        <li><b>Zweiter Weg:</b> Repariere das Fischerboot am Strand mit Motorteilen und Benzin.</li>
+        <li><b>Ereignisse:</b> Versorgungsabwürfe mit rotem Rauch, Hubschrauber-Überflüge, Horden in Blutmond-Nächten, Gewitter und Schnee.</li>
+      </ul>
+      <h3>Überleben</h3>
+      <ul>
+        <li><b>Fähigkeiten</b> (Nahkampf, Schießen, Zimmern, Erste Hilfe, Fitness, Schleichen) und <b>Berufe</b> im Charakter-Editor.</li>
+        <li><b>Bauen</b> (Taste C): Verbände, Molotow, Speer, Nagelschläger, Bogen, Pfeile, Lagerfeuer und mehr.</li>
+        <li><b>Jagen und kochen:</b> Hirsche und Hasen, Fleisch am Lagerfeuer braten. <b>Ackerbau:</b> Kartoffeln pflanzen und ernten.</li>
+        <li><b>Ein Hund</b> als Begleiter – mit Futter zähmen.</li>
+        <li><b>Mirek</b>, ein Händler mit Nebenaufgabe, und ein <b>Militärposten</b> voller Waffen und toter Soldaten.</li>
+      </ul>
+      <h3>Kampf und Fahrzeuge</h3>
+      <ul>
+        <li><b>Autos fahren</b> (Taste B zum Einsteigen), Benzin an Zapfsäulen, Zombies überfahren.</li>
+        <li><b>Wurfwaffen:</b> Molotow-Cocktail, Handgranate, Wecker zum Ablenken. <b>Bogen</b> als leise Fernwaffe.</li>
+        <li>Neue Zombies: <b>Schreier</b> alarmiert alle, <b>Riese</b> bricht Türen ein. Arme können abgeschlagen werden.</li>
+      </ul>
+      <h3>Außerdem</h3>
+      <ul>
+        <li>Karte mit Erkundungs-Nebel, 18 Notizen, 29 Erfolge, Statistiken, Musik, Tageskarten, Krähen, Klebeband, Wasser mit Wellen.</li>
+        <li><b>Controller</b> am PC: linker Stick laufen, rechter Stick zielen, RT angreifen, A benutzen, B zweite Aktion, X laden, Y Rucksack, Start Pause.</li>
+      </ul>`;
+    this.page('Was ist neu?', box);
+  }
+
+  private achievementsPage() {
+    const got = unlockedAchievements();
+    const box = el('div', 'ach-list');
+    for (const a of ACHIEVEMENTS) {
+      const row = el('div', 'ach-row' + (got.has(a.id) ? ' on' : ''));
+      row.innerHTML = `${icon(got.has(a.id) ? 'pokal' : 'schaedel')}<span><b></b><small></small></span>`;
+      row.querySelector('b')!.textContent = a.name;
+      row.querySelector('small')!.textContent = a.desc;
+      box.append(row);
+    }
+    this.page(`Erfolge (${got.size}/${ACHIEVEMENTS.length})`, box);
+  }
+
+  private characterPage() {
+    const box = el('div', 'char');
+    const stage = el('div', 'char-stage');
+    const cv = el('canvas', 'char-preview');
+    stage.append(cv);
+    let alive = true;
+    const t0 = performance.now();
+    const anim = () => {
+      if (!alive || !cv.isConnected) return;
+      drawPreview(cv, character, (performance.now() - t0) / 1000);
+      requestAnimationFrame(anim);
+    };
+    requestAnimationFrame(anim);
+    const opts = el('div', 'settings char-opts');
+    const nameRow = el('div', 'opt');
+    nameRow.append(el('div', 'opt-label', 'Name'));
+    const nameIn = el('input', 'text-in');
+    nameIn.type = 'text';
+    nameIn.maxLength = 18;
+    nameIn.placeholder = 'Wie heißt du?';
+    nameIn.value = character.name;
+    nameIn.oninput = () => setCharacter({ name: nameIn.value.trim() });
+    nameRow.append(nameIn);
+    const swatches = (label: string, value: string, list: string[], pick: (c: string) => void) => {
+      const row = el('div', 'opt');
+      row.append(el('div', 'opt-label', label));
+      const sw = el('div', 'swatches');
+      for (const c of list) {
+        const b = el('button', 'swatch' + (c === value ? ' on' : ''));
+        b.type = 'button';
+        b.style.background = c;
+        b.onclick = () => { pick(c); for (const x of sw.children) x.classList.toggle('on', x === b); };
+        sw.append(b);
+      }
+      row.append(sw);
+      return row;
+    };
+    const jobRow = el('div', 'opt');
+    jobRow.append(el('div', 'opt-label', 'Beruf'));
+    const jobSel = el('select', 'text-in') as HTMLSelectElement;
+    for (const k of Object.keys(JOBS) as Job[]) { const o = el('option', '', JOBS[k].name); o.value = k; jobSel.append(o); }
+    jobSel.value = character.job;
+    const jobNote = el('div', 'opt-note', JOBS[character.job].desc);
+    jobSel.onchange = () => { setCharacter({ job: jobSel.value as Job }); jobNote.textContent = JOBS[jobSel.value as Job].desc; };
+    jobRow.append(jobSel, jobNote);
+    opts.append(
+      nameRow,
+      jobRow,
+      swatches('Hautfarbe', character.skin, SKINS, (c) => setCharacter({ skin: c })),
+      segmented<HairStyle>('Frisur', character.hair, (Object.keys(HAIR_NAMES) as HairStyle[]).map((k) => [k, HAIR_NAMES[k]]), (v) => setCharacter({ hair: v })),
+      swatches('Haar- & Mützenfarbe', character.hairColor, HAIR_COLORS, (c) => setCharacter({ hairColor: c })),
+      segmented<Beard>('Bart', character.beard, (Object.keys(BEARD_NAMES) as Beard[]).map((k) => [k, BEARD_NAMES[k]]), (v) => setCharacter({ beard: v })),
+      swatches('T-Shirt', character.shirt, SHIRTS, (c) => setCharacter({ shirt: c })),
+      swatches('Hose', character.pants, PANTS, (c) => setCharacter({ pants: c })),
+    );
+    const done = el('button', 'btn primary big', 'Fertig');
+    done.type = 'button';
+    done.onclick = () => { alive = false; this.main(); };
+    const r = el('div', 'row col');
+    r.append(done);
+    opts.append(r);
+    box.append(stage, opts);
+    this.page('Charakter', box);
   }
 
   private newGame() {

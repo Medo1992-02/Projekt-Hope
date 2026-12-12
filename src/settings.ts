@@ -4,6 +4,7 @@ export interface Settings {
   quality: 'auto' | 'niedrig' | 'mittel' | 'hoch' | 'ultra';
   style: '3d' | '2d';
   sound: 'aus' | 'leise' | 'normal' | 'laut';
+  music: 'aus' | 'leise' | 'normal';
   zoom: 'nah' | 'normal' | 'weit';
   nights: 'hell' | 'normal' | 'dunkel';
   shake: boolean;
@@ -19,6 +20,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quality: 'auto',
   style: '3d',
   sound: 'normal',
+  music: 'normal',
   zoom: 'normal',
   nights: 'normal',
   shake: true,
@@ -87,4 +89,13 @@ export function resetSettings() {
   Object.assign(settings, DEFAULT_SETTINGS);
   try { localStorage.removeItem(KEY); } catch { /* storage blocked */ }
   for (const fn of listeners) fn();
+}
+
+/** the hidden mod menu is unlocked per device */
+export const MOD_KEY = 'projekt-hope-mod';
+export function modsUnlocked() {
+  try { return localStorage.getItem(MOD_KEY) === '1'; } catch { return false; }
+}
+export function setModsUnlocked(on: boolean) {
+  try { localStorage.setItem(MOD_KEY, on ? '1' : '0'); } catch { /* storage blocked */ }
 }

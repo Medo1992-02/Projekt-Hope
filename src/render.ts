@@ -1,8 +1,9 @@
+import { character } from './character';
 // Isometric renderer: the world is seen from above at an angle, like a model railway.
 // Flat ground is cached in chunks; walls, roofs, trees, furniture and people are drawn
 // every frame back to front, so things in front cover things behind.
 
-import { Game, Zombie, Decal, Particle, Prop } from './game';
+import { Game, Zombie, Decal, Particle, Prop, zombieKind } from './game';
 import { World, T, O, B, Building } from './world';
 import { hash2 } from './rng';
 import { groundColor, waterDepth, buildMinimap } from './colors';
@@ -321,7 +322,78 @@ export class Renderer {
     // corpses first, so the living stand on top of them
     for (const zb of game.zombies) if (zb.dead && this.visible.has(zb)) addAt(zb.x - 0.5, zb.y - 0.5, () => this.drawCorpse(zb));
     for (const zb of game.zombies) if (!zb.dead && this.visible.has(zb)) addAt(zb.x, zb.y, () => this.drawZombie(zb));
-    if (this.showPlayer) addAt(p.x, p.y, () => this.drawPlayer());
+    if (this.showPlayer && !game.driving) addAt(p.x, p.y, () => this.drawPlayer());
+    for (const v of game.vehicles) addAt(v.x, v.y, () => this.drawVehicle(v));
+    for (const an of game.animals) {
+      if (Math.abs(an.x - p.x) > 30 || Math.abs(an.y - p.y) > 30) continue;
+      addAt(an.x, an.y, () => {
+        const sx = isoX(an.x, an.y), sy = isoY(an.x, an.y);
+        const big = an.kind === 'hirsch';
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.beginPath(); ctx.ellipse(sx, sy, big ? 14 : 6, big ? 7 : 3, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = big ? '#8a5a32' : '#8a7a62';
+        if (an.dead) { ctx.beginPath(); ctx.ellipse(sx, sy - 3, big ? 14 : 6, big ? 5 : 3, 0, 0, Math.PI * 2); ctx.fill(); return; }
+        const bob = an.flee > 0 ? Math.abs(Math.sin(an.anim * 1.5)) * 4 : 0;
+        ctx.beginPath(); ctx.ellipse(sx, sy - (big ? 20 : 6) - bob, big ? 12 : 5, big ? 7 : 4, 0, 0, Math.PI * 2); ctx.fill();
+        if (big) { ctx.fillRect(sx - 9, sy - 18 - bob, 2, 16); ctx.fillRect(sx + 7, sy - 18 - bob, 2, 16); ctx.fillRect(sx + (Math.cos(an.a) > 0 ? 8 : -12), sy - 34 - bob, 4, 12); }
+      });
+    }
+    for (const c of game.crops) {
+      if (Math.abs(c.x - p.x) > 30 || Math.abs(c.y - p.y) > 30) continue;
+      addAt(c.x + 0.5, c.y + 0.5, () => {
+        const grow = Math.min(1, (game.time - c.at) / 60 / 48);
+        ctx.fillStyle = grow >= 1 ? '#8ac03a' : grow > 0.4 ? '#4a8a2a' : '#6a5a3a';
+        for (const [ox, oy] of [[0.3, 0.3], [0.7, 0.35], [0.5, 0.72]]) {
+          const sx = isoX(c.x + ox, c.y + oy), sy = isoY(c.x + ox, c.y + oy);
+          ctx.beginPath(); ctx.moveTo(sx - 4 - grow * 3, sy); ctx.lineTo(sx, sy - 5 - grow * 10); ctx.lineTo(sx + 4 + grow * 3, sy); ctx.fill();
+        }
+      });
+    }
+    const fb = game.boat;
+    if (Math.abs(fb.x - p.x) < 30 && Math.abs(fb.y - p.y) < 30) addAt(fb.x, fb.y, () => {
+      const sx = isoX(fb.x, fb.y), sy = isoY(fb.x, fb.y);
+      ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(sx, sy, 34, 14, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2a5a8a'; ctx.beginPath(); ctx.ellipse(sx, sy - 8, 32, 12, -0.3, 0, Math.PI); ctx.fill();
+      ctx.fillStyle = '#e8e4d8'; ctx.fillRect(sx - 30, sy - 12, 60, 4);
+      ctx.fillStyle = '#7a5a3a'; ctx.fillRect(sx + 4, sy - 50, 3, 40);
+    });
+    const tr = game.trader;
+    if (tr && Math.abs(tr.x - p.x) < 30 && Math.abs(tr.y - p.y) < 30) addAt(tr.x, tr.y, () => this.drawPerson(isoX(tr.x, tr.y), isoY(tr.x, tr.y), tr.a, {
+      body: '#5a4a3a', pants: '#3a3a40', skin: '#d8b090', hair: '#3a4a2a', anim: 0, moving: false, zombie: false, weapon: 'flinte',
+    }));
+    const dg = game.dog;
+    if (dg) addAt(dg.x, dg.y, () => {
+      const sx = isoX(dg.x, dg.y), sy = isoY(dg.x, dg.y);
+      const bob = dg.moving ? Math.abs(Math.sin(dg.anim * 1.6)) * 3 : 0;
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath(); ctx.ellipse(sx, sy, 9, 4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#8a6a42';
+      if (dg.dead) { ctx.beginPath(); ctx.ellipse(sx, sy - 3, 10, 4, 0, 0, Math.PI * 2); ctx.fill(); return; }
+      ctx.beginPath(); ctx.ellipse(sx, sy - 11 - bob, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
+      const f = Math.cos(dg.a) - Math.sin(dg.a) > 0 ? 1 : -1;
+      ctx.beginPath(); ctx.ellipse(sx + f * 9, sy - 16 - bob, 5, 4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#c0392b'; ctx.fillRect(sx + f * 4 - 1, sy - 15 - bob, 3, 3);
+    });
+    for (const c of game.crows) {
+      if (Math.abs(c.x - p.x) > 30 || Math.abs(c.y - p.y) > 30) continue;
+      addAt(c.x, c.y, () => {
+        ctx.fillStyle = '#141418';
+        for (const bd of c.birds) {
+          let x = c.x + bd.ox, y = c.y + bd.oy, h = 0;
+          if (c.up > 0) { x += Math.cos(bd.ph) * c.up * 2.5; y += Math.sin(bd.ph) * c.up * 2.5; h = Math.min(200, c.up * 60); }
+          const sx = isoX(x, y), sy = isoY(x, y) - h;
+          const wing = c.up > 0 ? Math.sin(performance.now() / 50 + bd.ph) * 4 : 0;
+          ctx.fillRect(sx - 3, sy - 3, 6, 3);
+          if (c.up > 0) { ctx.fillRect(sx - 7, sy - 3 - wing, 4, 2); ctx.fillRect(sx + 3, sy - 3 - wing, 4, 2); }
+        }
+      });
+    }
+    for (const c of game.campfires) addAt(c.x, c.y, () => {
+      const sx = isoX(c.x, c.y), sy = isoY(c.x, c.y), fl = Math.sin(performance.now() / 80) * 0.5 + 0.5;
+      ctx.fillStyle = '#4a2e18'; ctx.fillRect(sx - 9, sy - 3, 18, 4);
+      ctx.fillStyle = `rgba(255,${130 + fl * 80},30,0.85)`;
+      ctx.beginPath(); ctx.ellipse(sx, sy - 9 - fl * 3, 6, 10 + fl * 4, 0, 0, Math.PI * 2); ctx.fill();
+    });
     for (const q of game.particles) {
       if (q.x < x0 || q.x > x1 || q.y < y0 || q.y > y1) continue;
       addAt(q.x, q.y, () => this.drawParticle(q));
@@ -379,6 +451,38 @@ export class Renderer {
       t.t -= dt;
     }
     game.tracers = game.tracers.filter((t) => t.t > 0);
+
+    // fires, thrown bottles and ringing clocks
+    const tt = performance.now() / 1000;
+    for (const fz of game.fires) {
+      const k = Math.min(1, fz.t * 4) * (fz.t > fz.dur - 2 ? Math.max(0, (fz.dur - fz.t) / 2) : 1);
+      for (let n = 0; n < 9; n++) {
+        const a = n * 0.7 + fz.x, rr = n === 0 ? 0 : fz.r * 0.7 * ((n * 37) % 10) / 10;
+        const fx = fz.x + Math.cos(a) * rr, fy = fz.y + Math.sin(a) * rr;
+        const fl = Math.sin(tt * 12 + n) * 0.5 + 0.5;
+        ctx.fillStyle = `rgba(255,${120 + fl * 80},30,${0.75 * k})`;
+        ctx.beginPath(); ctx.ellipse(isoX(fx, fy), isoY(fx, fy) - 6 - fl * 4, 5 * k, (10 + fl * 6) * k, 0, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    for (const zb of game.zombies) {
+      if (zb.dead || !zb.burn || zb.burn <= 0) continue;
+      const fl = Math.sin(tt * 14 + zb.x) * 0.5 + 0.5;
+      ctx.fillStyle = `rgba(255,${130 + fl * 70},30,0.8)`;
+      ctx.beginPath(); ctx.ellipse(isoX(zb.x, zb.y), isoY(zb.x, zb.y) - 30, 7, 14 + fl * 5, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const q of game.projectiles) {
+      const f = Math.min(1, q.t / q.dur);
+      ctx.fillStyle = q.id === 'molotow' ? '#6a8a4a' : q.id === 'granate' ? '#3a4820' : '#c0392b';
+      ctx.fillRect(isoX(q.x, q.y) - 3, isoY(q.x, q.y) - 26 - Math.sin(f * Math.PI) * 40, 6, 8);
+    }
+    for (const f of game.fuses) {
+      ctx.fillStyle = Math.floor(tt * 8) % 2 ? '#ff3020' : '#3a4820';
+      ctx.beginPath(); ctx.arc(isoX(f.x, f.y), isoY(f.x, f.y) - 4, 4, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const a of game.alarms) {
+      ctx.fillStyle = Math.floor(tt * 4) % 2 ? '#ff3a2a' : '#8a1a12';
+      ctx.fillRect(isoX(a.x, a.y) - 4, isoY(a.x, a.y) - 6, 8, 6);
+    }
 
     this.drawWeather(x0, x1, y0, y1, ox, oy, z);
     // warm light at dawn and dusk
@@ -510,7 +614,7 @@ export class Renderer {
   /** a severed zombie head */
   private drawHead(x: number, y: number, r: number, rot: number, look: number) {
     const { ctx } = this;
-    const skins = ['#8fa07f', '#9aa58c', '#7d8f6e', '#a3a88f'];
+    const skins = ['#c4bca8', '#b2b6ac', '#bcb0a0', '#a8aeac', '#c0b494'];
     const hairs = ['#2a2018', '#4a3a28', '#777', '#1a1a1a', '#6b4a2a'];
     ctx.save();
     ctx.translate(x, y);
@@ -634,6 +738,9 @@ export class Renderer {
           case O.BUSH: blob(cx, cy, 0.7, 0.42, 0); break;
           case O.ROCK: blob(cx, cy, 0.7, 0.45, 0); break;
           case O.CAR: box(x + 0.1, y + 0.15, x + 0.9, y + 0.85, 1); break;
+          case O.SLEIGH: box(x - 0.3, y + 0.1, x + 1.2, y + 0.9, 1.2); break;
+          case O.CRATE: box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 1); break;
+          case O.PUMP: case O.TENT: case O.MILCRATE: case O.SANDBAG: box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 1); break;
           case O.WELL: box(x + 0.15, y + 0.15, x + 0.85, y + 0.85, 1.5); break;
           case O.CROSS: blob(cx, cy, 1.7, 0.12, 0); break;
           case O.FLOWERS: if (w.biome[w.idx(x, y)] === B.STEPPE) blob(cx, cy, 1, 0.35, 0); break;
@@ -719,6 +826,26 @@ export class Renderer {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = `rgba(200,208,215,${0.28 * game.fog})`;
       ctx.fillRect(0, 0, W, H);
+    }
+    game.lightning = Math.max(0, game.lightning - 0.05);
+    if (game.lightning > 0.01) { ctx.fillStyle = `rgba(220,230,255,${game.lightning * 0.5})`; ctx.fillRect(0, 0, W, H); }
+    const pl = game.player;
+    if (pl.infected && (game.time - pl.infectedAt) / 60 > 4) { ctx.fillStyle = `rgba(70,100,20,${0.12 + Math.sin(t * 1.5) * 0.05})`; ctx.fillRect(0, 0, W, H); }
+    // the blood moon
+    if (game.story.bloodMoon) {
+      ctx.fillStyle = `rgba(120,10,10,${0.22 * game.darkness()})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // snow: a white veil over the ground and flakes drifting down
+    if (game.snow > 0.01) {
+      ctx.fillStyle = `rgba(230,236,245,${0.32 * game.snow})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = `rgba(250,252,255,${0.85 * game.snow})`;
+      for (let k = 0; k < 260; k++) {
+        const fx = ((k * 7919 % 1000) / 1000 * W + Math.sin(t * 0.6 + k) * 30 + t * 12) % W;
+        const fy = ((k * 104729 % 1000) / 1000 * H + t * (30 + (k % 5) * 10)) % H;
+        ctx.fillRect(fx, fy, k % 6 === 0 ? 3 : 2, k % 6 === 0 ? 3 : 2);
+      }
     }
     // rain: streaks falling at a slant, and little splashes on the ground
     const n = Math.round(this.q.rain * game.rain);
@@ -1362,6 +1489,24 @@ export class Renderer {
         break;
       }
       case O.CAR: this.drawCar(w, x, y); break;
+      case O.PUMP: this.box(x + 0.25, y + 0.3, x + 0.75, y + 0.7, 0, 30, faces('#c0392b')); break;
+      case O.TENT: this.box(x - 0.3, y + 0.05, x + 1.3, y + 0.95, 0, 22, faces('#5a6440')); break;
+      case O.MILCRATE: this.box(x + 0.1, y + 0.2, x + 0.9, y + 0.8, 0, 11, faces('#4a5434')); break;
+      case O.SANDBAG: this.box(x + 0.05, y + 0.3, x + 0.95, y + 0.7, 0, 12, faces('#7a7450')); break;
+      case O.CRATE: {
+        this.box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 0, 14, faces('#5a6a3a'));
+        this.box(x + 0.08, y + 0.08, x + 0.92, y + 0.92, 9, 11, faces('#2a2a2a'));
+        break;
+      }
+      case O.SLEIGH: {
+        if (!this.q.castShadows) this.shadowAt(x + 0.5, y + 0.5, 50, 24, 0.3);
+        this.box(x - 0.3, y + 0.1, x + 1.2, y + 0.9, 0, 14, faces('#b01818'));
+        this.box(x - 0.3, y + 0.1, x + 0.05, y + 0.9, 14, 26, faces('#9a1414'));
+        this.box(x - 0.32, y + 0.08, x + 1.22, y + 0.92, 14, 16, faces('#d8b040'));
+        this.box(x + 0.4, y + 0.3, x + 0.7, y + 0.6, 16, 24, faces('#2e8a3a'));
+        this.box(x + 0.75, y + 0.35, x + 1.0, y + 0.65, 16, 22, faces('#2a5aa8'));
+        break;
+      }
       case O.WELL: {
         const stone = faces('#8c857a');
         this.shadowAt(x + 0.5, y + 0.5, 26, 13);
@@ -2166,17 +2311,25 @@ export class Renderer {
   private zombieLook(look: number) {
     const shirts = ['#5a6b7a', '#7a5a4a', '#4a5a3a', '#6b4a5a', '#8a8a7a', '#3a4a6a', '#7a6a3a', '#5a3a3a', '#8a4a3a', '#3a5a5a'];
     const pants = ['#2f3640', '#3d3326', '#2b3a2b', '#45403a', '#3a2f45'];
-    const skins = ['#8fa07f', '#9aa58c', '#7d8f6e', '#a3a88f'];
+    const skins = ['#c4bca8', '#b2b6ac', '#bcb0a0', '#a8aeac', '#c0b494'];
     const hairs = ['#2a2018', '#4a3a28', '#777', '#1a1a1a', '#6b4a2a'];
-    return {
+    const o = {
       body: shirts[look % shirts.length], pants: pants[(look >> 2) % pants.length],
       skin: skins[(look >> 3) % skins.length], hair: hairs[(look >> 5) % hairs.length],
       oneArm: (look >> 11) % 7 === 0,
     };
+    const kind = zombieKind(look);
+    if (kind === 'schreier') { o.body = '#d8d2c4'; o.pants = '#cfc8b8'; o.hair = '#b8b4ac'; }
+    else if (kind === 'polizist') { o.body = '#2c3c5c'; o.pants = '#1e2430'; o.hair = '#1a2236'; }
+    else if (kind === 'arbeiter') { o.body = '#e0761a'; o.pants = '#3a3e44'; }
+    else if (kind === 'arzt') { o.body = '#e6e6e0'; o.pants = '#8aa6ae'; }
+    else if (kind === 'soldat') { o.body = '#5a6040'; o.pants = '#4a5038'; o.hair = '#4a5034'; }
+    return o;
   }
 
   private drawZombie(zb: Zombie) {
     const lk = this.zombieLook(zb.look);
+    if (zb.armOff) lk.oneArm = true;
     const cx = isoX(zb.x, zb.y), cy = isoY(zb.x, zb.y);
     this.drawPerson(cx, cy, zb.angle, {
       ...lk, anim: zb.anim * 0.55, moving: zb.state !== 'idle', zombie: true, hit: zb.hitT, lunge: zb.lunge, headless: zb.headless,
@@ -2251,14 +2404,47 @@ export class Renderer {
     ctx.restore();
   }
 
+  /** a drivable car, turned any way */
+  private drawVehicle(v: { x: number; y: number; a: number; color: string }) {
+    const { ctx } = this;
+    const ca = Math.cos(v.a), sa = Math.sin(v.a);
+    const pt = (lx: number, ly: number, h: number): [number, number] => {
+      const wx = v.x + lx * ca - ly * sa, wy = v.y + lx * sa + ly * ca;
+      return [isoX(wx, wy), isoY(wx, wy) - h];
+    };
+    const quad = (pts: [number, number][], c: string) => { ctx.fillStyle = c; ctx.beginPath(); pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.fill(); };
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(isoX(v.x, v.y), isoY(v.x, v.y), 26, 13, 0, 0, Math.PI * 2); ctx.fill();
+    const L = 0.85, W = 0.41;
+    quad([pt(-L, -W, 4), pt(L, -W, 4), pt(L, W, 4), pt(-L, W, 4)], '#1a1a1a');
+    quad([pt(-L, -W, 18), pt(L, -W, 18), pt(L, W, 18), pt(-L, W, 18)], shade(v.color, 0.1));
+    quad([pt(-L, W, 4), pt(L, W, 4), pt(L, W, 18), pt(-L, W, 18)], shade(v.color, -0.25));
+    quad([pt(-0.5, -0.36, 30), pt(0.4, -0.36, 30), pt(0.4, 0.36, 30), pt(-0.5, 0.36, 30)], '#2a3a44');
+    quad([pt(0.84, -0.3, 12), pt(0.86, -0.3, 16), pt(0.86, -0.18, 16), pt(0.84, -0.18, 12)], '#fff2b0');
+  }
+
   private drawPlayer() {
     const { ctx, game } = this;
     const p = game.player;
     this.drawPerson(isoX(p.x, p.y), isoY(p.x, p.y), p.angle, {
-      body: '#2f5d8a', pants: '#3a3f4a', skin: '#e0b090', hair: '#5a3a1e', anim: p.anim * 0.4, moving: p.moving, zombie: false,
+      body: character.shirt, pants: character.pants, skin: character.skin, hair: character.hair === 'glatze' ? character.skin : character.hairColor, anim: p.anim * 0.4, moving: p.moving, zombie: false,
       weapon: p.weapon ? p.weapon.id : null, swing: p.swing, muzzle: p.muzzle > 0, hit: p.hurtT > 0.2 ? 0.1 : 0,
     });
     const cx = isoX(p.x, p.y), cy = isoY(p.x, p.y);
+    // wounds show on the body: blood patches, and white bandages once treated
+    const spots: [number, number][] = [[0, -26], [-8, -24], [8, -24], [-3, -8], [3, -8], [0, -38]];
+    let n = 0;
+    for (const w of p.wounds ?? []) {
+      const [ox, oy] = spots[w.part];
+      const k = n++;
+      ctx.fillStyle = w.bandaged ? '#e8e4d8' : '#8a0c0c';
+      ctx.beginPath(); ctx.ellipse(cx + ox + ((k * 3) % 5) - 2, cy + oy + (k % 3) * 2, w.bandaged ? 3.5 : 2.6, w.bandaged ? 1.6 : 2.2, 0, 0, Math.PI * 2); ctx.fill();
+      if (w.bandaged) { ctx.fillStyle = '#a01818'; ctx.fillRect(cx + ox + ((k * 3) % 5) - 3, cy + oy + (k % 3) * 2, 1.5, 1.5); }
+    }
+    if (p.hp < 60) {
+      ctx.fillStyle = `rgba(110, 6, 6, ${(60 - p.hp) / 100})`;
+      ctx.beginPath(); ctx.ellipse(cx, cy - 22, 7, 9, 0, 0, Math.PI * 2); ctx.fill();
+    }
     if (p.swing > 0 && !(p.weapon && ITEMS[p.weapon.id].kind === 'gun')) {
       // swing arc on the ground
       const r = ((p.weapon ? ITEMS[p.weapon.id].reach ?? 0.8 : 0.8) + 0.2);

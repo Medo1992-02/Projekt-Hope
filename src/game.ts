@@ -1,3 +1,9 @@
+import { noteIndex } from './notes';
+import { character, JOBS } from './character';
+import { Trader } from './trader';
+import { Story } from './story';
+import { Recipe } from './crafting';
+import { SkillId, SKILLS, Stats, EMPTY_STATS, levelOf, ACHIEVEMENTS, saveAchievement, SKILL_IDS } from './progress';
 // Game state and rules: player, zombies, survival stats, combat, looting, saving.
 
 import { World, O, T, MAX_PLANKS } from './world';
@@ -30,7 +36,77 @@ export interface Zombie {
   bleed: boolean; // leaves a blood trail
   dripT: number;
   fallDir: number; // which way the body falls
+  hits?: number; // how often it was hit (shows as wounds)
+  down?: number; // lying on the floor (fell in with a door), seconds left
+  eat?: boolean; // kneeling over your body
+  burn?: number; // on fire, seconds left
+  burnT?: number;
+  burnt?: boolean; // charred
+  armOff?: boolean; // an arm hacked off
 }
+
+/** what sort of dead it is, fixed by its look so saves keep it */
+export type ZombieKind = 'normal' | 'riese' | 'schreier' | 'duerr' | 'fett' | 'kriecher' | 'polizist' | 'arbeiter' | 'arzt' | 'soldat';
+export function zombieKind(look: number): ZombieKind {
+  const k = look % 100;
+  if (k < 40) return 'normal';
+  if (k < 42) return 'riese';
+  if (k < 46) return 'schreier';
+  if (k < 60) return 'duerr';
+  if (k < 70) return 'fett';
+  if (k < 77) return 'kriecher';
+  if (k < 84) return 'polizist';
+  if (k < 91) return 'arbeiter';
+  if (k < 96) return 'arzt';
+  return 'soldat';
+}
+const KIND_STATS: Record<ZombieKind, { hp: number; speed: number; dmg: number }> = {
+  normal: { hp: 1, speed: 1, dmg: 1 }, riese: { hp: 4.5, speed: 0.75, dmg: 2.2 }, schreier: { hp: 0.6, speed: 1.15, dmg: 0.8 }, duerr: { hp: 0.7, speed: 1.35, dmg: 0.9 }, fett: { hp: 1.8, speed: 0.72, dmg: 1.35 },
+  kriecher: { hp: 0.55, speed: 0.42, dmg: 0.8 }, polizist: { hp: 1.2, speed: 1, dmg: 1 }, arbeiter: { hp: 1.15, speed: 0.95, dmg: 1.1 },
+  arzt: { hp: 0.9, speed: 1.05, dmg: 1 }, soldat: { hp: 1.5, speed: 1.05, dmg: 1.2 },
+};
+
+/** how a weapon is used: a stab, a wide swing, an overhead blow or a punch */
+export type SwingKind = 'stich' | 'schwung' | 'hieb' | 'faust';
+export function swingKind(id: string | undefined): SwingKind {
+  if (!id) return 'faust';
+  if (id === 'messer' || id === 'speer') return 'stich';
+  if (['axt', 'hammer', 'pfanne', 'schaufel'].includes(id)) return 'hieb';
+  return 'schwung';
+}
+export type DeathKind = 'gefressen' | 'umgerissen' | 'zusammenbruch';
+export interface Mods { god: boolean; ammo: boolean; needs: boolean; invisible: boolean; fast: boolean }
+
+const FURNITURE: number[] = [O.CONTAINER, O.BED, O.TABLE];
+
+/** a car you can drive */
+export interface Vehicle { x: number; y: number; a: number; speed: number; fuel: number; hp: number; color: string }
+export const CAR_COLORS = ['#8a2d24', '#3d5a80', '#c9c1a8', '#4a6b3a', '#6b6b6b', '#d1a13a'];
+
+/** deer and hares in the woods and fields */
+export interface Animal { kind: 'hirsch' | 'hase'; x: number; y: number; a: number; hp: number; flee: number; tx: number; ty: number; anim: number; dead: boolean; deadT: number; meat: number }
+
+function packBits(a: Uint8Array) {
+  const bytes = new Uint8Array(Math.ceil(a.length / 8));
+  for (let i = 0; i < a.length; i++) if (a[i]) bytes[i >> 3] |= 1 << (i & 7);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 4096) s += String.fromCharCode(...bytes.subarray(i, i + 4096));
+  return btoa(s);
+}
+function unpackBits(b64: string, out: Uint8Array) {
+  try {
+    const s = atob(b64);
+    for (let i = 0; i < out.length; i++) out[i] = (s.charCodeAt(i >> 3) >> (i & 7)) & 1;
+  } catch { /* broken save: forget the map */ }
+}
+
+/** a stray dog that can become your friend */
+export interface Dog { x: number; y: number; a: number; tame: boolean; hp: number; anim: number; atkCd: number; barkT: number; name: string; dead: boolean; hx: number; hy: number; moving: boolean }
+const DOG_NAMES = ['Bello', 'Rex', 'Wolke', 'Mischa', 'Bruno', 'Laika', 'Fussel', 'Burek'];
+const DOG_FOOD = ['fleisch', 'fleisch_roh', 'wurst', 'konserve'];
+
+/** a flock of crows on the ground */
+export interface Crows { x: number; y: number; up: number; birds: { ox: number; oy: number; ph: number }[] }
 
 export type ParticleKind = 'blood' | 'gib' | 'head' | 'bone' | 'splinter' | 'glass' | 'dust' | 'smoke';
 export interface Particle {
@@ -50,6 +126,10 @@ export interface Player {
   bleeding: boolean; infected: boolean; infectedAt: number;
   inv: Item[];
   weapon: Item | null;
+  swingMax?: number;
+  swingKind?: SwingKind;
+  /** the bag worn on the back (one of the items in inv) */
+  bag?: Item | null;
   atkCd: number; swing: number; muzzle: number;
   running: boolean;
   moving: boolean;
@@ -59,23 +139,30 @@ export interface Player {
   noiseT: number;
   anim: number;
   dripT?: number;
+  /** where the body is hurt: 0 chest, 1 left arm, 2 right arm, 3 left leg, 4 right leg, 5 head */
+  wounds?: { part: number; bandaged: boolean; bite: boolean }[];
+  /** experience per skill */
+  skills?: Partial<Record<SkillId, number>>;
 }
 
 export interface Target {
   i: number; x: number; y: number;
-  kind: 'container' | 'door' | 'window' | 'well' | 'bed';
+  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop' | 'trader' | 'pump' | 'boat';
   label: string;
-  barricade?: string; // label when barricading is possible
+  barricade?: string; // label of the second action (barricade, break open, push)
+  alt?: 'barricade' | 'force' | 'push' | 'drive' | 'close' | 'home';
 }
 
 export interface Busy {
   t: number; total: number; label: string; done: () => void;
 }
 
-export interface Decal { x: number; y: number; r: number; a: number; kind: 'blood' | 'shell' | 'drip' | 'pool'; seed: number }
+export interface Decal { x: number; y: number; r: number; a: number; kind: 'blood' | 'shell' | 'drip' | 'pool' | 'scorch'; seed: number }
 
-export type Weather = 'klar' | 'wolkig' | 'regen' | 'nebel';
-export const WEATHER_ICON: Record<Weather, string> = { klar: '☀️', wolkig: '☁️', regen: '🌧️', nebel: '🌫️' };
+export type Weather = 'klar' | 'wolkig' | 'regen' | 'nebel' | 'schnee';
+export const WEATHER_ICON: Record<Weather, string> = { klar: 'sonne', wolkig: 'wolke', regen: 'regen', nebel: 'nebel', schnee: 'schnee' };
+
+const fmt = (n: number) => n.toFixed(1).replace('.', ',');
 
 export type MsgKind = 'info' | 'good' | 'bad' | 'warn';
 
@@ -101,12 +188,75 @@ export class Game {
   onDecal: (d: Decal) => void = () => {};
   piles = new Set<number>(); // tiles with items on the ground
   busy: Busy | null = null;
+  /** climbing through a window */
+  climb: { t: number; dur: number; x0: number; y0: number; x1: number; y1: number; broken: boolean } | null = null;
+  /** doors that zombies knocked flat */
+  fallenDoors: { x: number; y: number; a: number }[] = [];
+  /** how far zombies have shoved a piece of furniture */
+  private shove = new Map<number, number>();
+  deathT = 0;
+  deathKind: DeathKind = 'zusammenbruch';
+  deathDir = 1;
+  /** cheats from the hidden mod menu */
+  mods: Mods = { god: false, ammo: false, needs: false, invisible: false, fast: false };
+  stats: Stats = { ...EMPTY_STATS };
+  /** how much snow is falling and lying, 0..1 */
+  snow = 0;
+  /** things in the air, fires on the ground, alarm clocks ringing */
+  projectiles: { id: string; x: number; y: number; x0: number; y0: number; x1: number; y1: number; t: number; dur: number }[] = [];
+  fires: { x: number; y: number; r: number; t: number; dur: number }[] = [];
+  alarms: { x: number; y: number; t: number; dur: number; next: number }[] = [];
+  fuses: { x: number; y: number; t: number }[] = [];
+  vehicles: Vehicle[] = [];
+  animals: Animal[] = [];
+  dog: Dog | null = null;
+  /** potatoes in the ground: when they went in, in game minutes */
+  crops: { x: number; y: number; at: number }[] = [];
+  campfires: { x: number; y: number; t: number; dur: number }[] = [];
+  /** the parts of the island you have seen; newly seen tiles wait here for the map */
+  explored: Uint8Array;
+  newlyExplored: number[] = [];
+  private exploreT = 0;
+  driving: Vehicle | null = null;
+  private engineT = 0;
+  /** achievements earned in this run */
+  achieved = new Set<string>();
+  sleighFound = false;
+  notesRead = new Set<number>();
+  /** pumps already drained */
+  pumpsUsed = new Set<number>();
+  crows: Crows[] = [];
+  /** Jurek's broken fishing boat on the beach, and whether you have seen it */
+  boat = { x: 0, y: 0, seen: false };
+  /** where you chose to live */
+  home: { x: number; y: number } | null = null;
+  /** lightning: brightness of the current flash, and when the next one comes */
+  lightning = 0;
+  private boltT = 30;
+  private coughT = 20;
+  rescued = false;
+  onLevelUp: (id: SkillId, level: number) => void = () => {};
+  onAchievement: (name: string) => void = () => {};
+  onRadio: () => void = () => {};
+  onBroadcast: () => void = () => {};
+  onNote: (n: number) => void = () => {};
+  onWin: () => void = () => {};
+  won = false;
+  winText = '';
+  story!: Story;
+  trader!: Trader;
+  onTrade: () => void = () => {};
+  onNewDay: (day: number) => void = () => {};
+  private lastDay = 0;
+  private achT = 0;
+  private sneakT = 0;
   over = false;
   onMsg: (text: string, kind: MsgKind) => void = () => {};
   onDeath: () => void = () => {};
   onInvChange: () => void = () => {};
   /** a sound at a place in the world */
   onSound: (name: string, x: number, y: number) => void = () => {};
+  private screamAt = -999;
   private stepT = 0;
   shake = 0;
   /** weather: what it is now, and smooth amounts for drawing */
@@ -116,7 +266,7 @@ export class Game {
   fog = 0;
   clouds = 0;
 
-  private rng: Rng;
+  rng: Rng;
   private flow: Int16Array;
   private flowR = 36;
   private flowOx = 0;
@@ -144,11 +294,33 @@ export class Game {
       x: s.x, y: s.y, angle: 0,
       hp: 100, hunger: 15, thirst: 15, fatigue: 10,
       bleeding: false, infected: false, infectedAt: 0,
-      inv: [makeItem('brot'), makeItem('wasser')],
+      inv: [makeItem('brot'), makeItem('wasser'), makeItem('funkgeraet')],
       weapon: null,
       atkCd: 0, swing: 0, muzzle: 0, running: false, moving: false, kills: 0, reloadT: 0, hurtT: 0, noiseT: 0, anim: 0,
     };
+    this.explored = new Uint8Array(this.world.W * this.world.H);
     this.spawnHorde();
+    this.spawnOutpost();
+    this.spawnAnimals();
+    this.spawnCrows();
+    this.spawnDog();
+    this.applyJob();
+    this.trader = new Trader(this);
+    this.story = new Story(this);
+    // the boat lies on the beach a little way from the rescue point
+    {
+      const r = this.story.rescue, w = this.world;
+      let bd = Infinity;
+      this.boat = { x: r.x, y: r.y, seen: false };
+      for (let y = Math.floor(r.y) - 14; y <= r.y + 14; y++)
+        for (let x = Math.floor(r.x) - 14; x <= r.x + 14; x++) {
+          if (!w.inside(x, y) || w.solid(x, y) || !w.isLand(x, y) || w.bid[w.idx(x, y)] >= 0) continue;
+          const nearSea = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => !w.isLand(x + dx, y + dy));
+          if (!nearSea) continue;
+          const d = Math.abs(Math.hypot(x + 0.5 - r.x, y + 0.5 - r.y) - 7);
+          if (d < bd) { bd = d; this.boat = { x: x + 0.5, y: y + 0.5, seen: false }; }
+        }
+    }
     for (const b of this.world.startBlood) this.decals.push({ x: b.x, y: b.y, r: b.r, a: b.x * 7, kind: 'blood', seed: (b.x * 1000 + b.y) | 0 });
   }
 
@@ -172,13 +344,711 @@ export class Game {
     }
   }
 
+  /** your job: starting skills and what you carry */
+  private applyJob() {
+    const job = JOBS[character.job] ?? JOBS.arbeitslos;
+    const p = this.player;
+    p.skills = { ...(job.skills as Partial<Record<SkillId, number>>) };
+    for (const [id, n] of job.items) {
+      const it = makeItem(id, n);
+      if (ITEMS[id].kind === 'gun') it.loaded = ITEMS[id].magazine;
+      addItem(p.inv, it);
+    }
+    const w = p.inv.find((i) => ITEMS[i.id].kind === 'melee' || ITEMS[i.id].kind === 'gun');
+    if (w) p.weapon = w;
+    if (character.job === 'arbeitslos') this.luck = 1;
+  }
+  /** extra loot rolls for the lucky */
+  luck = 0;
+
+  // ------------------------------------------------------------------ skills and progress
+
+  /** a skill's level, 0..10 */
+  skill(id: SkillId) {
+    return levelOf(this.player.skills?.[id] ?? 0);
+  }
+  /** earn experience; a new level is announced */
+  xp(id: SkillId, amount: number) {
+    const p = this.player;
+    const sk = (p.skills ??= {});
+    const before = levelOf(sk[id] ?? 0);
+    sk[id] = (sk[id] ?? 0) + amount;
+    const after = levelOf(sk[id]!);
+    if (after > before) {
+      this.msg(`${SKILLS[id].name}: Stufe ${after}!`, 'good');
+      this.onSound('levelup', p.x, p.y);
+      this.onLevelUp(id, after);
+    }
+  }
+  get daysSurvived() { return Math.floor(this.time / 60 / 24); }
+  checkAchievements() {
+    const maxSkill = Math.max(...SKILL_IDS.map((id) => this.skill(id)));
+    const ctx = { s: this.stats, days: this.daysSurvived, maxSkill, rescued: this.rescued, sleigh: this.sleighFound };
+    for (const a of ACHIEVEMENTS) {
+      if (this.achieved.has(a.id) || !a.test(ctx)) continue;
+      this.achieved.add(a.id);
+      saveAchievement(a.id);
+      this.onSound('achieve', this.player.x, this.player.y);
+      this.onAchievement(a.name);
+    }
+  }
+
+  /** mark what you can see around you */
+  private explore() {
+    const p = this.player, w = this.world;
+    const r = Math.round(16 - this.darkness() * 6);
+    const cx = Math.floor(p.x), cy = Math.floor(p.y);
+    for (let y = cy - r; y <= cy + r; y++)
+      for (let x = cx - r; x <= cx + r; x++) {
+        if (x < 0 || y < 0 || x >= w.W || y >= w.H || (x - cx) ** 2 + (y - cy) ** 2 > r * r) continue;
+        const i = y * w.W + x;
+        if (this.explored[i]) continue;
+        this.explored[i] = 1;
+        this.newlyExplored.push(i);
+      }
+  }
+
+  // ------------------------------------------------------------------ animals and fire
+
+  private spawnAnimals() {
+    const w = this.world, r = this.rng;
+    let deer = 0, hares = 0;
+    for (let k = 0; k < 30000 && (deer < 45 || hares < 60); k++) {
+      const x = r.int(4, w.W - 5), y = r.int(4, w.H - 5);
+      const t = w.t(x, y);
+      if (w.solid(x, y) || w.bid[w.idx(x, y)] >= 0 || (t !== T.FOREST && t !== T.GRASS && t !== T.FIELD)) continue;
+      if (Math.hypot(x - w.start.x, y - w.start.y) < 14) continue;
+      if (w.settlements.some((s) => Math.hypot(s.x - x, s.y - y) < (s.kind === 'stadt' ? 30 : 16))) continue;
+      const kind: Animal['kind'] = deer < 45 && (t === T.FOREST || r.chance(0.3)) ? 'hirsch' : 'hase';
+      if (kind === 'hirsch') deer++; else if (hares < 60) hares++; else continue;
+      this.animals.push({ kind, x: x + 0.5, y: y + 0.5, a: r.range(0, 6.28), hp: kind === 'hirsch' ? 60 : 12, flee: 0, tx: x + 0.5, ty: y + 0.5, anim: r.next() * 9, dead: false, deadT: 0, meat: kind === 'hirsch' ? 3 : 1 });
+    }
+  }
+
+  private spawnCrows() {
+    const w = this.world, r = this.rng;
+    for (let k = 0; k < 4000 && this.crows.length < 26; k++) {
+      const x = r.int(4, w.W - 5), y = r.int(4, w.H - 5);
+      if (w.solid(x, y) || !w.isLand(x, y) || w.bid[w.idx(x, y)] >= 0) continue;
+      if (Math.hypot(x - w.start.x, y - w.start.y) < 12) continue;
+      const birds = Array.from({ length: r.int(4, 9) }, () => ({ ox: r.range(-1.2, 1.2), oy: r.range(-1.2, 1.2), ph: r.range(0, 6) }));
+      this.crows.push({ x: x + 0.5, y: y + 0.5, up: 0, birds });
+    }
+  }
+
+  private updateCrows(dt: number) {
+    const p = this.player;
+    for (const c of this.crows) {
+      if (c.up > 0) {
+        c.up += dt;
+        if (c.up > 14) {
+          // they settle somewhere else
+          c.up = 0;
+          const w = this.world;
+          for (let k = 0; k < 8; k++) {
+            const nx = c.x + this.rng.range(-25, 25), ny = c.y + this.rng.range(-25, 25);
+            const tx = Math.floor(nx), ty = Math.floor(ny);
+            if (!w.inside(tx, ty) || !w.isLand(tx, ty) || w.solid(tx, ty) || w.bid[w.idx(tx, ty)] >= 0) continue;
+            c.x = nx; c.y = ny;
+            break;
+          }
+        }
+        continue;
+      }
+      const d = Math.hypot(c.x - p.x, c.y - p.y);
+      const scare = p.running || this.driving ? 7 : p.moving ? 4.5 : 2.5;
+      if (d < scare || this.zombies.some((z) => !z.dead && z.state === 'chase' && Math.hypot(z.x - c.x, z.y - c.y) < 2)) {
+        c.up = 0.01;
+        this.onSound('crows', c.x, c.y);
+        this.noise(c.x, c.y, 16);
+        if (d < 10) this.msg('Krähen fliegen kreischend auf – das hört jeder Zombie in der Nähe!', 'warn');
+      }
+    }
+  }
+
+  private updateSky(dt: number) {
+    const p = this.player;
+    // thunderstorms when it rains hard
+    if (this.rain > 0.7) {
+      this.boltT -= dt;
+      if (this.boltT <= 0) {
+        this.boltT = this.rng.range(12, 35);
+        this.lightning = 1;
+        const delay = this.rng.range(300, 2500);
+        setTimeout(() => this.onSound('thunder', p.x, p.y), delay);
+      }
+    }
+    // a sick cough when the infection takes hold
+    if (p.infected && (this.time - p.infectedAt) / 60 > 4) {
+      this.coughT -= dt;
+      if (this.coughT <= 0) { this.coughT = this.rng.range(15, 35); this.onSound('cough', p.x, p.y); this.noise(p.x, p.y, 6); }
+    }
+  }
+
+  private updateAnimals(dt: number) {
+    const p = this.player;
+    for (const an of this.animals) {
+      if (an.dead) { an.deadT += dt; continue; }
+      const d = Math.hypot(an.x - p.x, an.y - p.y);
+      if (d > 45) continue;
+      // they bolt from you and from the dead
+      const scare = (p.running || this.driving ? 9 : 6) + (an.kind === 'hirsch' ? 2 : 0);
+      let fx = 0, fy = 0;
+      if (d < scare && !(p.moving === false && d > 3.5 && !p.running && this.skill('schleichen') >= 3)) { fx += (an.x - p.x) / d; fy += (an.y - p.y) / d; }
+      for (const z of this.zombies) {
+        if (z.dead) continue;
+        const zd = Math.hypot(an.x - z.x, an.y - z.y);
+        if (zd < 4 && zd > 0.01) { fx += (an.x - z.x) / zd; fy += (an.y - z.y) / zd; }
+      }
+      if (fx || fy) { an.flee = 3; an.a = Math.atan2(fy, fx); }
+      let speed = 0;
+      if (an.flee > 0) { an.flee -= dt; speed = an.kind === 'hirsch' ? 6.2 : 6.8; }
+      else {
+        if (Math.hypot(an.tx - an.x, an.ty - an.y) < 0.3 || Math.random() < dt * 0.05) {
+          an.tx = an.x + this.rng.range(-4, 4); an.ty = an.y + this.rng.range(-4, 4);
+        }
+        if (Math.random() < 0.6) { an.a = Math.atan2(an.ty - an.y, an.tx - an.x); speed = 0.7; }
+      }
+      if (speed) {
+        const ox = an.x, oy = an.y;
+        const nx = an.x + Math.cos(an.a) * speed * dt, ny = an.y + Math.sin(an.a) * speed * dt;
+        if (!this.collides(nx, ny, 0.25) && this.world.isLand(Math.floor(nx), Math.floor(ny))) { an.x = nx; an.y = ny; }
+        else { an.a += Math.PI * (0.5 + Math.random()); an.tx = an.x; an.ty = an.y; }
+        an.anim += Math.hypot(an.x - ox, an.y - oy) * 3;
+      }
+    }
+    for (let k = this.campfires.length - 1; k >= 0; k--) {
+      const c = this.campfires[k];
+      c.t += dt;
+      if (c.t > c.dur) { this.campfires.splice(k, 1); this.msg('Das Lagerfeuer ist ausgegangen.', 'info'); }
+    }
+  }
+
+  private spawnDog() {
+    const w = this.world, r = this.rng;
+    for (let k = 0; k < 4000; k++) {
+      const a = r.range(0, Math.PI * 2), d = r.range(18, 40);
+      const x = Math.floor(w.start.x + Math.cos(a) * d), y = Math.floor(w.start.y + Math.sin(a) * d);
+      if (!w.inside(x, y) || w.solid(x, y) || w.bid[w.idx(x, y)] >= 0 || !w.isLand(x, y)) continue;
+      this.dog = { x: x + 0.5, y: y + 0.5, a: 0, tame: false, hp: 60, anim: 0, atkCd: 0, barkT: 0, name: r.pick(DOG_NAMES), dead: false, hx: x + 0.5, hy: y + 0.5, moving: false };
+      return;
+    }
+  }
+
+  private updateDog(dt: number) {
+    const dg = this.dog, p = this.player;
+    if (!dg || dg.dead) return;
+    dg.atkCd -= dt; dg.barkT -= dt;
+    dg.hp = Math.min(60, dg.hp + dt * 0.1);
+    const d = Math.hypot(dg.x - p.x, dg.y - p.y);
+    let tx = dg.x, ty = dg.y, speed = 0;
+    if (!dg.tame) {
+      // wary: keeps its distance unless you carry food
+      const food = DOG_FOOD.some((id) => this.hasItem(id));
+      if (d < 5 && !food) { const a = Math.atan2(dg.y - p.y, dg.x - p.x); tx = dg.x + Math.cos(a) * 3; ty = dg.y + Math.sin(a) * 3; speed = 3; }
+      else if (Math.hypot(dg.hx - dg.x, dg.hy - dg.y) > 6) { tx = dg.hx; ty = dg.hy; speed = 1.5; }
+      else if (Math.random() < dt * 0.3) { dg.a = this.rng.range(0, 6.28); }
+      if (food && d < 8 && Math.random() < dt * 0.5) this.onSound('whine', dg.x, dg.y);
+    } else {
+      // the nearest dead thing close to you or the dog
+      let foe: Zombie | null = null, fd = 5;
+      for (const z of this.zombies) {
+        if (z.dead) continue;
+        const zd = Math.min(Math.hypot(z.x - dg.x, z.y - dg.y), Math.hypot(z.x - p.x, z.y - p.y) + 1);
+        if (zd < fd) { fd = zd; foe = z; }
+      }
+      if (foe && !this.driving) {
+        tx = foe.x; ty = foe.y; speed = 4.8;
+        if (Math.hypot(foe.x - dg.x, foe.y - dg.y) < 0.85 && dg.atkCd <= 0) {
+          dg.atkCd = 0.9;
+          this.onSound('bark', dg.x, dg.y);
+          this.hitZombie(foe, 16, 0.2, 'hund');
+          foe.stagger = 0.6;
+        }
+        // the dead fight back
+        if (Math.hypot(foe.x - dg.x, foe.y - dg.y) < 0.9 && Math.random() < dt * 0.6) {
+          dg.hp -= 6;
+          this.onSound('whine', dg.x, dg.y);
+          if (dg.hp <= 0) { dg.dead = true; this.msg(`${dg.name} ist tot … er hat dich bis zuletzt beschützt.`, 'bad'); return; }
+        }
+      } else if (d > 2.5 && !(this.driving && d > 14)) { tx = p.x; ty = p.y; speed = d > 6 ? 5 : 3; }
+      // a warning growl when the dead come close
+      const near = this.zombies.some((z) => !z.dead && z.state !== 'chase' && Math.hypot(z.x - p.x, z.y - p.y) < 13);
+      if (near && dg.barkT <= 0) { dg.barkT = 30; this.onSound('bark', dg.x, dg.y); this.msg(`${dg.name} knurrt – Zombies in der Nähe!`, 'warn'); }
+    }
+    dg.moving = false;
+    if (speed) {
+      const a = Math.atan2(ty - dg.y, tx - dg.x);
+      const dd = Math.hypot(tx - dg.x, ty - dg.y);
+      if (dd > 0.4) {
+        dg.a = a;
+        const ox = dg.x, oy = dg.y;
+        this.move(dg, Math.cos(a) * Math.min(dd, speed * dt), Math.sin(a) * Math.min(dd, speed * dt), 0.25);
+        dg.anim += Math.hypot(dg.x - ox, dg.y - oy) * 4;
+        dg.moving = Math.hypot(dg.x - ox, dg.y - oy) > 0.001;
+      }
+    }
+  }
+
+  private feedDog() {
+    const dg = this.dog!;
+    const food = DOG_FOOD.map((id) => this.player.inv.find((i) => i.id === id)).find(Boolean);
+    if (!food) { this.msg(`${dg.name} schnuppert an dir. Mit Fleisch oder Wurst könntest du ihn zähmen.`); return; }
+    this.consumeOne(food);
+    dg.hp = Math.min(60, dg.hp + 30);
+    this.onSound('eat', dg.x, dg.y);
+    if (!dg.tame) {
+      dg.tame = true;
+      this.stats.dog = 1;
+      this.msg(`Der Hund frisst gierig … und wedelt mit dem Schwanz. Du nennst ihn ${dg.name}. Er folgt dir jetzt!`, 'good');
+    } else this.msg(`${dg.name} frisst und leckt dir die Hand.`, 'good');
+    this.onInvChange();
+  }
+
+  /** a hit on an animal; returns true if one was hit */
+  private hitAnimal(x: number, y: number, a: number, reach: number, dmg: number, arc: number) {
+    const p = this.player;
+    for (const an of this.animals) {
+      if (an.dead) continue;
+      const d = Math.hypot(an.x - x, an.y - y);
+      if (d > reach + 0.3) continue;
+      let da = Math.atan2(an.y - y, an.x - x) - a;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) > arc) continue;
+      an.hp -= dmg;
+      an.flee = 4; an.a = Math.atan2(an.y - p.y, an.x - p.x);
+      this.bloodSpray(an.x, an.y, 12, an.a, 5, 0.8);
+      if (an.hp <= 0) {
+        an.dead = true; an.deadT = 0;
+        this.stats.hunted = (this.stats.hunted ?? 0) + 1;
+        this.onSound('thud', an.x, an.y);
+        this.msg(`${an.kind === 'hirsch' ? 'Ein Hirsch' : 'Ein Hase'} – zerlege ihn mit einer Klinge.`, 'good');
+      }
+      return true;
+    }
+    return false;
+  }
+
+  nearAnimalBody(r = 1.4): Animal | null {
+    const p = this.player;
+    let best: Animal | null = null, bd = r;
+    for (const an of this.animals) { if (!an.dead || an.meat <= 0) continue; const d = Math.hypot(an.x - p.x, an.y - p.y); if (d < bd) { bd = d; best = an; } }
+    return best;
+  }
+
+  nearFire(r = 2.5) {
+    const p = this.player;
+    return this.campfires.some((c) => Math.hypot(c.x - p.x, c.y - p.y) < r) || this.fires.some((f) => Math.hypot(f.x - p.x, f.y - p.y) < r + f.r);
+  }
+
+  private butcher(an: Animal) {
+    const blade = ['messer', 'machete', 'axt', 'speer'].find((id) => this.hasItem(id));
+    if (!blade) { this.msg('Du brauchst eine Klinge: Messer, Machete oder Axt.', 'warn'); return; }
+    this.busy = {
+      t: 0, total: an.kind === 'hirsch' ? 4 : 2, label: 'Zerlege …',
+      done: () => {
+        if (an.meat <= 0) return;
+        addItem(this.player.inv, makeItem('fleisch_roh', an.meat));
+        this.msg(`${an.meat}× rohes Fleisch. Brate es an einem Feuer.`, 'good');
+        an.meat = 0;
+        this.xp('medizin', 3);
+        this.onSound('gore', an.x, an.y);
+        this.onInvChange();
+      },
+    };
+    this.onSound('gore', an.x, an.y);
+  }
+
+  // ------------------------------------------------------------------ cars
+
+  /** some cars still run: not burnt out, not on their roof, engine fine */
+  carRuns(x: number, y: number) {
+    const s = this.world.seed;
+    return hash2(x, y, s + 99) >= 0.22 && hash2(x, y, s + 7) >= 0.22 && hash2(x, y, s + 61) < 0.55;
+  }
+
+  /** a parked car near you, to get into */
+  nearVehicle(r = 1.6): Vehicle | null {
+    const p = this.player;
+    let best: Vehicle | null = null, bd = r;
+    for (const v of this.vehicles) { const d = Math.hypot(v.x - p.x, v.y - p.y); if (d < bd) { bd = d; best = v; } }
+    return best;
+  }
+
+  /** the first time you get into a car on the road it becomes a vehicle */
+  private enterWreck(t: Target) {
+    const w = this.world;
+    const items = this.openContainer(t.i);
+    for (const it of [...items]) this.dropAt(t.x, t.y, it);
+    items.length = 0;
+    w.containers.delete(t.i);
+    w.set(t.i, O.NONE);
+    const h = hash2(t.x, t.y, w.seed + 5);
+    const along = w.t(t.x - 1, t.y) === w.t(t.x, t.y) && w.t(t.x + 1, t.y) === w.t(t.x, t.y);
+    const v: Vehicle = { x: t.x + 0.5, y: t.y + 0.5, a: (along ? 0 : Math.PI / 2) + (h - 0.5) * 0.4, speed: 0, fuel: 0.15 + hash2(t.x, t.y, w.seed + 62) * 0.45, hp: 100, color: CAR_COLORS[Math.floor(h * CAR_COLORS.length)] };
+    this.vehicles.push(v);
+    this.enterVehicle(v);
+  }
+
+  enterVehicle(v: Vehicle) {
+    this.driving = v;
+    this.busy = null;
+    this.player.x = v.x; this.player.y = v.y;
+    this.onSound('door', v.x, v.y);
+    this.msg(v.fuel > 0.01 ? `Eingestiegen. Benzin: ${Math.round(v.fuel * 100)} %` : 'Eingestiegen – aber der Tank ist leer. Du brauchst einen Benzinkanister.', v.fuel > 0.01 ? 'good' : 'warn');
+  }
+
+  exitVehicle() {
+    const v = this.driving;
+    if (!v) return;
+    if (Math.abs(v.speed) > 2) { this.msg('Erst anhalten!', 'warn'); return; }
+    // out on the driver's side, or anywhere free
+    for (const side of [Math.PI / 2, -Math.PI / 2, 0, Math.PI]) {
+      const x = v.x + Math.cos(v.a + side) * 1.1, y = v.y + Math.sin(v.a + side) * 1.1;
+      if (this.collides(x, y, 0.3, true)) continue;
+      this.player.x = x; this.player.y = y;
+      v.speed = 0;
+      this.driving = null;
+      this.onSound('door', v.x, v.y);
+      return;
+    }
+    this.msg('Hier kannst du nicht aussteigen.', 'warn');
+  }
+
+  private carHits(x: number, y: number) {
+    const w = this.world;
+    for (let ty = Math.floor(y - 0.75); ty <= Math.floor(y + 0.75); ty++)
+      for (let tx = Math.floor(x - 0.75); tx <= Math.floor(x + 0.75); tx++) {
+        const o = w.o(tx, ty);
+        if (!w.solid(tx, ty) || o === O.BUSH) continue;
+        const cx = Math.max(tx, Math.min(x, tx + 1)), cy = Math.max(ty, Math.min(y, ty + 1));
+        if ((x - cx) ** 2 + (y - cy) ** 2 < 0.62 * 0.62) return { tx, ty };
+      }
+    return null;
+  }
+
+  private drive(dt: number, input: Input) {
+    const v = this.driving!, p = this.player;
+    const mx = input.moveX, my = input.moveY;
+    const ml = Math.hypot(mx, my);
+    const maxF = 9, maxR = 3.5;
+    let accel = 0;
+    if (ml > 0.2 && v.hp > 0) {
+      const want = Math.atan2(my, mx);
+      let diff = want - v.a;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) > 2.3 && v.speed < 1) {
+        // pull back towards the direction you point at, by reversing
+        accel = -4 * Math.min(1, ml);
+        let back = diff + (diff > 0 ? -Math.PI : Math.PI);
+        v.a -= Math.max(-1, Math.min(1, back)) * 2.2 * dt * Math.min(1, Math.abs(v.speed) / 1.5);
+      } else if (Math.abs(diff) > 2.3) accel = -8;
+      else {
+        accel = 5 * Math.min(1, ml) * (1 - Math.min(0.6, Math.abs(diff) / 3));
+        v.a += Math.max(-1, Math.min(1, diff)) * 2.6 * dt * Math.min(1, Math.abs(v.speed) / 2);
+      }
+      if (v.fuel <= 0) { accel = 0; if (Math.random() < dt * 0.5) this.msg('Kein Benzin!', 'warn'); }
+    }
+    v.speed += accel * dt;
+    v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), (accel ? 0.6 : 2.2) * dt);
+    v.speed = Math.max(-maxR, Math.min(maxF, v.speed));
+    if (Math.abs(v.speed) > 0.2) v.fuel = Math.max(0, v.fuel - Math.abs(v.speed) * dt * 0.0016);
+    const nx = v.x + Math.cos(v.a) * v.speed * dt, ny = v.y + Math.sin(v.a) * v.speed * dt;
+    let hit = this.carHits(nx, ny);
+    // a fast car smashes through a fence
+    if (hit && this.world.o(hit.tx, hit.ty) === O.FENCE && Math.abs(v.speed) > 3) {
+      this.world.set(this.world.idx(hit.tx, hit.ty), O.NONE);
+      this.onSound('bang', hit.tx + 0.5, hit.ty + 0.5);
+      this.puff('splinter', hit.tx + 0.5, hit.ty + 0.5, 10);
+      v.speed *= 0.7;
+      v.hp = Math.max(0, v.hp - 2);
+      hit = this.carHits(nx, ny);
+    }
+    if (hit) {
+      const imp = Math.abs(v.speed);
+      if (imp > 3) {
+        v.hp = Math.max(0, v.hp - imp * 2.5);
+        this.onSound('bang', nx, ny);
+        this.shake = Math.max(this.shake, imp * 0.08);
+        if (imp > 6 && !this.mods.god) this.hurt(imp * 0.8, 'Autounfall');
+        if (v.hp <= 0) this.msg('Motorschaden! Das Auto fährt nicht mehr.', 'bad');
+        // a fence or a broken window gives way
+      }
+      v.speed *= -0.25;
+    } else { v.x = nx; v.y = ny; }
+    p.x = v.x; p.y = v.y; p.angle = v.a;
+    // running the dead over
+    if (Math.abs(v.speed) > 1.5) {
+      for (const z of this.zombies) {
+        if (z.dead || Math.hypot(z.x - v.x, z.y - v.y) > 0.95) continue;
+        const sp = Math.abs(v.speed);
+        const wasAlive = !z.dead;
+        this.hitZombie(z, sp * 14, sp * 0.18, 'auto');
+        if (wasAlive && z.dead) this.stats.roadkill = (this.stats.roadkill ?? 0) + 1;
+        z.down = 1.2;
+        v.speed *= 0.82;
+        v.hp = Math.max(0, v.hp - 1.5);
+        this.shake = Math.max(this.shake, 0.25);
+        this.onSound('thud', z.x, z.y);
+      }
+    }
+    // the engine is loud
+    this.engineT -= dt;
+    if (this.engineT <= 0) {
+      this.engineT = 0.5;
+      if (v.hp > 0 && (v.fuel > 0 || Math.abs(v.speed) > 0.5)) { this.noise(v.x, v.y, 10 + Math.abs(v.speed) * 1.5); this.onSound('engine', v.x, v.y); }
+    }
+    if (input.consumeReload()) { this.onSound('horn', v.x, v.y); this.noise(v.x, v.y, 30); }
+  }
+
+  // ------------------------------------------------------------------ crafting
+
+  /** why a recipe cannot be made right now, or '' */
+  craftProblem(r: Recipe): string {
+    if (this.skill(r.skill) < r.level) return `Braucht ${SKILLS[r.skill].name} Stufe ${r.level}`;
+    for (const t of r.tools ?? []) if (!this.hasItem(t)) return `Braucht ${ITEMS[t].name} als Werkzeug`;
+    if (r.fire && !this.nearFire()) return 'Nur an einem Feuer';
+    for (const [id, n] of r.needs) if (!this.hasItem(id, n)) return `Es fehlt: ${ITEMS[id].name}${n > 1 ? ` ×${n}` : ''}`;
+    if (this.busy) return 'Du bist beschäftigt';
+    return '';
+  }
+  craft(r: Recipe) {
+    const problem = this.craftProblem(r);
+    if (problem) { this.msg(problem, 'warn'); return; }
+    this.busy = {
+      t: 0, total: r.time * (1 - this.skill(r.skill) * 0.05), label: `Baue ${ITEMS[r.out].name} …`,
+      done: () => {
+        if (this.craftProblem({ ...r, needs: r.needs }) && this.craftProblem(r) !== 'Du bist beschäftigt') return;
+        for (const [id, n] of r.needs) this.consume(id, n);
+        const it = makeItem(r.out, r.qty);
+        addItem(this.player.inv, it);
+        this.autoWear();
+        this.stats.crafted++;
+        this.xp(r.skill, r.xp);
+        this.onSound('craft', this.player.x, this.player.y);
+        this.msg(`Gebaut: ${ITEMS[r.out].name}${r.qty > 1 ? ` ×${r.qty}` : ''}`, 'good');
+        this.onInvChange();
+      },
+    };
+    this.onSound('craft', this.player.x, this.player.y);
+  }
+
+  // ------------------------------------------------------------------ throwing, fire and alarms
+
+  throwItem(it: Item) {
+    const p = this.player;
+    const z = this.aimTarget(9);
+    let tx: number, ty: number;
+    if (z) { tx = z.x; ty = z.y; }
+    else {
+      let d = 6;
+      for (let t = 0.5; t < 6; t += 0.25) if (this.world.opaque(Math.floor(p.x + Math.cos(p.angle) * t), Math.floor(p.y + Math.sin(p.angle) * t))) { d = t - 0.3; break; }
+      tx = p.x + Math.cos(p.angle) * d; ty = p.y + Math.sin(p.angle) * d;
+    }
+    p.angle = Math.atan2(ty - p.y, tx - p.x);
+    const dist = Math.hypot(tx - p.x, ty - p.y);
+    this.projectiles.push({ id: it.id, x: p.x, y: p.y, x0: p.x, y0: p.y, x1: tx, y1: ty, t: 0, dur: Math.max(0.35, dist / 9) });
+    this.consumeOne(it);
+    this.stats.thrown++;
+    p.swingKind = 'faust'; p.swingMax = 0.3; p.swing = 0.3;
+    this.onSound('throw', p.x, p.y);
+  }
+
+  /** a grenade goes off */
+  private explode(x: number, y: number) {
+    const p = this.player;
+    this.onSound('boom', x, y);
+    this.onSound('shotgun', x, y);
+    this.noise(x, y, 35);
+    this.shake = Math.max(this.shake, Math.max(0.4, 2 - Math.hypot(p.x - x, p.y - y) * 0.15));
+    this.puff('smoke', x, y, 14);
+    this.puff('dust', x, y, 16);
+    for (let n = 0; n < 6; n++) this.addDecal({ x: x + this.rng.range(-1.4, 1.4), y: y + this.rng.range(-1.4, 1.4), r: this.rng.range(0.3, 0.7), a: this.rng.range(0, 6), kind: 'scorch', seed: this.rng.int(0, 1e6) });
+    this.fires.push({ x, y, r: 1.1, t: 0, dur: 2.5 });
+    for (const z of this.zombies) {
+      if (z.dead) continue;
+      const d = Math.hypot(z.x - x, z.y - y);
+      if (d > 3.2) continue;
+      this.hitZombie(z, 160 * (1 - d / 3.4), 1.2 * (1 - d / 3.4), 'granate');
+    }
+    const pd = Math.hypot(p.x - x, p.y - y);
+    if (pd < 3.2) { this.hurt(70 * (1 - pd / 3.4), 'Eigene Granate'); this.msg('Viel zu nah dran!', 'bad'); }
+    for (const an of this.animals) if (!an.dead && Math.hypot(an.x - x, an.y - y) < 3) { an.hp = 0; an.dead = true; an.deadT = 0; }
+  }
+
+  private updateThrown(dt: number) {
+    const p = this.player;
+    for (let k = this.projectiles.length - 1; k >= 0; k--) {
+      const q = this.projectiles[k];
+      q.t += dt;
+      const f = Math.min(1, q.t / q.dur);
+      q.x = q.x0 + (q.x1 - q.x0) * f; q.y = q.y0 + (q.y1 - q.y0) * f;
+      if (f < 1) continue;
+      this.projectiles.splice(k, 1);
+      if (q.id === 'molotow') {
+        this.fires.push({ x: q.x1, y: q.y1, r: 1.7, t: 0, dur: 10 });
+        this.onSound('glassbreak', q.x1, q.y1);
+        this.onSound('fire', q.x1, q.y1);
+        this.puff('glass', q.x1, q.y1, 8);
+        this.noise(q.x1, q.y1, 12);
+        for (let n = 0; n < 5; n++) this.addDecal({ x: q.x1 + this.rng.range(-1, 1), y: q.y1 + this.rng.range(-1, 1), r: this.rng.range(0.3, 0.6), a: this.rng.range(0, 6), kind: 'scorch', seed: this.rng.int(0, 1e6) });
+      } else if (q.id === 'granate') {
+        this.fuses.push({ x: q.x1, y: q.y1, t: 1.3 });
+        this.onSound('thud', q.x1, q.y1);
+      } else if (q.id === 'wecker') {
+        this.alarms.push({ x: q.x1, y: q.y1, t: 0, dur: 15, next: 0.3 });
+        this.onSound('thud', q.x1, q.y1);
+      }
+    }
+    for (let k = this.fires.length - 1; k >= 0; k--) {
+      const fz = this.fires[k];
+      fz.t += dt;
+      if (fz.t > fz.dur) { this.fires.splice(k, 1); continue; }
+      const r = fz.r * Math.min(1, fz.t * 4) * (fz.t > fz.dur - 2 ? (fz.dur - fz.t) / 2 : 1);
+      for (const z of this.zombies) if (!z.dead && Math.hypot(z.x - fz.x, z.y - fz.y) < r) { z.burn = 6; z.burnt = true; }
+      if (Math.hypot(p.x - fz.x, p.y - fz.y) < r && !this.mods.god) {
+        this.hurt(16 * dt, 'Verbrannt');
+        if (Math.random() < dt * 2) this.msg('Du stehst im Feuer!', 'bad');
+      }
+      if (Math.random() < dt * 4) this.puff('smoke', fz.x + this.rng.range(-1, 1), fz.y + this.rng.range(-1, 1), 1);
+    }
+    for (let k = this.fuses.length - 1; k >= 0; k--) {
+      const f = this.fuses[k];
+      f.t -= dt;
+      if (f.t <= 0) { this.fuses.splice(k, 1); this.explode(f.x, f.y); }
+    }
+    for (let k = this.alarms.length - 1; k >= 0; k--) {
+      const a = this.alarms[k];
+      a.t += dt;
+      if (a.t > a.dur) { this.alarms.splice(k, 1); continue; }
+      a.next -= dt;
+      if (a.next <= 0) {
+        a.next = 1;
+        this.noise(a.x, a.y, 18);
+        this.onSound('ring', a.x, a.y);
+      }
+    }
+    // burning zombies keep burning
+    for (const z of this.zombies) {
+      if (z.dead || !z.burn || z.burn <= 0) continue;
+      z.burn -= dt;
+      z.burnT = (z.burnT ?? 0) - dt;
+      if (z.burnT <= 0) {
+        z.burnT = 0.5;
+        z.hp -= 11;
+        z.hitT = 0.1;
+        if (z.hp <= 0) this.hitZombie(z, 1, 0, 'feuer');
+      }
+      if (Math.random() < dt * 3) this.puff('smoke', z.x, z.y, 1);
+    }
+  }
+
+  /** you made it off the island */
+  win(text: string) {
+    if (this.over) return;
+    this.rescued = true;
+    this.won = true;
+    this.over = true;
+    this.winText = text;
+    this.checkAchievements();
+    clearSave();
+    this.onWin();
+  }
+
+  /** a group of the dead appears out of sight and comes for you */
+  spawnHordeAround(n: number, dmin: number, dmax: number) {
+    const p = this.player;
+    let made = 0;
+    for (let k = 0; k < n * 40 && made < n; k++) {
+      const a = this.rng.range(0, Math.PI * 2), d = this.rng.range(dmin, dmax);
+      const x = Math.floor(p.x + Math.cos(a) * d), y = Math.floor(p.y + Math.sin(a) * d);
+      if (!this.world.inside(x, y) || this.world.solid(x, y) || !this.world.isLand(x, y)) continue;
+      this.spawnZombie(x + 0.5, y + 0.5);
+      const z = this.zombies[this.zombies.length - 1];
+      z.state = 'investigate'; z.tx = p.x; z.ty = p.y;
+      made++;
+    }
+    return made;
+  }
+
+  // ------------------------------------------------------------------ mod menu helpers
+
+  modHeal() {
+    const p = this.player;
+    Object.assign(p, { hp: 100, hunger: 0, thirst: 0, fatigue: 0, bleeding: false, infected: false, wounds: [] });
+    this.msg('Vollständig geheilt.', 'good');
+  }
+  modKillNear(r = 25) {
+    let n = 0;
+    for (const z of this.zombies) {
+      if (z.dead || Math.hypot(z.x - this.player.x, z.y - this.player.y) > r) continue;
+      z.hp = 0; z.dead = true; z.deadT = 0; z.fallDir = 1; n++;
+    }
+    this.msg(`${n} Zombies erledigt.`, 'good');
+  }
+  modHorde(n = 12) {
+    const p = this.player;
+    let made = 0;
+    for (let k = 0; k < 400 && made < n; k++) {
+      const a = this.rng.range(0, Math.PI * 2), d = this.rng.range(7, 13);
+      const x = Math.floor(p.x + Math.cos(a) * d), y = Math.floor(p.y + Math.sin(a) * d);
+      if (this.world.solid(x, y) || !this.world.isLand(x, y)) continue;
+      this.spawnZombie(x + 0.5, y + 0.5);
+      const z = this.zombies[this.zombies.length - 1];
+      z.state = 'chase'; z.tx = p.x; z.ty = p.y;
+      made++;
+    }
+    this.msg(`Eine Horde von ${made} Zombies kommt!`, 'bad');
+  }
+  /** jump to a spot, or the nearest free tile next to it */
+  teleport(x: number, y: number) {
+    const w = this.world;
+    for (let r = 0; r < 8; r++)
+      for (let dy = -r; dy <= r; dy++)
+        for (let dx = -r; dx <= r; dx++) {
+          const tx = Math.floor(x) + dx, ty = Math.floor(y) + dy;
+          if (w.solid(tx, ty) || w.climbable(tx, ty) || !w.isLand(tx, ty)) continue;
+          this.player.x = tx + 0.5; this.player.y = ty + 0.5;
+          this.climb = null; this.busy = null;
+          return true;
+        }
+    return false;
+  }
+  setHour(h: number) {
+    const now = this.hour;
+    let add = h - now;
+    if (add < 0) add += 24;
+    this.time += add * 60;
+  }
+  setWeather(wt: Weather) {
+    this.weather = wt;
+    this.weatherUntil = this.time + 240;
+    this.rain = wt === 'regen' ? 1 : 0;
+    this.snow = wt === 'schnee' ? 1 : 0;
+    this.fog = wt === 'nebel' ? 1 : 0;
+    this.clouds = wt === 'klar' ? 0 : 1;
+  }
+
+  private spawnOutpost() {
+    for (const s of this.world.outpostSpawns) {
+      this.spawnZombie(s.x, s.y);
+      const z = this.zombies[this.zombies.length - 1];
+      z.look = this.rng.int(0, 9999) * 100 + 97;
+      z.hp = z.maxHp = this.rng.range(110, 170);
+      z.speed = this.rng.range(0.75, 1.15) * KIND_STATS.soldat.speed * this.diff.speed;
+    }
+  }
+
   private spawnZombie(x: number, y: number) {
     const r = this.rng;
-    const hp = r.range(70, 130);
+    const look = r.int(0, 1e6);
+    const ks = KIND_STATS[zombieKind(look)];
+    const hp = r.range(70, 130) * ks.hp;
     this.zombies.push({
       x, y, hp, maxHp: hp, angle: r.range(0, Math.PI * 2), state: 'idle', tx: x, ty: y,
-      speed: r.range(0.75, 1.15) * this.diff.speed * (this.opts.difficulty === 'albtraum' && r.chance(0.15) ? 2 : 1), atkCd: 0, stagger: 0, thinkT: r.next(), lostT: 0,
-      look: r.int(0, 1e6), dead: false, deadT: 0, anim: r.next() * 10,
+      speed: r.range(0.75, 1.15) * ks.speed * this.diff.speed * (this.opts.difficulty === 'albtraum' && r.chance(0.15) ? 2 : 1), atkCd: 0, stagger: 0, thinkT: r.next(), lostT: 0,
+      look, dead: false, deadT: 0, anim: r.next() * 10,
       hitT: 0, lunge: 0, headless: false, spurtT: 0, bleed: false, dripT: 0, fallDir: 1,
     });
   }
@@ -224,15 +1094,33 @@ export class Game {
     const k = inv.indexOf(it);
     if (k >= 0) inv.splice(k, 1);
     if (this.player.weapon === it) this.player.weapon = null;
+    if (this.player.bag === it) { this.player.bag = null; this.msg(`${ITEMS[it.id].name} abgelegt – weniger Platz.`, 'warn'); }
     this.onInvChange();
   }
   weight() {
     return this.player.inv.reduce((s, i) => s + itemWeight(i), 0);
   }
   capacity() {
-    let bag = 0;
-    for (const it of this.player.inv) bag = Math.max(bag, ITEMS[it.id].capacity ?? 0);
-    return 9 + bag;
+    const b = this.player.bag;
+    return 9 + (b ? ITEMS[b.id].capacity ?? 0 : 0);
+  }
+  /** wear the best bag you carry, if it beats the one you wear */
+  autoWear() {
+    const p = this.player;
+    const cap = (it: Item | null | undefined) => (it ? ITEMS[it.id].capacity ?? 0 : 0);
+    let best: Item | null = p.bag ?? null;
+    for (const it of p.inv) if (ITEMS[it.id].kind === 'bag' && cap(it) > cap(best)) best = it;
+    if (best && best !== p.bag) this.wearBag(best);
+  }
+
+  /** put on a bag (or take it off when it is already worn) */
+  wearBag(it: Item | null) {
+    const p = this.player;
+    if (it && p.bag === it) it = null;
+    p.bag = it;
+    this.onSound('equip', p.x, p.y);
+    this.msg(it ? `${ITEMS[it.id].name} angelegt: ${fmt(this.capacity())} kg Tragkraft.` : 'Tasche abgenommen.', it ? 'good' : 'info');
+    this.onInvChange();
   }
   hasLight() {
     return this.hasItem('taschenlampe');
@@ -256,11 +1144,11 @@ export class Game {
     return o === O.DOOR_OPEN || o === O.WINDOW_BROKEN || o === O.WINDOW_OPEN ? b : -1;
   }
 
-  collides(x: number, y: number, r: number) {
+  collides(x: number, y: number, r: number, player = false) {
     const w = this.world;
     for (let ty = Math.floor(y - r); ty <= Math.floor(y + r); ty++)
       for (let tx = Math.floor(x - r); tx <= Math.floor(x + r); tx++) {
-        if (!w.solid(tx, ty)) continue;
+        if (!w.solid(tx, ty) && !(player && !this.climb && w.climbable(tx, ty))) continue;
         const cx = Math.max(tx, Math.min(x, tx + 1));
         const cy = Math.max(ty, Math.min(y, ty + 1));
         if ((x - cx) ** 2 + (y - cy) ** 2 < r * r) return true;
@@ -269,10 +1157,24 @@ export class Game {
   }
 
   move(e: { x: number; y: number }, dx: number, dy: number, r: number) {
+    const pl = e === this.player;
+    // Mirek does not move aside
+    if (this.trader) {
+      const before = Math.hypot(e.x - this.trader.x, e.y - this.trader.y), after = Math.hypot(e.x + dx - this.trader.x, e.y + dy - this.trader.y);
+      if (after < 0.55 && after < before) return;
+    }
+    // parked cars are in the way
+    for (const v of this.vehicles) {
+      if (v === this.driving) continue;
+      const ex = e.x + dx - v.x, ey = e.y + dy - v.y;
+      // the car is about 1.7 long and 0.8 wide
+      const lx = ex * Math.cos(v.a) + ey * Math.sin(v.a), ly = -ex * Math.sin(v.a) + ey * Math.cos(v.a);
+      if (Math.abs(lx) < 0.85 + r && Math.abs(ly) < 0.42 + r) { dx *= -0.1; dy *= -0.1; break; }
+    }
     const nx = e.x + dx;
-    if (!this.collides(nx, e.y, r)) e.x = nx;
+    if (!this.collides(nx, e.y, r, pl)) e.x = nx;
     const ny = e.y + dy;
-    if (!this.collides(e.x, ny, r)) e.y = ny;
+    if (!this.collides(e.x, ny, r, pl)) e.y = ny;
   }
 
   /** line of sight between two points */
@@ -313,36 +1215,71 @@ export class Game {
   // ------------------------------------------------------------------ update
 
   update(dt: number, input: Input) {
-    if (this.over) return;
+    if (this.over) { if (!this.won) this.updateDeath(dt); return; }
     const p = this.player;
+    if (this.climb) {
+      const c = this.climb;
+      c.t += dt;
+      const k = Math.min(1, c.t / c.dur);
+      p.x = c.x0 + (c.x1 - c.x0) * k;
+      p.y = c.y0 + (c.y1 - c.y0) * k;
+      if (k >= 1) {
+        this.climb = null;
+        this.onSound('thud', p.x, p.y);
+        this.stats.climbed++;
+        this.xp('fitness', 3);
+        if (c.broken && this.rng.chance(0.35) && !this.mods.god) {
+          this.hurt(4, 'Glasscherben');
+          p.bleeding = true;
+          (p.wounds ??= []).push({ part: this.rng.pick([1, 2, 3]), bandaged: false, bite: false });
+          this.msg('Du hast dich an den Scherben geschnitten!', 'bad');
+        }
+      }
+    }
     this.time += dt * this.minPerSec;
     const hours = (dt * this.minPerSec) / 60;
 
     // --- movement
-    let mx = input.moveX, my = input.moveY;
+    if (this.driving) this.drive(dt, input);
+    let mx = this.climb || this.driving ? 0 : input.moveX, my = this.climb || this.driving ? 0 : input.moveY;
     const ml = Math.hypot(mx, my);
     if (ml > 1) { mx /= ml; my /= ml; }
     const moving = ml > 0.1;
     if (moving && this.busy) { this.busy = null; this.msg('Abgebrochen', 'warn'); }
     p.moving = moving;
     p.running = moving && input.run && p.fatigue < 95;
-    let speed = p.running ? 4.1 : 2.5;
+    let speed = (p.running ? 4.1 * (1 + this.skill('fitness') * 0.02) : 2.5) * (this.mods.fast ? 1.8 : 1);
     if (this.weight() > this.capacity()) speed *= 0.65;
     if (p.fatigue > 85) speed *= 0.8;
     if (p.hp < 25) speed *= 0.85;
     const tt = this.world.t(Math.floor(p.x), Math.floor(p.y));
     if (tt === T.SHALLOW) speed *= 0.5;
     if (tt === T.SWAMP) speed *= 0.7;
+    speed *= 1 - this.snow * 0.12;
     if (tt === T.FIELD || tt === T.FOREST) speed *= 0.9;
     if (moving) {
+      const ox = p.x, oy = p.y;
       this.move(p, mx * speed * dt, my * speed * dt, 0.3);
+      const moved = Math.hypot(p.x - ox, p.y - oy);
+      this.stats.distance += moved;
+      if (p.running) this.xp('fitness', moved * 0.09);
+      else {
+        // sneaking past the dead
+        this.sneakT += dt;
+        if (this.sneakT > 1) {
+          this.sneakT = 0;
+          const near = this.zombies.some((z) => !z.dead && Math.hypot(z.x - p.x, z.y - p.y) < 9);
+          const chased = this.zombies.some((z) => !z.dead && z.state === 'chase' && Math.hypot(z.x - p.x, z.y - p.y) < 20);
+          if (near && !chased) this.xp('schleichen', 0.8);
+        }
+      }
       p.anim += dt * speed * 2.2;
       this.stepT -= dt;
-      if (this.stepT <= 0) { this.stepT = p.running ? 0.28 : 0.42; this.onSound('step', p.x, p.y); }
+      if (this.stepT <= 0) { this.stepT = p.running ? 0.28 : 0.42; this.onSound(this.stepSound(p.x, p.y), p.x, p.y); }
       p.noiseT -= dt;
       if (p.noiseT <= 0) {
         p.noiseT = 0.5;
-        this.noise(p.x, p.y, p.running ? 7 : 2.2);
+        this.noise(p.x, p.y, p.running ? 7 : 2.2 * (1 - this.skill('schleichen') * 0.07));
       }
     }
     // aiming
@@ -368,14 +1305,16 @@ export class Game {
       p.reloadT -= dt;
       if (p.reloadT <= 0) this.finishReload();
     }
-    if (input.attack && p.atkCd <= 0 && !this.busy) this.attack(input.autoAim);
+    if (input.attack && p.atkCd <= 0 && !this.busy && !this.climb && !this.driving) this.attack(input.autoAim);
     if (input.consumeReload()) this.startReload();
 
     // --- stats
-    const runMul = p.running ? 1.8 : 1;
-    p.hunger = Math.min(100, p.hunger + 3.2 * hours);
-    p.thirst = Math.min(100, p.thirst + 4.6 * hours * runMul);
-    p.fatigue = Math.min(100, p.fatigue + 3.4 * hours * runMul);
+    const runMul = p.running ? 1.8 * (1 - this.skill('fitness') * 0.05) : 1;
+    if (!this.mods.needs) {
+      p.hunger = Math.min(100, p.hunger + 3.2 * hours);
+      p.thirst = Math.min(100, p.thirst + 4.6 * hours * runMul);
+      p.fatigue = Math.min(100, p.fatigue + 3.4 * hours * runMul);
+    }
     if (p.hunger >= 100) this.hurt(6 * hours, 'Hunger');
     if (p.thirst >= 100) this.hurt(9 * hours, 'Durst');
     if (p.bleeding) this.hurt(dt * 0.45, 'Blutung');
@@ -401,18 +1340,41 @@ export class Game {
       this.save();
     }
     this.shake = Math.max(0, this.shake - dt * 3);
+    this.updateThrown(dt);
+    this.story.update(dt);
+    if (this.day !== this.lastDay) { if (this.lastDay) this.onNewDay(this.day); this.lastDay = this.day; }
+    this.updateAnimals(dt);
+    this.updateDog(dt);
+    this.updateCrows(dt);
+    if (!this.boat.seen && Math.hypot(this.boat.x - this.player.x, this.boat.y - this.player.y) < 10) {
+      this.boat.seen = true;
+      this.msg('Ein Fischerboot am Strand! Mit Motorteilen und Benzin könntest du es reparieren.', 'good');
+    }
+    this.updateSky(dt);
+    this.trader.update(dt);
+    this.exploreT -= dt;
+    if (this.exploreT <= 0) { this.exploreT = 0.4; this.explore(); }
+    this.achT += dt;
+    if (this.achT > 2) { this.achT = 0; this.checkAchievements(); }
     this.updateGore(dt);
     this.updateWeather(dt);
   }
 
   hurt(amount: number, cause: string) {
     const p = this.player;
-    if (this.over) return;
+    if (this.over || this.mods.god) return;
     p.hp -= amount;
     if (p.hp <= 0) {
       p.hp = 0;
       this.over = true;
       this.deathCause = cause;
+      this.deathT = 0;
+      this.climb = null;
+      if (this.driving) { this.driving.speed = 0; this.driving = null; }
+      this.busy = null;
+      const byZombie = cause.startsWith('Zombie');
+      this.deathKind = byZombie ? (this.rng.chance(0.6) ? 'gefressen' : 'umgerissen') : 'zusammenbruch';
+      this.deathDir = this.rng.chance(0.5) ? 1 : -1;
       this.onSound('death', p.x, p.y);
       clearSave();
       this.onDeath();
@@ -439,20 +1401,22 @@ export class Game {
     if (w && w.kind === 'gun') {
       if (p.reloadT > 0) return;
       if (!p.weapon!.loaded) {
-        if (!this.startReload()) { this.msg('Keine Munition!', 'warn'); p.atkCd = 0.5; }
+        if (!this.startReload()) { this.msg('Keine Munition!', 'warn'); p.atkCd = 0.5; this.onSound('empty', p.x, p.y); }
         return;
       }
       if (autoAim) {
         const t = this.aimTarget(w.reach!);
         if (t) p.angle = Math.atan2(t.y - p.y, t.x - p.x);
       }
-      this.onSound(w.pellets ? 'shotgun' : 'shot', p.x, p.y);
-      this.shoot(w.damage!, w.reach!, w.pellets ?? 1);
-      p.weapon!.loaded!--;
+      const bow = w.id === 'bogen';
+      this.onSound(bow ? 'bow' : w.pellets ? 'shotgun' : 'shot', p.x, p.y);
+      this.shoot(w.damage!, w.reach!, w.pellets ?? 1, w.id);
+      if (!this.mods.ammo) p.weapon!.loaded!--;
       p.atkCd = w.cooldown!;
+      this.noise(p.x, p.y, w.noise!);
+      if (bow) { p.swingKind = 'faust'; p.swingMax = 0.3; p.swing = 0.3; return; }
       p.muzzle = 0.08;
       this.shake = 0.4;
-      this.noise(p.x, p.y, w.noise!);
       this.addDecal({ x: p.x + this.rng.range(-0.3, 0.3), y: p.y + this.rng.range(-0.3, 0.3), r: 0.05, a: this.rng.range(0, 6), kind: 'shell', seed: 0 });
       // gun smoke
       for (let k = 0; k < 3; k++) this.particles.push({
@@ -471,7 +1435,9 @@ export class Game {
     const dmg = w?.damage ?? 9;
     p.atkCd = w?.cooldown ?? 0.5;
     if (p.fatigue > 85) p.atkCd *= 1.4;
-    p.swing = 0.25;
+    p.swingKind = swingKind(p.weapon?.id);
+    p.swingMax = Math.min(p.atkCd * 0.9, p.swingKind === 'hieb' ? 0.5 : p.swingKind === 'schwung' ? 0.42 : 0.28);
+    p.swing = p.swingMax;
     this.onSound('swing', p.x, p.y);
     let hits = 0;
     const cands = this.zombies
@@ -485,23 +1451,27 @@ export class Game {
       if (Math.abs(da) > 0.95) continue;
       if (!this.los(p.x, p.y, z.x, z.y)) continue;
       const fatigueMul = p.fatigue > 85 ? 0.7 : 1;
-      this.hitZombie(z, dmg * this.rng.range(0.8, 1.25) * fatigueMul, w ? 0.35 : 0.6, p.weapon?.id ?? 'faust');
+      this.hitZombie(z, dmg * this.rng.range(0.8, 1.25) * fatigueMul * (1 + this.skill('kampf') * 0.06), w ? 0.35 : 0.6, p.weapon?.id ?? 'faust');
       hits++;
       if (hits >= (w ? 2 : 1)) break;
     }
+    if (!hits && this.hitAnimal(p.x, p.y, p.angle, reach, dmg * (1 + this.skill('kampf') * 0.06), 0.95)) hits++;
     this.noise(p.x, p.y, w?.noise ?? 2);
-    if (hits && p.weapon && p.weapon.dur !== undefined) {
+    if (hits && p.weapon && p.weapon.dur !== undefined && !this.rng.chance(this.skill('kampf') * 0.05)) {
       p.weapon.dur -= 1;
       if (p.weapon.dur <= 0) {
         this.msg(`${ITEMS[p.weapon.id].name} ist zerbrochen!`, 'bad');
+        this.onSound('break', p.x, p.y);
         this.removeItem(p.weapon);
       }
       this.onInvChange();
     }
   }
 
-  private shoot(dmg: number, range: number, pellets: number) {
+  private shoot(dmg: number, range: number, pellets: number, id = 'pistole') {
     const p = this.player;
+    this.stats.shots++;
+    this.xp('schiessen', 1);
     for (let k = 0; k < pellets; k++) {
       const a = p.angle + (pellets > 1 ? this.rng.range(-0.2, 0.2) : this.rng.range(-0.04, 0.04));
       const dx = Math.cos(a), dy = Math.sin(a);
@@ -519,7 +1489,12 @@ export class Game {
         const perp = Math.abs(rx * dy - ry * dx);
         if (perp < 0.38) { best = z; bt = t; }
       }
-      if (best) this.hitZombie(best, dmg * this.rng.range(0.85, 1.2), 0.25, pellets > 1 && bt < 3 ? 'flinte-nah' : pellets > 1 ? 'flinte' : 'pistole');
+      if (!best) this.hitAnimal(p.x, p.y, a, Math.min(wall, 10), dmg, 0.06);
+      if (best) {
+        this.hitZombie(best, dmg * this.rng.range(0.85, 1.2) * (1 + this.skill('schiessen') * 0.05), 0.25, id === 'bogen' ? 'bogen' : pellets > 1 && bt < 3 ? 'flinte-nah' : pellets > 1 ? 'flinte' : 'pistole');
+        // arrows can often be pulled out again
+        if (id === 'bogen' && this.rng.chance(0.6)) this.dropAt(Math.floor(best.x), Math.floor(best.y), makeItem('pfeil', 1));
+      }
       this.tracers.push({ x0: p.x + dx * 0.5, y0: p.y + dy * 0.5, x1: p.x + dx * bt, y1: p.y + dy * bt, t: 0.06 });
     }
   }
@@ -528,28 +1503,47 @@ export class Game {
   private hitZombie(z: Zombie, dmg: number, knock: number, weapon: string) {
     const p = this.player;
     z.hp -= dmg;
+    z.hits = (z.hits ?? 0) + 1;
+    const gun = weapon === 'pistole' || weapon.startsWith('flinte') || weapon === 'bogen';
+    this.stats.hits++;
+    if (!gun && !['feuer', 'hund', 'auto', 'granate'].includes(weapon)) this.xp('kampf', 2);
     const a = Math.atan2(z.y - p.y, z.x - p.x);
     this.move(z, Math.cos(a) * knock, Math.sin(a) * knock, 0.28);
     z.stagger = 0.45;
     z.state = 'chase';
     z.hitT = 0.15;
-    this.onSound('hit', z.x, z.y);
+    this.onSound(z.hp <= 0 ? 'hit' : 'zombiehit', z.x, z.y);
     const gore = settings.gore;
     if (gore !== 'aus') this.onSound('gore', z.x, z.y);
-    const heavy = ['axt', 'schaufel', 'schlaeger', 'brechstange', 'flinte-nah'].includes(weapon);
+    const heavy = ['axt', 'schaufel', 'schlaeger', 'brechstange', 'flinte-nah', 'granate'].includes(weapon);
     if (gore !== 'aus') {
       this.bloodSpray(z.x, z.y, 30, a, gore === 'extrem' ? (heavy ? 16 : 10) : 6, heavy ? 1.4 : 1);
       this.addDecal({ x: z.x + Math.cos(a) * 0.3, y: z.y + Math.sin(a) * 0.3, r: this.rng.range(0.15, 0.3), a, kind: 'blood', seed: this.rng.int(0, 1e6) });
       if (z.hp < z.maxHp * 0.5) z.bleed = true;
+      // a heavy blade can take an arm off
+      if (z.hp > 0 && !z.armOff && gore === 'extrem' && ['axt', 'machete', 'schaufel'].includes(weapon) && this.rng.chance(0.22)) {
+        z.armOff = true;
+        const ga = a + this.rng.range(-0.6, 0.6);
+        this.particles.push({ x: z.x, y: z.y, z: 30, vx: Math.cos(ga) * 2.2, vy: Math.sin(ga) * 2.2, vz: 70, life: 0, max: 4, kind: 'gib', size: 9, color: '#9a8a7a', rot: 0, vr: this.rng.range(-12, 12) });
+        this.bloodSpray(z.x, z.y, 32, ga, 14, 1.3);
+        this.onSound('headpop', z.x, z.y);
+        this.msg('Arm ab!', 'good');
+      }
     }
     if (z.hp <= 0) {
       z.dead = true;
       z.deadT = 0;
       z.fallDir = this.rng.chance(0.5) ? 1 : -1;
       p.kills++;
+      this.stats.kills++;
+      if (weapon === 'feuer') this.stats.fireKills++;
+      else if (gun) { this.stats.gunKills++; this.xp('schiessen', 6); }
+      else if (!['hund', 'auto', 'granate'].includes(weapon)) { this.stats.meleeKills++; this.xp('kampf', 6); }
+      this.onSound('gurgle', z.x, z.y);
+      setTimeout(() => this.onSound('thud', z.x, z.y), 450);
       if (gore === 'extrem') {
         // a heavy blow can take the head off, a close shotgun blast tears the body apart
-        const decap = { axt: 0.6, 'flinte-nah': 0.75, flinte: 0.3, schaufel: 0.35, schlaeger: 0.25, brechstange: 0.2, pistole: 0.12, messer: 0.05 }[weapon] ?? 0;
+        const decap = { granate: 0.6, axt: 0.6, 'flinte-nah': 0.75, flinte: 0.3, schaufel: 0.35, schlaeger: 0.25, brechstange: 0.2, pistole: 0.12, messer: 0.05 }[weapon] ?? 0;
         if (this.rng.chance(decap)) {
           z.headless = true;
           z.spurtT = 1.4;
@@ -558,9 +1552,10 @@ export class Game {
             life: 0, max: 3, kind: 'head', size: 7, color: '#8fa07f', rot: 0, vr: this.rng.range(-12, 12), look: z.look,
           });
           this.msg('Kopf ab!', 'good');
-          this.onSound('smash', z.x, z.y);
+          this.stats.decaps++;
+          this.onSound('headpop', z.x, z.y);
         }
-        if (weapon === 'flinte-nah' || (heavy && this.rng.chance(0.35))) {
+        if (weapon === 'flinte-nah' || weapon === 'granate' || (heavy && this.rng.chance(0.35))) {
           const n = weapon === 'flinte-nah' ? this.rng.int(4, 7) : this.rng.int(2, 3);
           for (let k = 0; k < n; k++) {
             const ga = a + this.rng.range(-0.8, 0.8), sp = this.rng.range(1.5, 4);
@@ -590,13 +1585,14 @@ export class Game {
     if (this.time > this.weatherUntil) {
       const r = this.rng.next();
       const prev = this.weather;
-      this.weather = r < 0.42 ? 'klar' : r < 0.67 ? 'wolkig' : r < 0.88 ? 'regen' : 'nebel';
+      this.weather = r < 0.36 ? 'klar' : r < 0.58 ? 'wolkig' : r < 0.74 ? 'regen' : r < 0.9 ? 'schnee' : 'nebel';
       // fog belongs to cool mornings and evenings
       if (this.weather === 'nebel' && this.hour > 10 && this.hour < 17) this.weather = 'wolkig';
       this.weatherUntil = this.time + this.rng.range(120, 420);
       if (this.weather !== prev) {
         if (this.weather === 'regen') this.msg('Es fängt an zu regnen. Der Regen übertönt deine Schritte.', 'info');
         else if (this.weather === 'nebel') this.msg('Nebel zieht auf. Du siehst nicht weit – die Zombies auch nicht.', 'info');
+        else if (this.weather === 'schnee') this.msg('Es fängt an zu schneien. Im Schnee kommen alle langsamer voran.', 'info');
         else if (prev === 'regen') this.msg('Der Regen hört auf.', 'info');
       }
     }
@@ -604,6 +1600,7 @@ export class Game {
     const want = (w: Weather) => (this.weather === w ? 1 : 0);
     this.rain += (want('regen') - this.rain) * k;
     this.fog += (want('nebel') - this.fog) * k;
+    this.snow += (want('schnee') - this.snow) * k * 0.5;
     this.clouds += ((this.weather === 'klar' ? 0 : 1) - this.clouds) * k;
   }
 
@@ -626,8 +1623,9 @@ export class Game {
     }
   }
 
-  private puff(kind: 'splinter' | 'glass' | 'dust', x: number, y: number, n: number) {
-    const color = kind === 'splinter' ? '#a57d4d' : kind === 'glass' ? '#cfe8f2' : '#b8a888';
+  private puff(kind0: 'splinter' | 'glass' | 'dust' | 'smoke', x: number, y: number, n: number) {
+    const kind = kind0 === 'smoke' ? 'dust' : kind0;
+    const color = kind0 === 'smoke' ? '#2e2a28' : kind === 'splinter' ? '#a57d4d' : kind === 'glass' ? '#cfe8f2' : '#b8a888';
     for (let k = 0; k < n; k++) {
       const a = this.rng.range(0, Math.PI * 2), sp = this.rng.range(0.3, 1.6);
       this.particles.push({
@@ -716,9 +1714,9 @@ export class Game {
     if (w.kind !== 'gun') return false;
     if ((p.weapon.loaded ?? 0) >= w.magazine!) return false;
     if (!this.hasItem(w.ammo!)) return false;
-    p.reloadT = w.magazine! > 2 ? 1.6 : 1.2;
-    this.onSound('reload', p.x, p.y);
-    this.msg('Lade nach …');
+    p.reloadT = (w.id === 'bogen' ? 0.6 : w.magazine! > 2 ? 1.6 : 1.2) * (1 - this.skill('schiessen') * 0.06);
+    this.onSound(w.id === 'bogen' ? 'click' : 'reload', p.x, p.y);
+    if (w.id !== 'bogen') this.msg('Lade nach …');
     return true;
   }
   private finishReload() {
@@ -779,7 +1777,7 @@ export class Game {
     const dark = this.darkness();
     const indoorsB = this.playerBuilding();
     let sight = (13 - dark * 6 + (this.hasLight() && dark > 0.5 ? 2 : 0)) * (1 - this.fog * 0.45) * (1 - this.rain * 0.15);
-    if (!p.running) sight *= 0.85;
+    if (!p.running) sight *= 0.85 * (1 - this.skill('schleichen') * 0.04);
     const active: Zombie[] = [];
     for (const z of this.zombies) {
       if (z.dead) { z.deadT += dt; continue; }
@@ -789,15 +1787,30 @@ export class Game {
       active.push(z);
       z.anim += dt;
       z.atkCd -= dt;
+      if (z.down && z.down > 0) { z.down -= dt; continue; }
       if (z.stagger > 0) { z.stagger -= dt; continue; }
 
       // perception
       z.thinkT -= dt;
       if (z.thinkT <= 0) {
         z.thinkT = 0.25 + Math.random() * 0.15;
-        const sees = dist < sight && (indoorsB < 0 || dist < 9) && this.los(z.x, z.y, p.x, p.y);
+        const sees = !this.mods.invisible && dist < sight && (indoorsB < 0 || dist < 9) && this.los(z.x, z.y, p.x, p.y);
         if (sees) {
-          if (z.state !== 'chase' && dist < 9) this.msg('Ein Zombie hat dich gesehen!', 'warn');
+          if (z.state !== 'chase' && zombieKind(z.look) === 'schreier') {
+            // a shriek that wakes every dead thing around
+            this.onSound('scream', z.x, z.y);
+            this.onSound('scream', z.x, z.y);
+            for (const q of this.zombies) {
+              if (q.dead || q === z || Math.hypot(q.x - z.x, q.y - z.y) > 26) continue;
+              if (q.state !== 'chase') { q.state = 'investigate'; q.tx = p.x; q.ty = p.y; }
+            }
+            z.lunge = 0.3;
+            this.msg('Ein Schreier hat dich entdeckt – alle in der Nähe kommen!', 'bad');
+          }
+          if (z.state !== 'chase' && dist < 9) {
+            this.msg('Ein Zombie hat dich gesehen!', 'warn');
+            if (this.time - this.screamAt > 40) { this.screamAt = this.time; this.onSound('scream', z.x, z.y); }
+          }
           z.state = 'chase';
           z.lostT = 0;
           z.tx = p.x; z.ty = p.y;
@@ -812,7 +1825,7 @@ export class Game {
       }
 
       let tx = z.tx, ty = z.ty;
-      let spd = z.speed;
+      let spd = z.speed * (1 - this.snow * 0.15);
       if (z.state === 'chase') {
         const zx = Math.floor(z.x), zy = Math.floor(z.y);
         const here = this.flowAt(zx, zy);
@@ -838,16 +1851,32 @@ export class Game {
               if (cd < 1.15) {
                 spd = 0;
                 z.angle = Math.atan2(ny + 0.5 - z.y, nx + 0.5 - z.x);
-                if (z.atkCd <= 0) {
+                if (z.atkCd <= 0 && FURNITURE.includes(w.obj[ni])) {
+                  z.atkCd = 1.1;
+                  this.pushedByZombies(z, nx, ny);
+                } else if (z.atkCd <= 0) {
                   z.atkCd = 1.4;
+                  const wasDoor = w.obj[ni] === O.DOOR && !w.planks.get(ni);
                   const wasWindow = w.obj[ni] === O.WINDOW && !w.planks.get(ni);
-                  const broke = w.damage(ni, this.rng.range(4, 9));
+                  const broke = w.damage(ni, this.rng.range(4, 9) * (zombieKind(z.look) === 'riese' ? 3.5 : 1));
                   this.onSound(broke && wasWindow ? 'glass' : 'bang', nx + 0.5, ny + 0.5);
                   this.puff(w.planks.get(ni) || w.obj[ni] === O.DOOR ? 'splinter' : 'glass', nx + 0.5, ny + 0.5, broke ? 8 : 2);
                   if (broke && wasWindow) this.puff('glass', nx + 0.5, ny + 0.5, 10);
                   this.noise(nx + 0.5, ny + 0.5, 6);
                   if (Math.hypot(nx - p.x, ny - p.y) < 14) this.shake = Math.max(this.shake, 0.15);
                   if (broke) this.msg(w.obj[ni] === O.WINDOW_BROKEN ? 'Ein Fenster ist zerbrochen!' : 'Etwas ist durchgebrochen!', 'bad');
+                  if (broke && wasDoor) {
+                    // the door gives way and the zombie crashes down on top of it
+                    const a = Math.atan2(ny + 0.5 - z.y, nx + 0.5 - z.x);
+                    this.fallenDoors.push({ x: nx + 0.5 + Math.cos(a) * 0.5, y: ny + 0.5 + Math.sin(a) * 0.5, a });
+                    if (this.fallenDoors.length > 30) this.fallenDoors.shift();
+                    z.x = nx + 0.5 + Math.cos(a) * 0.35; z.y = ny + 0.5 + Math.sin(a) * 0.35;
+                    z.angle = a;
+                    z.down = 1.7;
+                    this.onSound('smash', nx + 0.5, ny + 0.5);
+                    setTimeout(() => this.onSound('thud', nx + 0.5, ny + 0.5), 200);
+                    this.puff('dust', nx + 0.5, ny + 0.5, 8);
+                  }
                 }
               }
             }
@@ -867,6 +1896,8 @@ export class Game {
       const ddx = tx - z.x, ddy = ty - z.y;
       const dd = Math.hypot(ddx, ddy);
       if (spd > 0 && dd > 0.08) {
+        const ao = w.o(Math.floor(z.x + (ddx / dd) * 0.35), Math.floor(z.y + (ddy / dd) * 0.35));
+        if (ao === O.WINDOW_OPEN || ao === O.WINDOW_BROKEN) spd *= 0.3; // clambering over the sill
         z.angle = Math.atan2(ddy, ddx);
         const step = Math.min(dd, spd * dt);
         const ox = z.x, oy = z.y;
@@ -881,10 +1912,18 @@ export class Game {
       // moaning, more often when they are after you
       if (z.state !== 'idle' && Math.random() < dt * (z.state === 'chase' ? 0.25 : 0.06)) this.onSound('groan', z.x, z.y);
       // attack the player
-      if (dist < 0.78 && z.atkCd <= 0) {
+      if (dist < (this.driving ? 1.05 : 0.78) && z.atkCd <= 0 && !this.mods.invisible) {
         z.atkCd = 1.3;
         z.angle = Math.atan2(dy, dx);
-        this.zombieHits(z);
+        const car = this.driving;
+        if (car && (car.hp > 25 || Math.random() > 0.3)) {
+          // they claw at the doors and windows
+          car.hp = Math.max(0, car.hp - 2.5);
+          z.lunge = 0.3;
+          this.onSound('bang', z.x, z.y);
+          this.shake = Math.max(this.shake, 0.12);
+          if (car.hp < 30 && Math.random() < 0.3) this.msg('Die Scheiben geben nach!', 'bad');
+        } else this.zombieHits(z);
       }
       // never stand inside the player
       if (dist < 0.55 && dist > 0.001) {
@@ -908,6 +1947,7 @@ export class Game {
 
   private zombieHits(z: Zombie) {
     const p = this.player;
+    if (this.mods.god) return;
     this.onSound('growl', z.x, z.y);
     this.onSound('hurt', p.x, p.y);
     const r = this.rng.next();
@@ -927,18 +1967,23 @@ export class Game {
     }
     p.hurtT = 0.35;
     this.shake = Math.max(this.shake, 0.5);
-    const dmg = this.diff.damage;
+    const dmg = this.diff.damage * KIND_STATS[zombieKind(z.look)].dmg;
     if (r < this.diff.bite) {
       this.hurt(this.rng.range(12, 18) * dmg, 'Zombiebiss');
       p.bleeding = true;
+      this.wound(true);
+      this.onSound('bite', p.x, p.y);
+      this.stats.bitten++;
       if (!p.infected) { p.infected = true; p.infectedAt = this.time; }
       this.msg('Du wurdest gebissen!', 'bad');
     } else if (r < 0.3) {
       this.hurt(this.rng.range(6, 10) * dmg, 'Zombie');
       p.bleeding = true;
+      this.wound(false);
       this.msg('Kratzer! Du blutest.', 'bad');
     } else {
       this.hurt(this.rng.range(3, 7) * dmg, 'Zombie');
+      if (this.rng.chance(0.35)) this.wound(false);
     }
     if (settings.gore !== 'aus') this.addDecal({ x: p.x, y: p.y, r: 0.15, a: 0, kind: 'blood', seed: this.rng.int(0, 1e6) });
   }
@@ -946,6 +1991,7 @@ export class Game {
   // ------------------------------------------------------------------ interaction
 
   findTarget(): Target | null {
+    if (this.driving) return null;
     const p = this.player;
     const w = this.world;
     const fx = p.x + Math.cos(p.angle) * 0.6, fy = p.y + Math.sin(p.angle) * 0.6;
@@ -962,30 +2008,81 @@ export class Game {
         let t: Target | null = null;
         const o = w.obj[i];
         const c = w.containers.get(i);
-        if (c && (o === O.CONTAINER || o === O.CAR || o === O.CORPSE)) {
+        if (c && (o === O.CONTAINER || o === O.CAR || o === O.CORPSE || o === O.SLEIGH || o === O.CRATE || o === O.MILCRATE)) {
           t = { i, x: tx, y: ty, kind: 'container', label: `${CONTAINER_NAMES[c.type]} durchsuchen` };
+          if (o === O.CAR && this.carRuns(tx, ty)) { t.label = 'Auto durchsuchen'; t.barricade = 'Einsteigen'; t.alt = 'drive'; }
         } else if (this.piles.has(i)) {
           t = { i, x: tx, y: ty, kind: 'container', label: 'Boden durchsuchen' };
         } else if ((o === O.DOOR || o === O.DOOR_OPEN) && !w.doorBroken(i)) {
           const planks = w.planks.get(i) ?? 0;
-          t = { i, x: tx, y: ty, kind: 'door', label: planks ? 'Tür ist verbarrikadiert' : o === O.DOOR ? 'Tür öffnen' : 'Tür schließen' };
-        } else if (o === O.WINDOW || o === O.WINDOW_OPEN) {
+          if (w.locked(i)) {
+            t = this.playerBuilding() >= 0
+              ? { i, x: tx, y: ty, kind: 'door', label: 'Tür aufschließen' }
+              : { i, x: tx, y: ty, kind: 'door', label: 'Abgeschlossen', barricade: 'Aufbrechen', alt: 'force' };
+          } else t = { i, x: tx, y: ty, kind: 'door', label: planks ? 'Tür ist verbarrikadiert' : o === O.DOOR ? 'Tür öffnen' : 'Tür schließen' };
+        } else if (o === O.WINDOW || o === O.WINDOW_OPEN || o === O.WINDOW_BROKEN) {
           const planks = w.planks.get(i) ?? 0;
-          t = { i, x: tx, y: ty, kind: 'window', label: planks ? 'Fenster ist verbarrikadiert' : o === O.WINDOW ? 'Fenster öffnen' : 'Fenster schließen' };
-        } else if (o === O.WINDOW_BROKEN || (o === O.DOOR_OPEN && w.doorBroken(i))) {
+          t = { i, x: tx, y: ty, kind: 'window', label: planks ? 'Fenster ist verbarrikadiert' : o === O.WINDOW ? 'Fenster öffnen' : 'Durchs Fenster klettern' };
+        } else if (o === O.DOOR_OPEN && w.doorBroken(i)) {
           t = { i, x: tx, y: ty, kind: 'window', label: '' };
         } else if (o === O.WELL) {
           t = { i, x: tx, y: ty, kind: 'well', label: 'Aus dem Brunnen trinken' };
         } else if (o === O.BED) {
           t = { i, x: tx, y: ty, kind: 'bed', label: 'Schlafen' };
+        } else if (o === O.TABLE) {
+          t = { i, x: tx, y: ty, kind: 'furniture', label: 'Tisch' };
+        } else if (o === O.PUMP) {
+          t = { i, x: tx, y: ty, kind: 'pump', label: this.pumpsUsed.has(i) ? 'Zapfsäule (leer)' : 'Benzin zapfen' };
+        } else if (o === O.TREE && this.hasItem('axt')) {
+          t = { i, x: tx, y: ty, kind: 'tree', label: 'Baum fällen (Bretter)' };
         }
         if (!t) continue;
-        if ((t.kind === 'door' || t.kind === 'window') && (w.planks.get(i) ?? 0) < MAX_PLANKS) {
-          if (this.hasItem('hammer') && this.hasItem('bretter') && this.hasItem('naegel', 2)) t.barricade = 'Verbarrikadieren';
+        if (!t.alt && (t.kind === 'door' || t.kind === 'window') && (w.planks.get(i) ?? 0) < MAX_PLANKS) {
+          if (this.hasItem('hammer') && this.hasItem('bretter') && this.hasItem('naegel', 2)) { t.barricade = 'Verbarrikadieren'; t.alt = 'barricade'; }
         }
+        if (!t.alt && FURNITURE.includes(o) && w.bid[i] >= 0) { t.barricade = 'Schieben'; t.alt = 'push'; }
+        if (!t.alt && o === O.WINDOW_OPEN && !w.planks.get(i)) { t.barricade = 'Fenster schließen'; t.alt = 'close'; }
         const s = Math.hypot(cx - fx, cy - fy);
         if (s < bs) { bs = s; best = t; }
       }
+    // the fishing boat
+    if (Math.hypot(this.boat.x - p.x, this.boat.y - p.y) < 2) {
+      const bx = Math.floor(this.boat.x), by = Math.floor(this.boat.y);
+      best = { i: w.idx(bx, by), x: bx, y: by, kind: 'boat', label: 'Fischerboot reparieren' };
+    }
+    // the trader
+    if (this.trader.near(1.8)) {
+      const tx = Math.floor(this.trader.x), ty = Math.floor(this.trader.y);
+      best = { i: w.idx(tx, ty), x: tx, y: ty, kind: 'trader', label: 'Mit Mirek handeln' };
+    }
+    // potatoes
+    if (!best) {
+      const fx2 = Math.floor(p.x + Math.cos(p.angle) * 0.7), fy2 = Math.floor(p.y + Math.sin(p.angle) * 0.7);
+      const crop = this.crops.find((c) => (c.x === fx2 && c.y === fy2) || (c.x === Math.floor(p.x) && c.y === Math.floor(p.y)));
+      if (crop) {
+        const days = (this.time - crop.at) / 60 / 24;
+        best = { i: w.idx(crop.x, crop.y), x: crop.x, y: crop.y, kind: 'crop', label: days >= 2 ? 'Kartoffeln ernten' : `Kartoffeln wachsen (${Math.min(99, Math.round(days * 50))} %)` };
+      }
+    }
+    // the dog
+    const dg = this.dog;
+    if (dg && !dg.dead && !best && Math.hypot(dg.x - p.x, dg.y - p.y) < 1.6) {
+      const dx = Math.floor(dg.x), dy = Math.floor(dg.y);
+      const food = DOG_FOOD.some((id) => this.hasItem(id));
+      best = { i: w.idx(dx, dy), x: dx, y: dy, kind: 'dog', label: dg.tame ? (food && dg.hp < 50 ? `${dg.name} füttern` : `${dg.name} streicheln`) : food ? 'Hund füttern' : 'Ein streunender Hund' };
+    }
+    // an animal you killed
+    const body = this.nearAnimalBody();
+    if (body && !best) {
+      const bx = Math.floor(body.x), by = Math.floor(body.y);
+      best = { i: w.idx(bx, by), x: bx, y: by, kind: 'animal', label: `${body.kind === 'hirsch' ? 'Hirsch' : 'Hasen'} zerlegen` };
+    }
+    // a car you parked
+    const v = this.nearVehicle(1.5);
+    if (v && (!best || Math.hypot(v.x - fx, v.y - fy) < bs)) {
+      const vx = Math.floor(v.x), vy = Math.floor(v.y);
+      best = { i: w.idx(vx, vy), x: vx, y: vy, kind: 'vehicle', label: v.hp > 0 ? `Einsteigen (Benzin ${Math.round(v.fuel * 100)} %)` : 'Auto mit Motorschaden' };
+    }
     return best;
   }
 
@@ -994,10 +2091,25 @@ export class Game {
     const w = this.world;
     const p = this.player;
     switch (t.kind) {
-      case 'container':
+      case 'container': {
+        const c = w.containers.get(t.i);
+        if (c && c.type === 'abwurf' && !c.seen) { c.seen = true; this.stats.drops++; }
         return this.openContainer(t.i);
+      }
       case 'door': {
         if (w.planks.get(t.i)) { this.msg('Die Tür ist zugenagelt.', 'warn'); return null; }
+        if (w.locked(t.i)) {
+          if (this.playerBuilding() >= 0) {
+            w.unlocked.add(t.i);
+            w.modified.add(t.i);
+            this.msg('Du schließt die Tür von innen auf.');
+            this.onSound('click', t.x + 0.5, t.y + 0.5);
+          } else {
+            this.msg('Die Tür ist abgeschlossen. Brich sie auf – mit einer Brechstange geht es leiser.', 'warn');
+            this.onSound('click', t.x + 0.5, t.y + 0.5);
+          }
+          return null;
+        }
         const o = w.obj[t.i];
         if (o === O.DOOR_OPEN) {
           // not while someone stands in the doorway
@@ -1015,11 +2127,10 @@ export class Game {
         if (o === O.WINDOW) {
           w.set(t.i, O.WINDOW_OPEN);
           this.puff('dust', t.x + 0.5, t.y + 0.5, 2);
-          this.msg('Fenster geöffnet – du kannst hindurchklettern.');
-        } else if (o === O.WINDOW_OPEN) {
-          const blocked = [p, ...this.zombies.filter((z) => !z.dead)].some((e) => Math.floor(e.x) === t.x && Math.floor(e.y) === t.y);
-          if (blocked) { this.msg('Etwas steht im Weg.', 'warn'); return null; }
-          w.set(t.i, O.WINDOW);
+          this.msg('Fenster geöffnet – jetzt kannst du hindurchklettern.');
+        } else if (o === O.WINDOW_OPEN || o === O.WINDOW_BROKEN) {
+          this.startClimb(t);
+          return null;
         }
         this.noise(t.x + 0.5, t.y + 0.5, 2);
         this.onSound('click', t.x + 0.5, t.y + 0.5);
@@ -1031,21 +2142,286 @@ export class Game {
         this.msg('Du trinkst kaltes Brunnenwasser.', 'good');
         return null;
       case 'bed':
+        if (!this.home || Math.floor(this.home.x) !== t.x || Math.floor(this.home.y) !== t.y) {
+          this.home = { x: t.x + 0.5, y: t.y + 0.5 };
+          this.msg('Hier ist jetzt dein Zuhause – es steht auf der Karte.', 'info');
+        }
         this.sleep();
         return null;
+      case 'furniture':
+        this.msg('Ein schwerer Tisch. Du kannst ihn schieben – zum Beispiel vor eine Tür.');
+        return null;
+      case 'pump': {
+        if (this.pumpsUsed.has(t.i)) { this.msg('Die Säule ist leer gepumpt.'); return null; }
+        this.busy = {
+          t: 0, total: 3, label: 'Pumpe Benzin von Hand …',
+          done: () => {
+            this.pumpsUsed.add(t.i);
+            addItem(p.inv, makeItem('benzin', 2));
+            this.msg('2 Benzinkanister gefüllt.', 'good');
+            this.onInvChange();
+          },
+        };
+        const pumpJob = this.busy;
+        for (let k = 0; k < 4; k++) setTimeout(() => { if (this.busy && this.busy === pumpJob) this.onSound('click', t.x + 0.5, t.y + 0.5); }, k * 700);
+        this.noise(t.x + 0.5, t.y + 0.5, 5);
+        return null;
+      }
+      case 'boat': {
+        const need: [string, number][] = [['motorteile', 2], ['benzin', 2]];
+        const missing = need.filter(([id, n]) => !this.hasItem(id, n)).map(([id, n]) => `${n - this.count(id)}× ${ITEMS[id].name}`);
+        if (!this.hasItem('hammer') && !this.hasItem('brechstange')) missing.push('Werkzeug (Hammer oder Brechstange)');
+        if (missing.length) { this.msg(`Jureks Fischerboot. Es fehlt noch: ${missing.join(', ')}.`, 'warn'); return null; }
+        this.busy = {
+          t: 0, total: 9 * (1 - this.skill('zimmern') * 0.05), label: 'Repariere den Bootsmotor …',
+          done: () => {
+            this.consume('motorteile', 2); this.consume('benzin', 2);
+            this.onSound('engine', this.boat.x, this.boat.y);
+            this.stats.boat = 1;
+            this.win('Der Motor springt an. Mit Jureks Fischerboot fährst du in den Morgennebel – weg von Nadeschda.');
+          },
+        };
+        const boatJob = this.busy;
+        for (let k = 0; k < 10; k++) setTimeout(() => { if (this.busy && this.busy === boatJob) this.onSound(k % 3 ? 'hammer' : 'click', this.boat.x, this.boat.y); }, 300 + k * 800);
+        this.noise(this.boat.x, this.boat.y, 14);
+        return null;
+      }
+      case 'trader':
+        this.onTrade();
+        return null;
+      case 'crop': {
+        const k = this.crops.findIndex((c) => c.x === t.x && c.y === t.y);
+        if (k < 0) return null;
+        if ((this.time - this.crops[k].at) / 60 / 24 < 2) { this.msg('Noch nicht reif.'); return null; }
+        this.crops.splice(k, 1);
+        addItem(p.inv, makeItem('kartoffel', this.rng.int(3, 5)));
+        if (this.rng.chance(0.5)) addItem(p.inv, makeItem('saatgut', 1));
+        this.stats.harvested = (this.stats.harvested ?? 0) + 1;
+        this.xp('zimmern', 4);
+        this.onSound('pickup', p.x, p.y);
+        this.msg('Geerntet! Brate die Kartoffeln am Feuer.', 'good');
+        this.onInvChange();
+        return null;
+      }
+      case 'dog': {
+        const dg = this.dog!;
+        if (!dg.tame || (dg.hp < 50 && DOG_FOOD.some((id) => this.hasItem(id)))) this.feedDog();
+        else { this.msg(`${dg.name} wedelt mit dem Schwanz.`, 'good'); this.onSound('whine', dg.x, dg.y); }
+        return null;
+      }
+      case 'animal': {
+        const an = this.nearAnimalBody();
+        if (an) this.butcher(an);
+        return null;
+      }
+      case 'vehicle': {
+        const v = this.nearVehicle(1.6);
+        if (v && v.hp > 0) this.enterVehicle(v);
+        else this.msg('Der Motor ist hin.', 'warn');
+        return null;
+      }
+      case 'tree':
+        this.busy = {
+          t: 0, total: 4.5 * (1 - this.skill('zimmern') * 0.06), label: 'Fälle den Baum …',
+          done: () => {
+            if (w.obj[t.i] !== O.TREE) return;
+            w.set(t.i, O.NONE);
+            addItem(p.inv, makeItem('bretter', 2));
+            this.xp('zimmern', 6);
+            this.onSound('thud', t.x + 0.5, t.y + 0.5);
+            this.puff('splinter', t.x + 0.5, t.y + 0.5, 10);
+            this.msg('Baum gefällt: 2 Bretter.', 'good');
+            this.onInvChange();
+          },
+        };
+        const treeJob = this.busy;
+        for (let k = 0; k < 6; k++) setTimeout(() => { if (this.busy && this.busy === treeJob) this.onSound('hammer', t.x + 0.5, t.y + 0.5); }, 200 + k * 650);
+        this.noise(t.x + 0.5, t.y + 0.5, 9);
+        return null;
     }
+  }
+
+  /** the second action of a target: barricade, break open, push or get in */
+  altAction(t: Target) {
+    if (t.alt === 'home') {
+      this.home = { x: t.x + 0.5, y: t.y + 0.5 };
+      this.msg('Dein Zuhause ist jetzt auf der Karte markiert.', 'good');
+      this.onSound('pickup', t.x + 0.5, t.y + 0.5);
+      return;
+    }
+    if (t.alt === 'drive') this.enterWreck(t);
+    else if (t.alt === 'close') {
+      const blocked = [this.player, ...this.zombies.filter((z) => !z.dead)].some((e) => Math.floor(e.x) === t.x && Math.floor(e.y) === t.y);
+      if (blocked) { this.msg('Etwas steht im Weg.', 'warn'); return; }
+      this.world.set(t.i, O.WINDOW);
+      this.onSound('click', t.x + 0.5, t.y + 0.5);
+      this.noise(t.x + 0.5, t.y + 0.5, 2);
+    }
+    else if (t.alt === 'barricade') this.barricade(t);
+    else if (t.alt === 'force') this.forceDoor(t);
+    else if (t.alt === 'push') this.pushFurniture(t);
+  }
+
+  private startClimb(t: Target) {
+    const w = this.world, p = this.player;
+    const cx = t.x + 0.5, cy = t.y + 0.5;
+    // which way through: across the wall the window sits in
+    const horiz = w.o(t.x - 1, t.y) === O.WALL || w.o(t.x + 1, t.y) === O.WALL;
+    let x1 = cx, y1 = cy;
+    if (horiz) y1 = cy + (p.y < cy ? 0.95 : -0.95);
+    else x1 = cx + (p.x < cx ? 0.95 : -0.95);
+    if (this.collides(x1, y1, 0.3, false)) { this.msg('Auf der anderen Seite ist kein Platz.', 'warn'); return; }
+    const broken = w.obj[t.i] === O.WINDOW_BROKEN;
+    this.climb = { t: 0, dur: broken ? 1.25 : 1.0, x0: p.x, y0: p.y, x1, y1, broken };
+    p.angle = Math.atan2(y1 - p.y, x1 - p.x);
+    this.busy = null;
+    this.noise(cx, cy, 3);
+    this.onSound('climb', cx, cy);
+  }
+
+  /** break a locked door open: quiet with a crowbar, loud with an axe or your boots */
+  forceDoor(t: Target) {
+    const w = this.world;
+    const tool = this.hasItem('brechstange') ? 'brechstange' : this.hasItem('axt') ? 'axt' : this.hasItem('hammer') ? 'hammer' : null;
+    const total = (tool === 'brechstange' ? 2.2 : tool === 'axt' ? 3 : tool === 'hammer' ? 4 : 5.5) * (1 - this.skill('zimmern') * 0.07);
+    this.busy = {
+      t: 0, total, label: tool === 'brechstange' ? 'Hebele die Tür auf …' : tool ? 'Schlage die Tür ein …' : 'Trete die Tür ein …',
+      done: () => {
+        if (w.obj[t.i] !== O.DOOR) return;
+        this.stats.doorsForced++;
+        this.xp('zimmern', 8);
+        if (tool === 'brechstange') {
+          w.unlocked.add(t.i);
+          w.set(t.i, O.DOOR_OPEN);
+          this.onSound('door', t.x + 0.5, t.y + 0.5);
+          this.msg('Tür aufgehebelt – sie lässt sich wieder schließen.', 'good');
+          this.noise(t.x + 0.5, t.y + 0.5, 6);
+        } else {
+          w.hp.set(t.i, 0);
+          w.set(t.i, O.DOOR_OPEN);
+          const p = this.player;
+          const a = Math.atan2(t.y + 0.5 - p.y, t.x + 0.5 - p.x);
+          this.fallenDoors.push({ x: t.x + 0.5 + Math.cos(a) * 0.5, y: t.y + 0.5 + Math.sin(a) * 0.5, a });
+          this.onSound('smash', t.x + 0.5, t.y + 0.5);
+          this.puff('splinter', t.x + 0.5, t.y + 0.5, 12);
+          this.msg('Die Tür kracht nach innen!', 'good');
+          this.noise(t.x + 0.5, t.y + 0.5, 15);
+        }
+      },
+    };
+    const n = Math.floor(total / 0.7);
+    const doorJob = this.busy;
+    for (let k = 0; k < n; k++) setTimeout(() => { if (this.busy && this.busy === doorJob) this.onSound(tool === 'brechstange' ? 'click' : 'bang', t.x + 0.5, t.y + 0.5); }, 300 + k * 700);
+    this.noise(t.x + 0.5, t.y + 0.5, tool === 'brechstange' ? 4 : 10);
+  }
+
+  /** a free floor tile furniture can go on */
+  private canPlace(x: number, y: number, bid: number) {
+    const w = this.world;
+    if (!w.inside(x, y)) return false;
+    const j = w.idx(x, y);
+    if (w.obj[j] !== O.NONE || w.planks.get(j) || w.bid[j] !== bid || this.piles.has(j)) return false;
+    return ![this.player, ...this.zombies.filter((z) => !z.dead)].some((e) => Math.floor(e.x) === x && Math.floor(e.y) === y);
+  }
+
+  private moveFurniture(i: number, j: number) {
+    const w = this.world;
+    const c = w.containers.get(i);
+    if (c) { this.openContainer(i); w.containers.delete(i); w.containers.set(j, c); }
+    const o = w.obj[i];
+    w.set(i, O.NONE);
+    w.set(j, o);
+    this.shove.delete(i);
+  }
+
+  /** push a cupboard, bed or table one step away from you */
+  pushFurniture(t: Target) {
+    const w = this.world, p = this.player;
+    const dx = t.x + 0.5 - p.x, dy = t.y + 0.5 - p.y;
+    const sx = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : 0, sy = sx ? 0 : Math.sign(dy);
+    const nx = t.x + sx, ny = t.y + sy;
+    const bid = w.bid[t.i];
+    if (!this.canPlace(nx, ny, bid)) { this.msg('Dahinter ist kein Platz.', 'warn'); return; }
+    this.busy = {
+      t: 0, total: 0.8, label: 'Schiebe …',
+      done: () => {
+        if (!FURNITURE.includes(w.obj[t.i]) || !this.canPlace(nx, ny, bid)) return;
+        this.moveFurniture(t.i, w.idx(nx, ny));
+        this.noise(t.x + 0.5, t.y + 0.5, 5);
+        this.stats.pushed++;
+        this.xp('zimmern', 2);
+        if (w.blocksEntry(w.idx(nx, ny))) this.msg('Das blockiert den Eingang. Ein einzelner Zombie kommt hier nicht durch.', 'good');
+      },
+    };
+    this.onSound('push', t.x + 0.5, t.y + 0.5);
+  }
+
+  /** zombies pile up against furniture in a doorway; only a crowd can shove it aside */
+  private pushedByZombies(z: Zombie, x: number, y: number) {
+    const w = this.world;
+    const i = w.idx(x, y);
+    const crowd = this.zombies.filter((q) => !q.dead && Math.hypot(q.x - (x + 0.5), q.y - (y + 0.5)) < 2.3).length;
+    this.onSound('bang', x + 0.5, y + 0.5);
+    this.puff('dust', x + 0.5, y + 0.5, 2);
+    this.noise(x + 0.5, y + 0.5, 6);
+    if (crowd < 3) return;
+    const prog = (this.shove.get(i) ?? 0) + crowd;
+    this.shove.set(i, prog);
+    if (Math.hypot(x - this.player.x, y - this.player.y) < 14) this.shake = Math.max(this.shake, 0.2);
+    if (prog < 14) return;
+    this.shove.delete(i);
+    const dx = x + 0.5 - z.x, dy = y + 0.5 - z.y;
+    const sx = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : 0, sy = sx ? 0 : Math.sign(dy);
+    if (this.canPlace(x + sx, y + sy, w.bid[i])) this.moveFurniture(i, w.idx(x + sx, y + sy));
+    else {
+      // nowhere to go: it tips over and breaks
+      const c = w.containers.get(i);
+      if (c) { for (const it of this.openContainer(i)) this.dropAt(x, y, it); w.containers.delete(i); }
+      w.set(i, O.DEBRIS);
+    }
+    this.onSound('smash', x + 0.5, y + 0.5);
+    this.msg('Die Zombies haben die Möbel weggedrückt!', 'bad');
+  }
+
+  /** after you die: the body falls, and the dead come to feed */
+  private updateDeath(dt: number) {
+    this.deathT += dt;
+    const p = this.player;
+    for (const z of this.zombies) {
+      if (z.dead) { z.deadT += dt; continue; }
+      const d = Math.hypot(z.x - p.x, z.y - p.y);
+      if (d > 10) continue;
+      z.anim += dt;
+      if (this.deathKind === 'zusammenbruch' && !z.eat && d > 3) continue;
+      if (d > 0.75) {
+        const a = Math.atan2(p.y - z.y, p.x - z.x);
+        z.angle = a;
+        this.move(z, Math.cos(a) * z.speed * 0.8 * dt, Math.sin(a) * z.speed * 0.8 * dt, 0.28);
+      } else {
+        if (!z.eat && this.deathT > 0.4) z.eat = true;
+        z.angle = Math.atan2(p.y - z.y, p.x - z.x);
+        if (z.eat && Math.random() < dt * 1.8 && settings.gore !== 'aus') {
+          this.bloodSpray(p.x, p.y, 8, this.rng.range(0, Math.PI * 2), 4, 0.6);
+          if (Math.random() < 0.5) this.onSound('gore', p.x, p.y);
+          if (Math.random() < 0.15) this.addDecal({ x: p.x + this.rng.range(-0.4, 0.4), y: p.y + this.rng.range(-0.4, 0.4), r: this.rng.range(0.15, 0.3), a: 0, kind: 'blood', seed: this.rng.int(0, 1e6) });
+        }
+      }
+    }
+    this.updateGore(dt);
   }
 
   openContainer(i: number): Item[] {
     const c = this.world.containers.get(i)!;
     if (!c.items) {
+      this.stats.searched++;
+      if (c.type === 'schlitten') this.sleighFound = true;
       const x = i % this.world.W, y = Math.floor(i / this.world.W);
       let s = Math.floor(hash2(x, y, this.world.seed) * 1e9);
       const rnd = () => {
         s = (s * 1664525 + 1013904223) >>> 0;
         return s / 4294967296;
       };
-      c.items = rollLoot(c.type, rnd, this.diff.loot);
+      c.items = rollLoot(c.type, rnd, this.diff.loot + (this.luck && rnd() < 0.35 ? 1 : 0));
     }
     return c.items;
   }
@@ -1080,7 +2456,7 @@ export class Game {
       if (blocked) { this.msg('Etwas steht im Weg.', 'warn'); return; }
     }
     this.busy = {
-      t: 0, total: 2.2, label: 'Verbarrikadiere …',
+      t: 0, total: 2.2 * (1 - this.skill('zimmern') * 0.07), label: 'Verbarrikadiere …',
       done: () => {
         if (!this.hasItem('hammer') || !this.hasItem('bretter') || !this.hasItem('naegel', 2)) return;
         if (w.obj[t.i] === O.DOOR_OPEN && !w.doorBroken(t.i)) w.set(t.i, O.DOOR);
@@ -1088,6 +2464,8 @@ export class Game {
         this.consume('bretter', 1);
         this.consume('naegel', 2);
         w.planks.set(t.i, (w.planks.get(t.i) ?? 0) + 1);
+        this.stats.barricades++;
+        this.xp('zimmern', 12);
         this.onSound('hammer', t.x + 0.5, t.y + 0.5);
         w.modified.add(t.i);
         w.onChange(t.i);
@@ -1098,6 +2476,24 @@ export class Game {
     };
     this.noise(t.x + 0.5, t.y + 0.5, 12);
     for (let k = 0; k < 4; k++) setTimeout(() => this.onSound('hammer', t.x + 0.5, t.y + 0.5), k * 500);
+  }
+
+  private stepSound(x: number, y: number) {
+    const w = this.world;
+    const ix = Math.floor(x), iy = Math.floor(y);
+    if (!w.inside(ix, iy)) return 'step';
+    if (w.bid[w.idx(ix, iy)] >= 0) return 'step_holz';
+    const t = w.t(ix, iy);
+    if (t === T.SHALLOW || t === T.SWAMP) return 'step_wasser';
+    if (t === T.GRASS || t === T.FOREST || t === T.FIELD || t === T.SAND) return 'step_gras';
+    return 'step';
+  }
+
+  private wound(bite: boolean) {
+    const p = this.player;
+    const ws = (p.wounds ??= []);
+    ws.push({ part: bite ? this.rng.pick([1, 2, 0, 5]) : this.rng.int(0, 4), bandaged: false, bite });
+    if (ws.length > 8) ws.shift();
   }
 
   sleep() {
@@ -1114,6 +2510,9 @@ export class Game {
     if (p.bleeding) this.hurt(hours * 4, 'Blutung im Schlaf');
     if (p.infected && (this.time - p.infectedAt) / 60 > 8) this.hurt(hours * 4.5, 'Infektion');
     this.msg(`Du hast ${hours.toFixed(1).replace('.', ',')} Stunden geschlafen.`, 'good');
+    this.onSound('sleep', p.x, p.y);
+    this.stats.slept++;
+    if (p.wounds) p.wounds = p.wounds.filter((wd) => wd.bite || Math.random() > hours / 8);
     this.save();
   }
 
@@ -1127,21 +2526,103 @@ export class Game {
         if (d.thirst) p.thirst = Math.max(0, Math.min(100, p.thirst - d.thirst));
         this.msg(`${d.name} ${d.kind === 'food' ? 'gegessen' : 'getrunken'}.`, 'good');
         this.onSound(d.kind === 'food' ? 'eat' : 'drink', p.x, p.y);
+        if (d.kind === 'food') this.stats.ate++; else this.stats.drank++;
+        if (it.id === 'fleisch_roh' && this.rng.chance(0.6)) { this.hurt(8, 'Lebensmittelvergiftung'); p.thirst = Math.min(100, p.thirst + 15); this.msg('Dir wird übel … das war keine gute Idee.', 'bad'); }
         this.consumeOne(it);
         break;
       case 'med':
+        if (it.id === 'antibiotika') {
+          if (!p.infected) { this.msg('Du hast keine Infektion.'); return; }
+          p.infectedAt += 12 * 60;
+          this.msg('Das Fieber lässt etwas nach … die Infektion schreitet langsamer voran.', 'good');
+          this.onSound('pills', p.x, p.y);
+          this.consumeOne(it);
+          break;
+        }
+        if (it.id === 'naehzeug' && p.wounds?.length) {
+          const k = p.wounds.findIndex((wd) => !wd.bite);
+          if (k >= 0) p.wounds.splice(k, 1);
+        }
         if (d.stopsBleeding && p.bleeding) { p.bleeding = false; this.msg('Die Blutung ist gestoppt.', 'good'); }
         else if (d.stopsBleeding && !d.heal) { this.msg('Du blutest gerade nicht.'); return; }
-        if (d.heal) p.hp = Math.min(100, p.hp + d.heal);
+        if (d.stopsBleeding) { for (const wd of p.wounds ?? []) wd.bandaged = true; this.stats.bandaged++; }
+        this.xp('medizin', d.stopsBleeding ? 8 : 4);
+        this.onSound(d.stopsBleeding ? 'bandage' : 'pills', p.x, p.y);
+        if (d.heal) p.hp = Math.min(100, p.hp + d.heal * (1 + this.skill('medizin') * 0.1));
         this.consumeOne(it);
         break;
       case 'melee':
       case 'gun':
         p.weapon = p.weapon === it ? null : it;
+        this.onSound('equip', p.x, p.y);
         this.msg(p.weapon ? `${d.name} ausgerüstet.` : 'Waffe weggesteckt.');
+        break;
+      case 'bag':
+        this.wearBag(it);
+        return;
+      case 'throw':
+        this.throwItem(it);
         break;
       case 'ammo':
         if (!this.startReload()) this.msg('Rüste zuerst eine passende Waffe aus.');
+        break;
+      case 'tool':
+        if (it.id === 'funkgeraet') { this.onRadio(); return; }
+        if (it.id === 'klebeband') {
+          const wp = p.weapon;
+          if (!wp || ITEMS[wp.id].kind !== 'melee' || wp.dur === undefined) { this.msg('Rüste zuerst eine Nahkampfwaffe aus.', 'warn'); return; }
+          const max = ITEMS[wp.id].durability ?? 1;
+          if (wp.dur >= max) { this.msg('Die Waffe ist noch in Ordnung.'); return; }
+          wp.dur = Math.min(max, wp.dur + max * 0.5);
+          this.consumeOne(it);
+          this.onSound('bandage', p.x, p.y);
+          this.xp('zimmern', 3);
+          this.msg(`${ITEMS[wp.id].name} geflickt: ${Math.round((wp.dur / max) * 100)} %`, 'good');
+          break;
+        }
+        if (it.id === 'saatgut') {
+          const w = this.world;
+          const tx = Math.floor(p.x + Math.cos(p.angle) * 0.9), ty = Math.floor(p.y + Math.sin(p.angle) * 0.9);
+          const tt = w.t(tx, ty);
+          if ((tt !== T.FIELD && tt !== T.GRASS && tt !== T.DIRT) || w.o(tx, ty) !== O.NONE || w.bid[w.idx(tx, ty)] >= 0 || this.crops.some((c) => c.x === tx && c.y === ty)) {
+            this.msg('Hier kannst du nichts pflanzen – such ein Feld oder eine Wiese.', 'warn'); return;
+          }
+          this.crops.push({ x: tx, y: ty, at: this.time });
+          this.consumeOne(it);
+          this.onSound('step_gras', p.x, p.y);
+          this.msg('Kartoffeln gepflanzt. In zwei Tagen kannst du ernten.', 'good');
+          break;
+        }
+        if (it.id === 'lagerfeuer') {
+          const fx = p.x + Math.cos(p.angle) * 0.9, fy = p.y + Math.sin(p.angle) * 0.9;
+          if (this.collides(fx, fy, 0.3)) { this.msg('Hier ist kein Platz für ein Feuer.', 'warn'); return; }
+          this.campfires.push({ x: fx, y: fy, t: 0, dur: 240 });
+          this.consumeOne(it);
+          this.onSound('fire', fx, fy);
+          this.noise(fx, fy, 6);
+          this.msg('Das Feuer brennt. Hier kannst du Fleisch braten.', 'good');
+          break;
+        }
+        if (it.id === 'notiz') { this.onNote(it.note ?? 0); this.notesRead.add(noteIndex(it.note ?? 0)); this.stats.notes = this.notesRead.size; return; }
+        if (it.id === 'benzin') {
+          const v = this.driving ?? this.nearVehicle(2.2);
+          if (!v) { this.msg('Stell dich neben ein Auto, das du schon gefahren hast, oder steig ein.', 'warn'); return; }
+          v.fuel = Math.min(1, v.fuel + 0.5);
+          this.consumeOne(it);
+          this.onSound('drink', p.x, p.y);
+          this.msg(`Getankt: ${Math.round(v.fuel * 100)} %`, 'good');
+          break;
+        }
+        if (it.id === 'geschenk') {
+          const r = this.rng;
+          const got = r.pick(['lebkuchen', 'schokolade', 'gluehwein', 'erstehilfe', 'mun9', 'machete', 'verband', 'taschenlampe', 'naehzeug', 'axt']);
+          this.consumeOne(it);
+          addItem(p.inv, makeItem(got, got === 'mun9' ? r.int(6, 14) : 1));
+          this.msg(`Ausgepackt: ${ITEMS[got].name}! Frohe Weihnachten.`, 'good');
+          this.onSound('pickup', p.x, p.y);
+          break;
+        }
+        this.msg(d.desc ?? d.name);
         break;
       default: {
         const t = this.findTarget();
@@ -1168,12 +2649,16 @@ export class Game {
     if (k < 0) return;
     list.splice(k, 1);
     addItem(this.player.inv, it);
+    this.stats.looted++;
     this.onSound('pickup', this.player.x, this.player.y);
     // auto equip the first weapon found
     const d = ITEMS[it.id];
     if (!this.player.weapon && (d.kind === 'melee' || d.kind === 'gun')) {
       this.player.weapon = this.player.inv.find((x) => x.id === it.id) ?? null;
       this.msg(`${d.name} ausgerüstet.`, 'good');
+    }
+    if (d.kind === 'bag' && (d.capacity ?? 0) > (this.player.bag ? ITEMS[this.player.bag.id].capacity ?? 0 : 0)) {
+      this.wearBag(this.player.inv.find((x) => x.id === it.id && x !== this.player.bag) ?? null);
     }
     if (this.weight() > this.capacity()) this.msg('Du trägst zu viel – du wirst langsamer.', 'warn');
     this.cleanPile(i);
@@ -1191,13 +2676,13 @@ export class Game {
     const p = this.player;
     const m: { icon: string; text: string; level: number }[] = [];
     const lvl = (v: number) => (v > 90 ? 3 : v > 75 ? 2 : 1);
-    if (p.hunger > 55) m.push({ icon: '🍽️', text: p.hunger > 90 ? 'Verhungernd' : p.hunger > 75 ? 'Sehr hungrig' : 'Hungrig', level: lvl(p.hunger) });
-    if (p.thirst > 55) m.push({ icon: '💧', text: p.thirst > 90 ? 'Verdurstend' : p.thirst > 75 ? 'Sehr durstig' : 'Durstig', level: lvl(p.thirst) });
-    if (p.fatigue > 60) m.push({ icon: '😴', text: p.fatigue > 85 ? 'Erschöpft' : 'Müde', level: lvl(p.fatigue) });
-    if (p.bleeding) m.push({ icon: '🩸', text: 'Blutung – Verband benutzen!', level: 3 });
-    if (p.infected && (this.time - p.infectedAt) / 60 > 4) m.push({ icon: '🤒', text: 'Fieber', level: 3 });
-    if (this.weight() > this.capacity()) m.push({ icon: '🏋️', text: 'Überladen', level: 2 });
-    if (p.hp < 30) m.push({ icon: '❤️', text: 'Schwer verletzt', level: 3 });
+    if (p.hunger > 55) m.push({ icon: 'hunger', text: p.hunger > 90 ? 'Verhungernd' : p.hunger > 75 ? 'Sehr hungrig' : 'Hungrig', level: lvl(p.hunger) });
+    if (p.thirst > 55) m.push({ icon: 'durst', text: p.thirst > 90 ? 'Verdurstend' : p.thirst > 75 ? 'Sehr durstig' : 'Durstig', level: lvl(p.thirst) });
+    if (p.fatigue > 60) m.push({ icon: 'schlaf', text: p.fatigue > 85 ? 'Erschöpft' : 'Müde', level: lvl(p.fatigue) });
+    if (p.bleeding) m.push({ icon: 'blut', text: 'Blutung – Verband benutzen!', level: 3 });
+    if (p.infected && (this.time - p.infectedAt) / 60 > 4) m.push({ icon: 'fieber', text: 'Fieber', level: 3 });
+    if (this.weight() > this.capacity()) m.push({ icon: 'gewicht', text: 'Überladen', level: 2 });
+    if (p.hp < 30) m.push({ icon: 'verletzt', text: 'Schwer verletzt', level: 3 });
     return m;
   }
 
@@ -1217,11 +2702,27 @@ export class Game {
       opts: this.opts,
       weather: [this.weather, this.weatherUntil],
       time: this.time,
-      player: { ...p, inv: p.inv, weapon: p.weapon ? p.inv.indexOf(p.weapon) : -1 },
+      player: { ...p, inv: p.inv, weapon: p.weapon ? p.inv.indexOf(p.weapon) : -1, bag: p.bag ? p.inv.indexOf(p.bag) : -1 },
       zombies: this.zombies.filter((z) => !z.dead).map((z) => [Math.round(z.x * 10) / 10, Math.round(z.y * 10) / 10, Math.round(z.hp), Math.round(z.maxHp), z.look, Math.round(z.speed * 100) / 100]),
       tiles,
       containers,
       piles: [...this.piles],
+      unlocked: [...w.unlocked],
+      stats: this.stats,
+      achieved: [...this.achieved],
+      flags: { sleigh: this.sleighFound, notes: [...this.notesRead], luck: this.luck },
+      story: this.story.save(),
+      vehicles: this.vehicles,
+      animals: this.animals.filter((a) => !a.dead || a.meat > 0).map((a) => [a.kind === 'hirsch' ? 1 : 0, Math.round(a.x * 10) / 10, Math.round(a.y * 10) / 10, a.dead ? 1 : 0, a.meat]),
+      campfires: this.campfires,
+      dog: this.dog,
+      crops: this.crops,
+      trader: this.trader.save(),
+      pumps: [...this.pumpsUsed],
+      home: this.home,
+      boatSeen: this.boat.seen,
+      explored: packBits(this.explored),
+      driving: this.driving ? this.vehicles.indexOf(this.driving) : -1,
     };
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch { /* storage blocked or full */ }
   }
@@ -1240,12 +2741,21 @@ export class Game {
     if (data.weather) {
       [g.weather, g.weatherUntil] = data.weather;
       g.rain = g.weather === 'regen' ? 1 : 0;
+      g.snow = g.weather === 'schnee' ? 1 : 0;
       g.fog = g.weather === 'nebel' ? 1 : 0;
       g.clouds = g.weather === 'klar' ? 0 : 1;
     }
-    const { weapon, ...pp } = data.player;
+    const { weapon, bag, ...pp } = data.player;
     Object.assign(g.player, pp);
     g.player.weapon = weapon >= 0 ? g.player.inv[weapon] ?? null : null;
+    if (typeof bag === 'number') g.player.bag = bag >= 0 ? g.player.inv[bag] ?? null : null;
+    else {
+      // older saves: wear the biggest bag carried
+      let best: Item | null = null;
+      for (const it of g.player.inv) if ((ITEMS[it.id]?.capacity ?? 0) > (best ? ITEMS[best.id].capacity ?? 0 : 0)) best = it;
+      g.player.bag = best;
+    }
+    g.player.inv = g.player.inv.filter((it: Item) => ITEMS[it.id]);
     g.zombies = [];
     for (const [x, y, hp, maxHp, look, speed] of data.zombies) {
       g.spawnZombie(x, y);
@@ -1261,6 +2771,27 @@ export class Game {
     }
     for (const [i, type, items] of data.containers) w.containers.set(i, { type, items });
     for (const i of data.piles) g.piles.add(i);
+    for (const i of data.unlocked ?? []) w.unlocked.add(i);
+    if (data.stats) g.stats = { ...EMPTY_STATS, ...data.stats };
+    for (const a of data.achieved ?? []) g.achieved.add(a);
+    g.sleighFound = !!data.flags?.sleigh;
+    for (const n of data.flags?.notes ?? []) g.notesRead.add(n);
+    g.luck = data.flags?.luck ?? 0;
+    if (data.vehicles) g.vehicles = data.vehicles;
+    if (data.animals) g.animals = data.animals.map(([k, x, y, dead, meat]: number[]) => ({ kind: k ? 'hirsch' : 'hase', x, y, a: 0, hp: dead ? 0 : k ? 60 : 12, flee: 0, tx: x, ty: y, anim: 0, dead: !!dead, deadT: 9, meat }));
+    if (data.campfires) g.campfires = data.campfires;
+    if (data.dog !== undefined) g.dog = data.dog;
+    if (data.crops) g.crops = data.crops;
+    if (data.trader) g.trader.load(data.trader);
+    for (const i of data.pumps ?? []) g.pumpsUsed.add(i);
+    if (data.home) g.home = data.home;
+    g.boat.seen = !!data.boatSeen;
+    if (data.explored) unpackBits(data.explored, g.explored);
+    if (data.driving >= 0) g.driving = g.vehicles[data.driving] ?? null;
+    if (data.story) g.story.load(data.story);
+    else if (!g.hasItem('funkgeraet')) g.player.inv.push(makeItem('funkgeraet')); // older saves: hand out the radio
+    // crates dropped from the sky
+    for (const d of g.story.drops) { const i = w.idx(Math.floor(d.x), Math.floor(d.y)); if (!w.containers.has(i)) w.containers.set(i, { type: 'abwurf', items: [] }); }
     return g;
   }
 }
