@@ -11,7 +11,7 @@ import {
 } from './character';
 
 /** shown in the menus, so you can tell which build you are playing */
-export const VERSION = '2.7 · Fischerboot';
+export const VERSION = '2.8 · Das große Update';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -230,12 +230,44 @@ export class Menu {
     btn('Einstellungen', 'Bild, Nächte, Handy-Steuerung', () => this.page('Einstellungen', buildSettings()));
     const got = unlockedAchievements();
     btn('Erfolge', `${got.size} von ${ACHIEVEMENTS.length} freigeschaltet`, () => this.achievementsPage());
+    btn('Was ist neu?', `Alles aus Version ${VERSION.split(' ')[0]}`, () => this.newsPage());
     btn('Anleitung', 'Steuerung und Tipps zum Überleben', () => this.page('Anleitung', buildHelp()));
     box.append(story, list);
     const foot = el('p', 'help', 'Tipp fürs iPhone: in Safari öffnen, Teilen → „Zum Home-Bildschirm“ für Vollbild.');
     foot.append(document.createElement('br'), `Version ${VERSION}`);
     box.append(foot);
     this.page(null, box, false);
+  }
+
+  private newsPage() {
+    const box = el('div', 'help-page news');
+    box.innerHTML = `
+      <h3>Ein Ziel: die Rettung</h3>
+      <ul>
+        <li><b>Kurbelradio:</b> Der Notfunk meldet sich über die Tage – mit einem Evakuierungsschiff und einer letzten Chance per Hubschrauber. Ziel-Anzeige oben rechts, Taste N.</li>
+        <li><b>Zweiter Weg:</b> Repariere das Fischerboot am Strand mit Motorteilen und Benzin.</li>
+        <li><b>Ereignisse:</b> Versorgungsabwürfe mit rotem Rauch, Hubschrauber-Überflüge, Horden in Blutmond-Nächten, Gewitter und Schnee.</li>
+      </ul>
+      <h3>Überleben</h3>
+      <ul>
+        <li><b>Fähigkeiten</b> (Nahkampf, Schießen, Zimmern, Erste Hilfe, Fitness, Schleichen) und <b>Berufe</b> im Charakter-Editor.</li>
+        <li><b>Bauen</b> (Taste C): Verbände, Molotow, Speer, Nagelschläger, Bogen, Pfeile, Lagerfeuer und mehr.</li>
+        <li><b>Jagen und kochen:</b> Hirsche und Hasen, Fleisch am Lagerfeuer braten. <b>Ackerbau:</b> Kartoffeln pflanzen und ernten.</li>
+        <li><b>Ein Hund</b> als Begleiter – mit Futter zähmen.</li>
+        <li><b>Mirek</b>, ein Händler mit Nebenaufgabe, und ein <b>Militärposten</b> voller Waffen und toter Soldaten.</li>
+      </ul>
+      <h3>Kampf und Fahrzeuge</h3>
+      <ul>
+        <li><b>Autos fahren</b> (Taste B zum Einsteigen), Benzin an Zapfsäulen, Zombies überfahren.</li>
+        <li><b>Wurfwaffen:</b> Molotow-Cocktail, Handgranate, Wecker zum Ablenken. <b>Bogen</b> als leise Fernwaffe.</li>
+        <li>Neue Zombies: <b>Schreier</b> alarmiert alle, <b>Riese</b> bricht Türen ein. Arme können abgeschlagen werden.</li>
+      </ul>
+      <h3>Außerdem</h3>
+      <ul>
+        <li>Karte mit Erkundungs-Nebel, 18 Notizen, 29 Erfolge, Statistiken, Musik, Tageskarten, Krähen, Klebeband, Wasser mit Wellen.</li>
+        <li><b>Controller</b> am PC: linker Stick laufen, rechter Stick zielen, RT angreifen, A benutzen, B zweite Aktion, X laden, Y Rucksack, Start Pause.</li>
+      </ul>`;
+    this.page('Was ist neu?', box);
   }
 
   private achievementsPage() {

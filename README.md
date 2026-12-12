@@ -10,7 +10,7 @@ Du wachst auf der **Insel Nadeschda** auf (*Nadeschda* heißt „Hoffnung“). D
 - **Notfunk über das Kurbelradio:** Meldungen über die Tage, ein Evakuierungsschiff (Tag 3–6 je nach Schwierigkeit, 6–10 Uhr) und eine letzte Chance per Hubschrauber – erreichst du sie, gewinnst du
 - **Ereignisse:** Versorgungsabwürfe mit rotem Rauch, Hubschrauber-Überflüge, Horden in Blutmond-Nächten, Gewitter
 - **Mirek**, ein Überlebender, der tauscht und eine Nebenaufgabe hat; ein überrannter **Militärposten** voller Waffen; ein abgestürzter **Weihnachtsschlitten**; ein kaputtes **Fischerboot** als zweiter Weg zur Flucht
-- **16 Notizen** mit Geschichten der Inselbewohner, **25+ Erfolge**, Statistiken am Ende
+- **16 Notizen** mit Geschichten der Inselbewohner, **29 Erfolge**, Statistiken am Ende
 
 **Überleben**
 - **Zufällige Insel** mit Städten, Dörfern, Biomen (Taiga, Moor, Heide, Steppe …), Seen und Stränden; Karte mit Erkundungs-Nebel

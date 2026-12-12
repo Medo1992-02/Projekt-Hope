@@ -24,6 +24,9 @@ export class Input {
   private mouseY = 0;
   private mouseDown = false;
   private mouseUsed = false;
+  private padPrev: boolean[] = [];
+  /** a game controller is in use */
+  padActive = false;
 
   constructor(readonly canvas: HTMLCanvasElement, private aimAt: (sx: number, sy: number) => number) {
     window.addEventListener('keydown', (e) => {
@@ -122,6 +125,24 @@ export class Input {
       const l = Math.hypot(x, y);
       x /= l; y /= l;
     }
+    // a game controller: left stick walks, right stick aims, buttons as on a console
+    let padAim: number | null = null, padAttack = false, padRun = false;
+    const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+    const pad = [...pads].find((q) => q && q.connected);
+    if (pad) {
+      const dz = (v: number) => (Math.abs(v) < 0.2 ? 0 : v);
+      const lx = dz(pad.axes[0] ?? 0), ly = dz(pad.axes[1] ?? 0);
+      if (lx || ly) { x = lx; y = ly; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } }
+      const rx = pad.axes[2] ?? 0, ry = pad.axes[3] ?? 0;
+      if (Math.hypot(rx, ry) > 0.35) { const wx = rx + 2 * ry, wy = 2 * ry - rx; padAim = Math.atan2(wy, wx); }
+      const b = pad.buttons.map((q) => q.pressed);
+      const edge = (i: number, a: Action) => { if (b[i] && !this.padPrev[i]) this.edges.add(a); };
+      edge(0, 'action'); edge(1, 'barricade'); edge(2, 'reload'); edge(3, 'inventory'); edge(4, 'weapon');
+      edge(8, 'map'); edge(9, 'escape'); edge(12, 'radio'); edge(13, 'craft');
+      padAttack = !!b[7]; padRun = !!b[5] || !!b[6];
+      if (b.some(Boolean) || lx || ly || padAim !== null) { this.padActive = true; this.touchMode = false; }
+      this.padPrev = b;
+    }
     if (this.joy) {
       const dx = this.joy.x - this.joy.ox, dy = this.joy.y - this.joy.oy;
       const d = Math.hypot(dx, dy);
@@ -143,9 +164,15 @@ export class Input {
     this.moveX = x;
     this.moveY = y;
     const joyFull = this.joy ? m > 0.92 : false;
-    this.run = k.has('shift') || this.runToggle || (this.touchMode && joyFull && this.runToggle);
-    this.attack = this.mouseDown || k.has(' ') || this.attackHeld;
-    if (!this.touchMode && this.mouseUsed) {
+    this.run = k.has('shift') || this.runToggle || (this.touchMode && joyFull && this.runToggle) || padRun;
+    this.attack = this.mouseDown || k.has(' ') || this.attackHeld || padAttack;
+    if (padAim !== null) {
+      this.aimAngle = padAim;
+      this.autoAim = false;
+    } else if (this.padActive && pad) {
+      this.aimAngle = null;
+      this.autoAim = true;
+    } else if (!this.touchMode && this.mouseUsed) {
       this.aimAngle = this.aimAt(this.mouseX, this.mouseY);
       this.autoAim = false;
     } else {
