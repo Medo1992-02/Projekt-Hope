@@ -1785,6 +1785,7 @@ export class Renderer3D {
     };
     if (kind === 'fett') { o.build = [1.32, 0.98, 1.38]; o.shirt = ['#c8c4b8', '#8a3a32', '#5a4a3a'][look % 3]; }
     else if (kind === 'duerr') o.build = [0.8, 1.05, 0.8];
+    else if (kind === 'riese') { o.build = [1.55, 1.45, 1.6]; o.shirt = '#3a2a22'; o.pants = '#2a2a2e'; o.hair = 'bald'; }
     else if (kind === 'schreier') { o.build = [0.82, 1.04, 0.8]; o.shirt = '#d8d2c4'; o.pants = '#cfc8b8'; o.hair = '#b8b4ac'; o.hairStyle = 'lang'; }
     else if (kind === 'kriecher') o.crawl = true;
     else if (kind === 'polizist') { o.shirt = '#2c3c5c'; o.pants = '#1e2430'; o.hair = '#1a2236'; o.hairStyle = 'muetze'; }
@@ -1840,6 +1841,7 @@ export class Renderer3D {
         continue;
       }
       const down = z.down && z.down > 0 ? Math.min(1, z.down / 0.55) : 0;
+      if (z.armOff) lk.oneArm = true;
       this.person('z', z.x, z.y, z.angle, {
         ...lk, phase: z.anim * (lk.crawl ? 2 : 3.2), moving: z.state !== 'idle' && !down && !z.eat, zombie: true, headless: z.headless, wounds: this.zombieWounds(z.look, z.hits ?? 0),
         hit: z.hitT > 0 ? 0.6 : 0, lunge: z.lunge > 0 ? Math.sin((z.lunge / 0.3) * Math.PI) * 0.35 : 0,
@@ -1914,6 +1916,15 @@ export class Renderer3D {
     if (this.pools.instanceColor) this.pools.instanceColor.needsUpdate = true;
     // the player, and the weapon in hand
     const wid = p.weapon ? p.weapon.id : '';
+    // Mirek the trader
+    const tr = game.trader;
+    if (tr && Math.abs(tr.x - p.x) < 30 && Math.abs(tr.y - p.y) < 30) {
+      this.person('p', tr.x, tr.y, tr.a, {
+        shirt: '#5a4a3a', pants: '#3a3a40', skin: '#d8b090', hair: '#3a4a2a', hairStyle: 'muetze', beard: '#b8b4ac',
+        phase: 0, moving: false, zombie: false, weapon: true, swing: 0,
+      });
+      blobAt(tr.x, tr.y, 0.8);
+    }
     if (this.showPlayer && !game.driving) {
       const melee = !(wid && ITEMS[wid].kind === 'gun');
       const swing = 0;

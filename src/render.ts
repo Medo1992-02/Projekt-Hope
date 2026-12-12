@@ -349,6 +349,10 @@ export class Renderer {
         }
       });
     }
+    const tr = game.trader;
+    if (tr && Math.abs(tr.x - p.x) < 30 && Math.abs(tr.y - p.y) < 30) addAt(tr.x, tr.y, () => this.drawPerson(isoX(tr.x, tr.y), isoY(tr.x, tr.y), tr.a, {
+      body: '#5a4a3a', pants: '#3a3a40', skin: '#d8b090', hair: '#3a4a2a', anim: 0, moving: false, zombie: false, weapon: 'flinte',
+    }));
     const dg = game.dog;
     if (dg) addAt(dg.x, dg.y, () => {
       const sx = isoX(dg.x, dg.y), sy = isoY(dg.x, dg.y);
@@ -2290,6 +2294,7 @@ export class Renderer {
 
   private drawZombie(zb: Zombie) {
     const lk = this.zombieLook(zb.look);
+    if (zb.armOff) lk.oneArm = true;
     const cx = isoX(zb.x, zb.y), cy = isoY(zb.x, zb.y);
     this.drawPerson(cx, cy, zb.angle, {
       ...lk, anim: zb.anim * 0.55, moving: zb.state !== 'idle', zombie: true, hit: zb.hitT, lunge: zb.lunge, headless: zb.headless,

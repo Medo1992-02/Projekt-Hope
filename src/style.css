@@ -664,3 +664,29 @@ body.touch-ui #toasts { width: auto; max-width: calc(100vw - 2 * 200px - var(--s
 .note-paper h3 { margin: 0 0 8px; font: italic 700 20px Georgia, serif; color: #3a2a1a; }
 .note-paper p { margin: 0 0 10px; font: italic 16px/26px 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive; }
 .note-paper em { display: block; text-align: right; font: italic 15px Georgia, serif; color: #5a4a3a; }
+
+/* ---------- trading ---------- */
+.trade { display: flex; flex-direction: column; gap: 7px; }
+.trade-intro { margin: 0 0 4px; font-style: italic; opacity: 0.85; }
+.trade-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); }
+.trade-row.quest { background: rgba(74, 208, 122, 0.1); border-color: rgba(74, 208, 122, 0.45); }
+.trade-row.quest .txt { flex: 1; display: flex; flex-direction: column; }
+.trade-row.quest .txt small { opacity: 0.7; font-size: 11px; }
+.trade-row.gone { opacity: 0.4; }
+.trade-row .tr-side { display: flex; gap: 4px; flex-wrap: wrap; }
+.trade-row .tr-side span { display: inline-flex; align-items: center; gap: 2px; padding: 2px 6px; border-radius: 8px; font: 700 11px system-ui; background: rgba(255, 255, 255, 0.07); }
+.trade-row .tr-side .ico { width: 22px; height: 22px; }
+.trade-row .give.have { background: rgba(111, 207, 111, 0.16); color: #bdf0bd; }
+.trade-row .give.miss { background: rgba(230, 80, 70, 0.18); color: #ffb0a8; }
+.trade-row .arrow { opacity: 0.6; font-size: 18px; }
+.trade-row .left { margin-left: auto; font-size: 11px; opacity: 0.6; white-space: nowrap; }
+.trade-row .btn:disabled { opacity: 0.45; }
+
+.day-card {
+  position: fixed; left: 0; right: 0; top: 34%; z-index: 30; text-align: center; pointer-events: none;
+  animation: day-in 1.2s ease; transition: opacity 1.2s;
+}
+.day-card b { display: block; font: 400 clamp(54px, 13vh, 120px) / 1 'Bebas Neue', Impact, sans-serif; letter-spacing: 10px; color: #f0e6d0; text-shadow: 0 4px 30px rgba(0, 0, 0, 0.9), 0 0 2px #000; }
+.day-card small { display: block; margin-top: 6px; font: italic 16px Georgia, serif; color: rgba(240, 230, 208, 0.8); text-shadow: 0 2px 10px #000; letter-spacing: 2px; }
+.day-card.out { opacity: 0; }
+@keyframes day-in { from { opacity: 0; letter-spacing: 30px; } to { opacity: 1; } }

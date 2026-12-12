@@ -68,6 +68,7 @@ export class Story {
     const D = this.rescueDay, town = this.rescue.town, place = this.heli.place;
     this.broadcasts = [
       { day: 1, hour: 8.6, title: 'Notfunk Nadeschda', text: 'Hier spricht der Katastrophenschutz. Bleiben Sie in Ihren Häusern. Verriegeln Sie Türen und Fenster. Erkrankte sind nicht mehr ansprechbar – nähern Sie sich ihnen auf keinen Fall.' },
+      { day: 1, hour: 14, title: 'Eine fremde Stimme', tag: 'trader', text: `…hört mich jemand? Hier ist Mirek aus ${this.g.trader.place}. Ich habe mich verschanzt und habe Vorräte zum Tauschen. Kommt tagsüber vorbei, ich stehe vor meinem Haus am Dorfplatz. Und bitte … meine Enkelin hat Fieber. Wer Antibiotika hat, wird belohnt.` },
       { day: 1, hour: 19, title: 'Lage auf der Insel', text: 'Die Fähre nach Kaltenmost verkehrt nicht mehr. Die Brücke zum Festland ist gesperrt. Militärische Hilfe ist angefordert. Hören Sie weiter auf dieser Frequenz.' },
       { day: 2, hour: 9, title: 'EVAKUIERUNG', tag: 'rescue', text: `Ein Schiff der Marine kommt am Tag ${D} zwischen 6 und 10 Uhr morgens zum Strand bei ${town}. Ein Schlauchboot holt Überlebende ab. Der Treffpunkt ist auf Ihrer Karte markiert.` },
       { day: 2, hour: 21, title: 'Hinweis', text: 'Die Toten reagieren auf Lärm. Schüsse, zerbrechendes Glas und Hämmern locken sie an. Im Dunkeln sehen sie schlecht – aber sie hören Sie.' },
@@ -111,6 +112,7 @@ export class Story {
     if (known('rescue') && !known('heli')) out.push({ x: this.rescue.x, y: this.rescue.y, label: 'Rettung', color: '#3a9aff' });
     if (known('heli') && !known('last')) out.push({ x: this.heli.x, y: this.heli.y, label: 'Hubschrauber', color: '#3a9aff' });
     for (const d of this.drops) out.push({ x: d.x, y: d.y, label: 'Abwurf', color: '#ff5a3a' });
+    if (known('trader')) out.push({ x: this.g.trader.x, y: this.g.trader.y, label: 'Mirek (Händler)', color: '#4ad07a' });
     return out;
   }
 

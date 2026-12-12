@@ -90,6 +90,9 @@ export class UI {
     game.onAchievement = (name) => this.achievement(name);
     game.onRadio = () => this.openRadio();
     game.onNote = (n) => this.openNote(n);
+    game.onTrade = () => this.openTrade();
+    game.onNewDay = (d) => this.dayCard(d);
+    setTimeout(() => this.dayCard(game.day), 400);
     game.onInvChange = () => this.refreshPanels();
     this.bindButtons();
     $('#hud').hidden = false;
@@ -138,6 +141,17 @@ export class UI {
     $('#panel-close').onclick = () => this.closePanel();
   }
 
+  /** a title for each new day, like a chapter */
+  dayCard(day: number) {
+    const lines = ['Die Insel schweigt.', 'Das Radio rauscht.', 'Die Toten werden mehr.', 'Hoffnung ist ein Wort.', 'Noch atmest du.', 'Der Nebel kommt vom Meer.', 'Niemand kommt zurück.'];
+    const c = el('div', 'day-card');
+    c.innerHTML = `<b>Tag ${day}</b><small></small>`;
+    c.querySelector('small')!.textContent = lines[(day - 1) % lines.length];
+    document.body.append(c);
+    setTimeout(() => c.classList.add('out'), 2600);
+    setTimeout(() => c.remove(), 3800);
+  }
+
   /** a big golden banner for an achievement */
   achievement(name: string) {
     const b = el('div', 'ach-banner');
@@ -160,6 +174,36 @@ export class UI {
     body.querySelector('em')!.textContent = note.sign;
     $('#panel').className = 'panel';
     this.showPanel('Notiz', body);
+  }
+
+  /** trading with Mirek */
+  openTrade() {
+    const g = this.game, tr = g.trader;
+    this.panel = 'pause';
+    this.input.releaseAll();
+    const body = el('div', 'trade');
+    body.append(el('p', 'trade-intro', tr.questDone ? 'Mirek: „Meiner Enkelin geht es besser. Was brauchst du?“' : 'Mirek: „Komm nicht zu nah. Was hast du anzubieten?“'));
+    if (!tr.questDone) {
+      const q = el('div', 'trade-row quest');
+      q.innerHTML = `<span class="tr-side">${icon('antibiotika')}</span><span class="txt"><b>Antibiotika für seine Enkelin</b><small>Belohnung: Schrotflinte + 10 Schrotpatronen</small></span>`;
+      const b = el('button', 'btn small' + (g.hasItem('antibiotika') ? ' primary' : ''), g.hasItem('antibiotika') ? 'Geben' : 'Fehlt') as HTMLButtonElement;
+      b.disabled = !g.hasItem('antibiotika');
+      b.onclick = () => { tr.giveMedicine(); this.openTrade(); };
+      q.append(b);
+      body.append(q);
+    }
+    for (const o of tr.offers) {
+      const row = el('div', 'trade-row' + (o.left <= 0 ? ' gone' : ''));
+      const side = (list: [string, number][], cls: string) => list.map(([id, n]) => `<span class="${cls} ${cls === 'give' ? (g.hasItem(id, n) ? 'have' : 'miss') : ''}" title="${ITEMS[id].name}">${icon(id)}${n > 1 ? `×${n}` : ''}</span>`).join('');
+      row.innerHTML = `<span class="tr-side">${side(o.give, 'give')}</span><span class="arrow">→</span><span class="tr-side">${side(o.get, 'get')}</span><span class="left">${o.left > 0 ? `noch ${o.left}×` : 'vergriffen'}</span>`;
+      const b = el('button', 'btn small' + (tr.canTrade(o) ? ' primary' : ''), 'Tauschen') as HTMLButtonElement;
+      b.disabled = !tr.canTrade(o);
+      b.onclick = () => { tr.trade(o); this.openTrade(); };
+      row.append(b);
+      body.append(row);
+    }
+    $('#panel').className = 'panel wide';
+    this.showPanel('Mirek – Tauschhandel', body);
   }
 
   private radioOpen = false;
@@ -377,6 +421,12 @@ export class UI {
     }
     $('#b-action').classList.toggle('ready', !!t || !!g.driving);
     $('#b-reload').hidden = !(g.driving || (p.weapon && ITEMS[p.weapon.id].kind === 'gun'));
+    {
+      const rb = $('#b-reload'), mode = g.driving ? 'horn' : 'reload';
+      if (rb.dataset.mode !== mode) { rb.dataset.mode = mode; rb.innerHTML = mode === 'horn' ? `<i>${icon('auto')}</i><small>Hupe</small>` : `<i>${icon('laden')}</i><small>Laden</small>`; }
+      const ab = $('#b-action small');
+      if (ab) ab.textContent = g.driving ? 'Aussteigen' : 'Benutzen';
+    }
     $('#b-barricade').hidden = !t?.barricade;
     if (t?.alt) {
       const bb = $('#b-barricade');

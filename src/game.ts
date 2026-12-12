@@ -1,3 +1,4 @@
+import { Trader } from './trader';
 import { Story } from './story';
 import { Recipe } from './crafting';
 import { SkillId, SKILLS, Stats, EMPTY_STATS, levelOf, ACHIEVEMENTS, saveAchievement, SKILL_IDS } from './progress';
@@ -39,13 +40,15 @@ export interface Zombie {
   burn?: number; // on fire, seconds left
   burnT?: number;
   burnt?: boolean; // charred
+  armOff?: boolean; // an arm hacked off
 }
 
 /** what sort of dead it is, fixed by its look so saves keep it */
-export type ZombieKind = 'normal' | 'schreier' | 'duerr' | 'fett' | 'kriecher' | 'polizist' | 'arbeiter' | 'arzt' | 'soldat';
+export type ZombieKind = 'normal' | 'riese' | 'schreier' | 'duerr' | 'fett' | 'kriecher' | 'polizist' | 'arbeiter' | 'arzt' | 'soldat';
 export function zombieKind(look: number): ZombieKind {
   const k = look % 100;
-  if (k < 42) return 'normal';
+  if (k < 40) return 'normal';
+  if (k < 42) return 'riese';
   if (k < 46) return 'schreier';
   if (k < 60) return 'duerr';
   if (k < 70) return 'fett';
@@ -56,7 +59,7 @@ export function zombieKind(look: number): ZombieKind {
   return 'soldat';
 }
 const KIND_STATS: Record<ZombieKind, { hp: number; speed: number; dmg: number }> = {
-  normal: { hp: 1, speed: 1, dmg: 1 }, schreier: { hp: 0.6, speed: 1.15, dmg: 0.8 }, duerr: { hp: 0.7, speed: 1.35, dmg: 0.9 }, fett: { hp: 1.8, speed: 0.72, dmg: 1.35 },
+  normal: { hp: 1, speed: 1, dmg: 1 }, riese: { hp: 4.5, speed: 0.75, dmg: 2.2 }, schreier: { hp: 0.6, speed: 1.15, dmg: 0.8 }, duerr: { hp: 0.7, speed: 1.35, dmg: 0.9 }, fett: { hp: 1.8, speed: 0.72, dmg: 1.35 },
   kriecher: { hp: 0.55, speed: 0.42, dmg: 0.8 }, polizist: { hp: 1.2, speed: 1, dmg: 1 }, arbeiter: { hp: 1.15, speed: 0.95, dmg: 1.1 },
   arzt: { hp: 0.9, speed: 1.05, dmg: 1 }, soldat: { hp: 1.5, speed: 1.05, dmg: 1.2 },
 };
@@ -139,7 +142,7 @@ export interface Player {
 
 export interface Target {
   i: number; x: number; y: number;
-  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop';
+  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop' | 'trader';
   label: string;
   barricade?: string; // label of the second action (barricade, break open, push)
   alt?: 'barricade' | 'force' | 'push' | 'drive';
@@ -223,6 +226,10 @@ export class Game {
   won = false;
   winText = '';
   story!: Story;
+  trader!: Trader;
+  onTrade: () => void = () => {};
+  onNewDay: (day: number) => void = () => {};
+  private lastDay = 0;
   private achT = 0;
   private sneakT = 0;
   over = false;
@@ -277,6 +284,7 @@ export class Game {
     this.spawnHorde();
     this.spawnAnimals();
     this.spawnDog();
+    this.trader = new Trader(this);
     this.story = new Story(this);
     for (const b of this.world.startBlood) this.decals.push({ x: b.x, y: b.y, r: b.r, a: b.x * 7, kind: 'blood', seed: (b.x * 1000 + b.y) | 0 });
   }
@@ -979,6 +987,9 @@ export class Game {
 
   move(e: { x: number; y: number }, dx: number, dy: number, r: number) {
     const pl = e === this.player;
+    // Mirek does not move aside
+    if (this.trader && e !== this.player && Math.hypot(e.x + dx - this.trader.x, e.y + dy - this.trader.y) < 0.5) return;
+    if (this.trader && e === this.player && Math.hypot(e.x + dx - this.trader.x, e.y + dy - this.trader.y) < 0.55) return;
     // parked cars are in the way
     for (const v of this.vehicles) {
       if (v === this.driving) continue;
@@ -1158,8 +1169,10 @@ export class Game {
     this.shake = Math.max(0, this.shake - dt * 3);
     this.updateThrown(dt);
     this.story.update(dt);
+    if (this.day !== this.lastDay) { if (this.lastDay) this.onNewDay(this.day); this.lastDay = this.day; }
     this.updateAnimals(dt);
     this.updateDog(dt);
+    this.trader.update(dt);
     this.exploreT -= dt;
     if (this.exploreT <= 0) { this.exploreT = 0.4; this.explore(); }
     this.achT += dt;
@@ -1178,6 +1191,7 @@ export class Game {
       this.deathCause = cause;
       this.deathT = 0;
       this.climb = null;
+      if (this.driving) { this.driving.speed = 0; this.driving = null; }
       this.busy = null;
       const byZombie = cause.startsWith('Zombie');
       this.deathKind = byZombie ? (this.rng.chance(0.6) ? 'gefressen' : 'umgerissen') : 'zusammenbruch';
@@ -1327,6 +1341,15 @@ export class Game {
       this.bloodSpray(z.x, z.y, 30, a, gore === 'extrem' ? (heavy ? 16 : 10) : 6, heavy ? 1.4 : 1);
       this.addDecal({ x: z.x + Math.cos(a) * 0.3, y: z.y + Math.sin(a) * 0.3, r: this.rng.range(0.15, 0.3), a, kind: 'blood', seed: this.rng.int(0, 1e6) });
       if (z.hp < z.maxHp * 0.5) z.bleed = true;
+      // a heavy blade can take an arm off
+      if (z.hp > 0 && !z.armOff && gore === 'extrem' && ['axt', 'machete', 'schaufel'].includes(weapon) && this.rng.chance(0.22)) {
+        z.armOff = true;
+        const ga = a + this.rng.range(-0.6, 0.6);
+        this.particles.push({ x: z.x, y: z.y, z: 30, vx: Math.cos(ga) * 2.2, vy: Math.sin(ga) * 2.2, vz: 70, life: 0, max: 4, kind: 'gib', size: 9, color: '#9a8a7a', rot: 0, vr: this.rng.range(-12, 12) });
+        this.bloodSpray(z.x, z.y, 32, ga, 14, 1.3);
+        this.onSound('headpop', z.x, z.y);
+        this.msg('Arm ab!', 'good');
+      }
     }
     if (z.hp <= 0) {
       z.dead = true;
@@ -1656,7 +1679,7 @@ export class Game {
                   z.atkCd = 1.4;
                   const wasDoor = w.obj[ni] === O.DOOR && !w.planks.get(ni);
                   const wasWindow = w.obj[ni] === O.WINDOW && !w.planks.get(ni);
-                  const broke = w.damage(ni, this.rng.range(4, 9));
+                  const broke = w.damage(ni, this.rng.range(4, 9) * (zombieKind(z.look) === 'riese' ? 3.5 : 1));
                   this.onSound(broke && wasWindow ? 'glass' : 'bang', nx + 0.5, ny + 0.5);
                   this.puff(w.planks.get(ni) || w.obj[ni] === O.DOOR ? 'splinter' : 'glass', nx + 0.5, ny + 0.5, broke ? 8 : 2);
                   if (broke && wasWindow) this.puff('glass', nx + 0.5, ny + 0.5, 10);
@@ -1838,6 +1861,11 @@ export class Game {
         const s = Math.hypot(cx - fx, cy - fy);
         if (s < bs) { bs = s; best = t; }
       }
+    // the trader
+    if (this.trader.near(1.8)) {
+      const tx = Math.floor(this.trader.x), ty = Math.floor(this.trader.y);
+      best = { i: w.idx(tx, ty), x: tx, y: ty, kind: 'trader', label: 'Mit Mirek handeln' };
+    }
     // potatoes
     if (!best) {
       const fx2 = Math.floor(p.x + Math.cos(p.angle) * 0.7), fy2 = Math.floor(p.y + Math.sin(p.angle) * 0.7);
@@ -1929,6 +1957,9 @@ export class Game {
         return null;
       case 'furniture':
         this.msg('Ein schwerer Tisch. Du kannst ihn schieben – zum Beispiel vor eine Tür.');
+        return null;
+      case 'trader':
+        this.onTrade();
         return null;
       case 'crop': {
         const k = this.crops.findIndex((c) => c.x === t.x && c.y === t.y);
@@ -2431,6 +2462,7 @@ export class Game {
       campfires: this.campfires,
       dog: this.dog,
       crops: this.crops,
+      trader: this.trader.save(),
       explored: packBits(this.explored),
       driving: this.driving ? this.vehicles.indexOf(this.driving) : -1,
     };
@@ -2490,6 +2522,7 @@ export class Game {
     if (data.campfires) g.campfires = data.campfires;
     if (data.dog !== undefined) g.dog = data.dog;
     if (data.crops) g.crops = data.crops;
+    if (data.trader) g.trader.load(data.trader);
     if (data.explored) unpackBits(data.explored, g.explored);
     if (data.driving >= 0) g.driving = g.vehicles[data.driving] ?? null;
     if (data.story) g.story.load(data.story);
