@@ -366,6 +366,20 @@ export class Renderer {
       ctx.beginPath(); ctx.ellipse(sx + f * 9, sy - 16 - bob, 5, 4, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#c0392b'; ctx.fillRect(sx + f * 4 - 1, sy - 15 - bob, 3, 3);
     });
+    for (const c of game.crows) {
+      if (Math.abs(c.x - p.x) > 30 || Math.abs(c.y - p.y) > 30) continue;
+      addAt(c.x, c.y, () => {
+        ctx.fillStyle = '#141418';
+        for (const bd of c.birds) {
+          let x = c.x + bd.ox, y = c.y + bd.oy, h = 0;
+          if (c.up > 0) { x += Math.cos(bd.ph) * c.up * 2.5; y += Math.sin(bd.ph) * c.up * 2.5; h = Math.min(200, c.up * 60); }
+          const sx = isoX(x, y), sy = isoY(x, y) - h;
+          const wing = c.up > 0 ? Math.sin(performance.now() / 50 + bd.ph) * 4 : 0;
+          ctx.fillRect(sx - 3, sy - 3, 6, 3);
+          if (c.up > 0) { ctx.fillRect(sx - 7, sy - 3 - wing, 4, 2); ctx.fillRect(sx + 3, sy - 3 - wing, 4, 2); }
+        }
+      });
+    }
     for (const c of game.campfires) addAt(c.x, c.y, () => {
       const sx = isoX(c.x, c.y), sy = isoY(c.x, c.y), fl = Math.sin(performance.now() / 80) * 0.5 + 0.5;
       ctx.fillStyle = '#4a2e18'; ctx.fillRect(sx - 9, sy - 3, 18, 4);
@@ -801,6 +815,9 @@ export class Renderer {
       ctx.fillStyle = `rgba(200,208,215,${0.28 * game.fog})`;
       ctx.fillRect(0, 0, W, H);
     }
+    if (game.lightning > 0.01) { ctx.fillStyle = `rgba(220,230,255,${game.lightning * 0.5})`; ctx.fillRect(0, 0, W, H); }
+    const pl = game.player;
+    if (pl.infected && (game.time - pl.infectedAt) / 60 > 4) { ctx.fillStyle = `rgba(70,100,20,${0.12 + Math.sin(t * 1.5) * 0.05})`; ctx.fillRect(0, 0, W, H); }
     // the blood moon
     if (game.story.bloodMoon) {
       ctx.fillStyle = `rgba(120,10,10,${0.22 * game.darkness()})`;

@@ -415,7 +415,7 @@ export class UI {
         if (g.busy) hint.innerHTML = `${icon('hammer')} ${g.busy.label}`;
         else if (g.driving) hint.innerHTML = touch ? `${icon('hand')} Aussteigen <span class="sep">|</span> ${icon('laden')} Hupe` : `<kbd>E</kbd> Aussteigen <span class="sep">|</span> <kbd>R</kbd> Hupe <span class="sep">|</span> Lenken mit WASD`;
         else hint.innerHTML = touch
-          ? `${icon('hand')} ${t!.label}${t!.barricade ? ` <span class="sep">|</span> ${icon(t!.alt === 'force' ? 'brechstange' : t!.alt === 'push' || t!.alt === 'close' ? 'hand' : t!.alt === 'drive' ? 'auto' : 'hammer')} ${t!.barricade}` : ''}`
+          ? `${icon('hand')} ${t!.label}${t!.barricade ? ` <span class="sep">|</span> ${icon(t!.alt === 'force' ? 'brechstange' : t!.alt === 'push' || t!.alt === 'close' ? 'hand' : t!.alt === 'drive' ? 'auto' : t!.alt === 'home' ? 'haus' : 'hammer')} ${t!.barricade}` : ''}`
           : `<kbd>E</kbd> ${t!.label}${t!.barricade ? ` <span class="sep">|</span> <kbd>B</kbd> ${t!.barricade}` : ''}`;
       }
     }
@@ -432,7 +432,7 @@ export class UI {
       const bb = $('#b-barricade');
       if (bb.dataset.alt !== t.alt) {
         bb.dataset.alt = t.alt;
-        const [ic, lab] = t.alt === 'force' ? ['brechstange', 'Aufbrechen'] : t.alt === 'push' ? ['hand', 'Schieben'] : t.alt === 'drive' ? ['auto', 'Einsteigen'] : t.alt === 'close' ? ['hand', 'Schließen'] : ['hammer', 'Bretter'];
+        const [ic, lab] = t.alt === 'force' ? ['brechstange', 'Aufbrechen'] : t.alt === 'push' ? ['hand', 'Schieben'] : t.alt === 'drive' ? ['auto', 'Einsteigen'] : t.alt === 'close' ? ['hand', 'Schließen'] : t.alt === 'home' ? ['haus', 'Zuhause'] : ['hammer', 'Bretter'];
         bb.innerHTML = `<i>${icon(ic)}</i><small>${lab}</small>`;
       }
     }
@@ -855,7 +855,7 @@ export class UI {
       case 'melee': case 'gun': return p.weapon === it ? 'Wegstecken' : 'Ausrüsten';
       case 'ammo': return 'Nachladen';
       case 'bag': return p.bag === it ? 'Abnehmen' : 'Anlegen';
-      case 'tool': return it.id === 'geschenk' ? 'Auspacken' : it.id === 'funkgeraet' ? 'Zuhören' : it.id === 'notiz' ? 'Lesen' : it.id === 'benzin' ? 'Tanken' : it.id === 'saatgut' ? 'Pflanzen' : it.id === 'lagerfeuer' ? 'Anzünden' : '';
+      case 'tool': return it.id === 'geschenk' ? 'Auspacken' : it.id === 'funkgeraet' ? 'Zuhören' : it.id === 'notiz' ? 'Lesen' : it.id === 'benzin' ? 'Tanken' : it.id === 'saatgut' ? 'Pflanzen' : it.id === 'lagerfeuer' ? 'Anzünden' : it.id === 'klebeband' ? 'Flicken' : '';
       case 'throw': return 'Werfen';
       default: return '';
     }

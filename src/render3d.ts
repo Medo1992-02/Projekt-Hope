@@ -12,7 +12,7 @@ import { settings, onSettingsChange } from './settings';
 import { quality, onQualityChange, currentLevel } from './quality';
 import { anyGroundColor, groundColor, waterDepth, buildMinimap } from './colors';
 import {
-  Batch, col, noiseTexture, wallTexture, roofTexture, blobTexture, splatTexture, flameTexture, labelTexture,
+  Batch, col, noiseTexture, waterTexture, wallTexture, roofTexture, blobTexture, splatTexture, flameTexture, labelTexture,
   burntWallTexture, graffitiTexture, shirtTexture, jeansTexture, skinTexture, headTexture,
 } from './three-kit';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -106,12 +106,15 @@ export class Renderer3D {
   private doors!: THREE.InstancedMesh;
   private things!: THREE.InstancedMesh;
   private cropMesh!: THREE.InstancedMesh;
+  private crowMesh!: THREE.InstancedMesh;
   private ship!: THREE.Group;
   private dinghy!: THREE.Group;
   private heli!: THREE.Group;
   private rotor!: THREE.Mesh;
   private cars = new Map<object, THREE.Group>();
   private snowPts!: THREE.Points;
+  private waterTex!: THREE.Texture;
+  private waterTex2!: THREE.Texture;
   private animalGeo: Record<string, THREE.BufferGeometry> = {};
   private animalMeshes: THREE.Mesh[] = [];
   private dogMesh: THREE.Group | null = null;
@@ -151,7 +154,11 @@ export class Renderer3D {
     this.mat.propFade = lam({ vertexColors: true, map: this.tex.noise, transparent: true, opacity: 0.28, depthWrite: false });
     this.mat.roof = lam({ vertexColors: true, map: this.tex.roof, side: THREE.DoubleSide });
     this.mat.roofFade = lam({ vertexColors: true, map: this.tex.roof, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
-    this.mat.water = lam({ vertexColors: true, map: this.tex.noise, transparent: true, opacity: 0.82, depthWrite: false });
+    this.waterTex = waterTexture();
+    this.waterTex2 = this.waterTex.clone();
+    this.mat.water = currentLevel() === 'niedrig'
+      ? lam({ vertexColors: true, map: this.waterTex, transparent: true, opacity: 0.84, depthWrite: false })
+      : new THREE.MeshPhongMaterial({ vertexColors: true, map: this.waterTex, specularMap: this.waterTex2, shininess: 70, specular: new THREE.Color(0x8fa4b8), transparent: true, opacity: 0.85, depthWrite: false });
     this.mat.glass = lam({ color: 0xa9d3e6, transparent: true, opacity: 0.45, depthWrite: false });
     this.mat.shadow = new THREE.MeshBasicMaterial({ map: this.tex.blob, transparent: true, depthWrite: false });
     this.mat.decal = new THREE.MeshLambertMaterial({ alphaMap: this.tex.splat, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -293,7 +300,15 @@ export class Renderer3D {
     this.cropMesh.frustumCulled = false;
     this.cropMesh.count = 0;
     this.cropMesh.setColorAt(0, new THREE.Color(1, 1, 1));
-    this.scene.add(this.shadows, this.decals, this.pools, this.bits, this.smoke, this.doors, this.things, this.cropMesh);
+    const bird = new Batch();
+    bird.box(-0.09, 0, -0.04, 0.07, 0.08, 0.04, '#141418');
+    bird.box(0.05, 0.05, -0.03, 0.12, 0.11, 0.03, '#141418');
+    bird.box(0.12, 0.07, -0.01, 0.16, 0.09, 0.01, '#8a7020');
+    bird.box(-0.04, 0.07, -0.16, 0.04, 0.085, 0.16, '#1e1e24');
+    this.crowMesh = new THREE.InstancedMesh(bird.mesh(this.mat.prop)!.geometry, this.mat.prop, 260);
+    this.crowMesh.frustumCulled = false;
+    this.crowMesh.count = 0;
+    this.scene.add(this.shadows, this.decals, this.pools, this.bits, this.smoke, this.doors, this.things, this.cropMesh, this.crowMesh);
     this.buildRescueModels();
     for (const d of game.decals) this.addDecal(d);
     game.onDecal = (d) => this.addDecal(d);
@@ -462,6 +477,7 @@ export class Renderer3D {
     this.updateVehicles();
     this.updateAnimals();
     this.updateRain(dt);
+    this.updateWater();
     this.updateSnow(dt);
     this.updateAsh(dt);
     this.updateHighlight();
@@ -787,10 +803,15 @@ export class Renderer3D {
     const c = new THREE.Color();
     for (let y = cy * CH; y < Math.min(w.H, cy * CH + CH); y++)
       for (let x = cx * CH; x < Math.min(w.W, cx * CH + CH); x++) {
-        const t = w.t(x, y);
-        if (t !== T.DEEP && t !== T.SHALLOW) continue;
+        const isWater = (xx: number, yy: number) => { const t = w.t(xx, yy); return t === T.DEEP || t === T.SHALLOW; };
+        // water also reaches over the sloping edge of the shore, so the coastline follows the ground
+        let shore: [number, number] | null = null;
+        if (!isWater(x, y)) {
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) if (isWater(x + dx, y + dy)) { shore = [x + dx, y + dy]; break; }
+          if (!shore) continue;
+        }
         const base = pos.length / 3;
-        c.set(groundColor(w, this.depth, x, y) ?? '#1d5272');
+        c.set(groundColor(w, this.depth, shore ? shore[0] : x, shore ? shore[1] : y) ?? '#1d5272');
         for (const [vx, vy] of [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]]) {
           pos.push(vx, -0.06, vy);
           colr.push(c.r, c.g, c.b);
@@ -1436,6 +1457,7 @@ export class Renderer3D {
       this.sun.intensity = Math.max(this.sun.intensity, 0.45 * blood);
       this.hemi.color.lerp(new THREE.Color(0x882020), blood * 0.8);
     }
+    if (game.lightning > 0.01) { this.hemi.intensity += game.lightning * 2.5; sky.lerp(new THREE.Color(0xc8d0e8), game.lightning * 0.6); }
     this.scene.background = sky;
     const fog = this.scene.fog as THREE.Fog;
     fog.color.copy(sky);
@@ -1537,6 +1559,12 @@ export class Renderer3D {
     const a = this.rainPos;
     a[k * 6] = x; a[k * 6 + 1] = y; a[k * 6 + 2] = z;
     a[k * 6 + 3] = x + 0.08; a[k * 6 + 4] = y - 0.5; a[k * 6 + 5] = z + 0.08;
+  }
+
+  private updateWater() {
+    // two layers of ripples drifting in different directions
+    this.waterTex.offset.set(this.time * 0.018, this.time * 0.011);
+    this.waterTex2.offset.set(-this.time * 0.013, this.time * 0.02);
   }
 
   private updateRain(dt: number) {
@@ -1890,6 +1918,29 @@ export class Renderer3D {
       }
     this.pools.count = pools;
     this.pools.instanceMatrix.needsUpdate = true;
+    // crows pecking on the ground, or scattering into the sky
+    let bn = 0;
+    for (const c of game.crows) {
+      if (Math.abs(c.x - p.x) > 28 || Math.abs(c.y - p.y) > 28) continue;
+      for (const bd of c.birds) {
+        if (bn >= 260) break;
+        let x = c.x + bd.ox, y = c.y + bd.oy, h = 0, rot = bd.ph, flap = 1;
+        if (c.up > 0) {
+          const k = c.up;
+          x += Math.cos(bd.ph) * k * 2.5; y += Math.sin(bd.ph) * k * 2.5;
+          h = Math.min(12, k * 3 + Math.sin(k * 4 + bd.ph) * 0.3);
+          rot = bd.ph;
+          flap = 0.4 + Math.abs(Math.sin(this.time * 18 + bd.ph)) * 1.2;
+        } else {
+          h = Math.max(0, Math.sin(this.time * 3 + bd.ph * 5)) * 0.06;
+          rot = bd.ph + Math.sin(this.time * 0.7 + bd.ph) * 0.8;
+        }
+        this.m4.makeRotationY(-rot).multiply(this.mT.makeScale(2.2, 2.2, 2.2 * flap)).setPosition(x, h, y);
+        this.crowMesh.setMatrixAt(bn++, this.m4);
+      }
+    }
+    this.crowMesh.count = bn;
+    this.crowMesh.instanceMatrix.needsUpdate = true;
     // potato plants: little mounds that grow green, then flower when ripe
     let cn = 0;
     for (const c of game.crops) {
@@ -2108,6 +2159,19 @@ export class Renderer3D {
       g.addColorStop(0, 'rgba(120,0,0,0)');
       g.addColorStop(1, `rgba(140,0,0,${Math.min(0.7, a)})`);
       ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // fever: a sick green edge that pulses
+    if (this.showPlayer && p.infected && (game.time - p.infectedAt) / 60 > 4) {
+      const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.max(W, H) * 0.7);
+      g.addColorStop(0, 'rgba(60,90,20,0)');
+      g.addColorStop(1, `rgba(70,100,20,${0.22 + Math.sin(this.time * 1.5) * 0.08})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // lightning
+    if (game.lightning > 0.01) {
+      ctx.fillStyle = `rgba(220,230,255,${game.lightning * 0.55})`;
       ctx.fillRect(0, 0, W, H);
     }
     if (game.screenBlood.length && settings.gore !== 'aus') {

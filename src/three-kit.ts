@@ -544,3 +544,26 @@ export function headTexture(zombie: boolean) {
     }
   });
 }
+
+/** soft moving ripples for the sea and lakes */
+export function waterTexture() {
+  const r = rnd(33);
+  return canvasTex(128, 128, (g) => {
+    g.fillStyle = '#d8dde2';
+    g.fillRect(0, 0, 128, 128);
+    // wavy bright and dark bands that tile seamlessly
+    for (let k = 0; k < 26; k++) {
+      const y0 = r() * 128, amp = 2 + r() * 4, len = 20 + r() * 50, x0 = r() * 128, bright = r() < 0.5;
+      g.strokeStyle = bright ? `rgba(255,255,255,${0.35 + r() * 0.35})` : `rgba(90,110,130,${0.18 + r() * 0.2})`;
+      g.lineWidth = 1 + r() * 1.5;
+      for (const ox of [-128, 0, 128]) for (const oy of [-128, 0, 128]) {
+        g.beginPath();
+        for (let x = 0; x <= len; x += 3) {
+          const px = x0 + x + ox, py = y0 + Math.sin(x * 0.25 + k) * amp + oy;
+          if (x) g.lineTo(px, py); else g.moveTo(px, py);
+        }
+        g.stroke();
+      }
+    }
+  });
+}

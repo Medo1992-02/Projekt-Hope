@@ -103,6 +103,9 @@ export interface Dog { x: number; y: number; a: number; tame: boolean; hp: numbe
 const DOG_NAMES = ['Bello', 'Rex', 'Wolke', 'Mischa', 'Bruno', 'Laika', 'Fussel', 'Burek'];
 const DOG_FOOD = ['fleisch', 'fleisch_roh', 'wurst', 'konserve'];
 
+/** a flock of crows on the ground */
+export interface Crows { x: number; y: number; up: number; birds: { ox: number; oy: number; ph: number }[] }
+
 export type ParticleKind = 'blood' | 'gib' | 'head' | 'bone' | 'splinter' | 'glass' | 'dust' | 'smoke';
 export interface Particle {
   x: number; y: number; z: number; // z in world pixels above the ground
@@ -145,7 +148,7 @@ export interface Target {
   kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop' | 'trader' | 'pump';
   label: string;
   barricade?: string; // label of the second action (barricade, break open, push)
-  alt?: 'barricade' | 'force' | 'push' | 'drive' | 'close';
+  alt?: 'barricade' | 'force' | 'push' | 'drive' | 'close' | 'home';
 }
 
 export interface Busy {
@@ -220,6 +223,13 @@ export class Game {
   notesRead = new Set<number>();
   /** pumps already drained */
   pumpsUsed = new Set<number>();
+  crows: Crows[] = [];
+  /** where you chose to live */
+  home: { x: number; y: number } | null = null;
+  /** lightning: brightness of the current flash, and when the next one comes */
+  lightning = 0;
+  private boltT = 30;
+  private coughT = 20;
   rescued = false;
   onLevelUp: (id: SkillId, level: number) => void = () => {};
   onAchievement: (name: string) => void = () => {};
@@ -288,6 +298,7 @@ export class Game {
     this.spawnHorde();
     this.spawnOutpost();
     this.spawnAnimals();
+    this.spawnCrows();
     this.spawnDog();
     this.trader = new Trader(this);
     this.story = new Story(this);
@@ -375,6 +386,62 @@ export class Game {
       const kind: Animal['kind'] = deer < 45 && (t === T.FOREST || r.chance(0.3)) ? 'hirsch' : 'hase';
       if (kind === 'hirsch') deer++; else if (hares < 60) hares++; else continue;
       this.animals.push({ kind, x: x + 0.5, y: y + 0.5, a: r.range(0, 6.28), hp: kind === 'hirsch' ? 60 : 12, flee: 0, tx: x + 0.5, ty: y + 0.5, anim: r.next() * 9, dead: false, deadT: 0, meat: kind === 'hirsch' ? 3 : 1 });
+    }
+  }
+
+  private spawnCrows() {
+    const w = this.world, r = this.rng;
+    for (let k = 0; k < 4000 && this.crows.length < 26; k++) {
+      const x = r.int(4, w.W - 5), y = r.int(4, w.H - 5);
+      if (w.solid(x, y) || !w.isLand(x, y) || w.bid[w.idx(x, y)] >= 0) continue;
+      if (Math.hypot(x - w.start.x, y - w.start.y) < 12) continue;
+      const birds = Array.from({ length: r.int(4, 9) }, () => ({ ox: r.range(-1.2, 1.2), oy: r.range(-1.2, 1.2), ph: r.range(0, 6) }));
+      this.crows.push({ x: x + 0.5, y: y + 0.5, up: 0, birds });
+    }
+  }
+
+  private updateCrows(dt: number) {
+    const p = this.player;
+    for (const c of this.crows) {
+      if (c.up > 0) {
+        c.up += dt;
+        if (c.up > 14) {
+          // they settle somewhere else
+          c.up = 0;
+          c.x += this.rng.range(-25, 25); c.y += this.rng.range(-25, 25);
+          const w = this.world;
+          if (!w.isLand(Math.floor(c.x), Math.floor(c.y)) || w.solid(Math.floor(c.x), Math.floor(c.y))) { c.x -= 10; c.y -= 10; }
+        }
+        continue;
+      }
+      const d = Math.hypot(c.x - p.x, c.y - p.y);
+      const scare = p.running || this.driving ? 7 : p.moving ? 4.5 : 2.5;
+      if (d < scare || this.zombies.some((z) => !z.dead && z.state === 'chase' && Math.hypot(z.x - c.x, z.y - c.y) < 2)) {
+        c.up = 0.01;
+        this.onSound('crows', c.x, c.y);
+        this.noise(c.x, c.y, 16);
+        if (d < 10) this.msg('Krähen fliegen kreischend auf – das hört jeder Zombie in der Nähe!', 'warn');
+      }
+    }
+  }
+
+  private updateSky(dt: number) {
+    const p = this.player;
+    // thunderstorms when it rains hard
+    this.lightning = Math.max(0, this.lightning - dt * 3);
+    if (this.rain > 0.7) {
+      this.boltT -= dt;
+      if (this.boltT <= 0) {
+        this.boltT = this.rng.range(12, 35);
+        this.lightning = 1;
+        const delay = this.rng.range(300, 2500);
+        setTimeout(() => this.onSound('thunder', p.x, p.y), delay);
+      }
+    }
+    // a sick cough when the infection takes hold
+    if (p.infected && (this.time - p.infectedAt) / 60 > 4) {
+      this.coughT -= dt;
+      if (this.coughT <= 0) { this.coughT = this.rng.range(15, 35); this.onSound('cough', p.x, p.y); this.noise(p.x, p.y, 6); }
     }
   }
 
@@ -1237,6 +1304,8 @@ export class Game {
     if (this.day !== this.lastDay) { if (this.lastDay) this.onNewDay(this.day); this.lastDay = this.day; }
     this.updateAnimals(dt);
     this.updateDog(dt);
+    this.updateCrows(dt);
+    this.updateSky(dt);
     this.trader.update(dt);
     this.exploreT -= dt;
     if (this.exploreT <= 0) { this.exploreT = 0.4; this.explore(); }
@@ -1928,6 +1997,7 @@ export class Game {
         }
         if (!t.alt && FURNITURE.includes(o) && w.bid[i] >= 0) { t.barricade = 'Schieben'; t.alt = 'push'; }
         if (!t.alt && o === O.WINDOW_OPEN && !w.planks.get(i)) { t.barricade = 'Fenster schließen'; t.alt = 'close'; }
+        if (o === O.BED) { t.barricade = 'Hier wohne ich'; t.alt = 'home'; }
         const s = Math.hypot(cx - fx, cy - fy);
         if (s < bs) { bs = s; best = t; }
       }
@@ -2099,6 +2169,12 @@ export class Game {
 
   /** the second action of a target: barricade, break open, push or get in */
   altAction(t: Target) {
+    if (t.alt === 'home') {
+      this.home = { x: t.x + 0.5, y: t.y + 0.5 };
+      this.msg('Dein Zuhause ist jetzt auf der Karte markiert.', 'good');
+      this.onSound('pickup', t.x + 0.5, t.y + 0.5);
+      return;
+    }
     if (t.alt === 'drive') this.enterWreck(t);
     else if (t.alt === 'close') {
       const blocked = [this.player, ...this.zombies.filter((z) => !z.dead)].some((e) => Math.floor(e.x) === t.x && Math.floor(e.y) === t.y);
@@ -2417,6 +2493,18 @@ export class Game {
         break;
       case 'tool':
         if (it.id === 'funkgeraet') { this.onRadio(); return; }
+        if (it.id === 'klebeband') {
+          const wp = p.weapon;
+          if (!wp || ITEMS[wp.id].kind !== 'melee' || wp.dur === undefined) { this.msg('Rüste zuerst eine Nahkampfwaffe aus.', 'warn'); return; }
+          const max = ITEMS[wp.id].durability ?? 1;
+          if (wp.dur >= max) { this.msg('Die Waffe ist noch in Ordnung.'); return; }
+          wp.dur = Math.min(max, wp.dur + max * 0.5);
+          this.consumeOne(it);
+          this.onSound('bandage', p.x, p.y);
+          this.xp('zimmern', 3);
+          this.msg(`${ITEMS[wp.id].name} geflickt: ${Math.round((wp.dur / max) * 100)} %`, 'good');
+          break;
+        }
         if (it.id === 'saatgut') {
           const w = this.world;
           const tx = Math.floor(p.x + Math.cos(p.angle) * 0.9), ty = Math.floor(p.y + Math.sin(p.angle) * 0.9);
@@ -2556,6 +2644,7 @@ export class Game {
       crops: this.crops,
       trader: this.trader.save(),
       pumps: [...this.pumpsUsed],
+      home: this.home,
       explored: packBits(this.explored),
       driving: this.driving ? this.vehicles.indexOf(this.driving) : -1,
     };
@@ -2618,6 +2707,7 @@ export class Game {
     if (data.crops) g.crops = data.crops;
     if (data.trader) g.trader.load(data.trader);
     for (const i of data.pumps ?? []) g.pumpsUsed.add(i);
+    if (data.home) g.home = data.home;
     if (data.explored) unpackBits(data.explored, g.explored);
     if (data.driving >= 0) g.driving = g.vehicles[data.driving] ?? null;
     if (data.story) g.story.load(data.story);
