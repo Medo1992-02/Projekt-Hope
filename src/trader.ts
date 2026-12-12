@@ -58,6 +58,7 @@ export class Trader {
       addItem(g.player.inv, it);
     }
     o.left--;
+    g.autoWear();
     g.onSound('pickup', this.x, this.y);
     g.msg('Mirek: „Gutes Geschäft.“', 'good');
     g.onInvChange();
@@ -89,7 +90,7 @@ export class Trader {
     this.shootT -= dt;
     if (this.shootT > 0) return;
     for (const z of g.zombies) {
-      if (z.dead || Math.hypot(z.x - this.x, z.y - this.y) > 7) continue;
+      if (z.dead || Math.hypot(z.x - this.x, z.y - this.y) > 7 || !g.los(this.x, this.y, z.x, z.y)) continue;
       this.shootT = 1.6;
       this.a = Math.atan2(z.y - this.y, z.x - this.x);
       g.onSound('shot', this.x, this.y);

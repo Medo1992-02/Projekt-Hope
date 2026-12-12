@@ -51,6 +51,20 @@ export class Story {
           if (d < best) { best = d; this.rescue = { x: x + 0.5, y: y + 0.5, sea, town: t.name }; }
         }
     }
+    // no beach near a town: the nearest stretch of sand by the sea anywhere
+    if (!this.rescue.town) {
+      const t0 = all[0];
+      let bd0 = Infinity;
+      for (let y = 2; y < w.H - 2; y++)
+        for (let x = 2; x < w.W - 2; x++) {
+          if (w.solid(x, y) || !w.isLand(x, y)) continue;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            if (w.isLand(x + dx, y + dy)) continue;
+            const d = Math.hypot(x - t0.x, y - t0.y);
+            if (d < bd0) { bd0 = d; this.rescue = { x: x + 0.5, y: y + 0.5, sea: { x: dx, y: dy }, town: t0.name }; }
+          }
+        }
+    }
     // the helicopter lands on open ground in another settlement
     const other = w.settlements.filter((s) => s.name !== this.rescue.town).sort((a, b) => Math.hypot(b.x - this.rescue.x, b.y - this.rescue.y) - Math.hypot(a.x - this.rescue.x, a.y - this.rescue.y))[0] ?? w.settlements[0];
     let bd = Infinity;
@@ -62,6 +76,7 @@ export class Story {
         const d = Math.abs(Math.hypot(x - other.x, y - other.y) - 12);
         if (d < bd) { bd = d; this.heli = { x: x + 0.5, y: y + 0.5, place: other.name }; }
       }
+    if (!this.heli.place) this.heli = { x: other.x + 0.5, y: other.y + 0.5, place: other.name };
   }
 
   private write() {
@@ -161,10 +176,11 @@ export class Story {
     }
   }
 
-  private once(key: string, when: boolean, fn: () => void) {
+  /** run an event once; if it returns false it is tried again later */
+  private once(key: string, when: boolean, fn: () => void | boolean) {
     if (!when || this.done.has(key)) return;
+    if (fn() === false) return;
     this.done.add(key);
-    fn();
   }
 
   private supplyDrop() {
@@ -180,8 +196,9 @@ export class Story {
       g.onSound('plane', p.x, p.y);
       g.noise(x + 0.5, y + 0.5, 15);
       g.msg('Ein Flugzeug hat eine Versorgungskiste abgeworfen – sie ist auf der Karte markiert.', 'good');
-      return;
+      return true;
     }
+    return false;
   }
 
   private startFlyover() {
