@@ -6,24 +6,37 @@ Du wachst auf der **Insel Nadeschda** auf (*Nadeschda* heißt „Hoffnung“). D
 
 ## Features
 
-- **Zufällige Insel** bei jedem neuen Spiel: 2 Städte (Weißgrad, Kaltenmost) und bis zu 5 Dörfer mit deutsch-slawischen Namen, verbunden durch Land- und Schotterstraßen
-- **Gebäude** zum Durchsuchen: Wohnhäuser, Lebensmittelläden (*Lebensmittel · Sklep*), Apotheken, Polizei (*Milicja*), Werkstätten, Gasthäuser (*Krčma*), Kirchen mit Zwiebelturm oder Spitzturm, Scheunen
-- **Überleben:** Gesundheit, Hunger, Durst, Müdigkeit, Blutungen und Infektion (ein Biss ist tödlich)
-- **Zombies** hören Lärm und sehen dich, folgen dir durch Türen und schlagen Fenster und Barrikaden ein
-- **Kampf** mit Messer, Baseballschläger, Brechstange, Axt, Schaufel, Hammer, Pistole und Schrotflinte (Waffen nutzen sich ab)
-- **Verbarrikadieren:** Hammer + Bretter + 2 Nägel pro Brett, bis zu 4 Bretter pro Tür oder Fenster
-- **Tag und Nacht:** nachts siehst du kaum etwas – eine Taschenlampe hilft
-- **Brunnen** in den Dörfern geben unbegrenzt Wasser, **Betten** zum Schlafen
-- **Biome:** Taiga, Moor, Birkenhain, Mischwald, Heide, Sonnenblumensteppe, Felsklippen, Seen und Strände
-- **Wetter:** Sonne, Wolken, Regen (übertönt Geräusche) und Nebel (weniger Sicht für alle)
-- **Grafik-Qualität** Auto, Niedrig, Mittel, Hoch oder Ultra: echte Schatten, die mit der Sonne wandern, Grasbüschel, Wind, brennende Wracks mit Feuerschein, Filmkorn. „Auto“ schaltet herunter, wenn das Spiel ruckelt.
-- **Blut & Gore** in drei Stufen (Aus, Normal, Extrem)
-- **3D-Grafik im PS2-Stil** (WebGL mit three.js) mit dynamischer Auflösung für mindestens 30 FPS; klassische 2D-Ansicht als Alternative
-- **Figuren mit Gelenken**, Gesichtern und Kleidung; Zombies mit fleckiger Haut, zerrissener, blutiger Kleidung
-- **Apokalypse:** ausgebrannte Ruinen, Graffiti, Müll, Fässer, Straßensperren, Leichen zum Durchsuchen, umgekippte und brennende Wracks, Asche in der Luft
-- **Sound:** Schritte, Schläge, Schüsse, Zombie-Stöhnen, Türen, Glas, Regen, Wind und Grillen, alles live im Browser erzeugt
-- **Automatisches Speichern** im Browser
-- **Handy-Steuerung** mit Joystick und Buttons, als App auf dem Home-Bildschirm installierbar
+**Ziel und Story**
+- **Notfunk über das Kurbelradio:** Meldungen über die Tage, ein Evakuierungsschiff (Tag 3–6 je nach Schwierigkeit, 6–10 Uhr) und eine letzte Chance per Hubschrauber – erreichst du sie, gewinnst du
+- **Ereignisse:** Versorgungsabwürfe mit rotem Rauch, Hubschrauber-Überflüge, Horden in Blutmond-Nächten, Gewitter
+- **Mirek**, ein Überlebender, der tauscht und eine Nebenaufgabe hat; ein überrannter **Militärposten** voller Waffen; ein abgestürzter **Weihnachtsschlitten**; ein kaputtes **Fischerboot** als zweiter Weg zur Flucht
+- **16 Notizen** mit Geschichten der Inselbewohner, **29 Erfolge**, Statistiken am Ende
+
+**Überleben**
+- **Zufällige Insel** mit Städten, Dörfern, Biomen (Taiga, Moor, Heide, Steppe …), Seen und Stränden; Karte mit Erkundungs-Nebel
+- Hunger, Durst, Müdigkeit, Blutungen, Infektion (mit Fieber und Husten), sichtbare Wunden und Verbände
+- **Fähigkeiten**, die durch Benutzen steigen: Nahkampf, Schießen, Zimmern, Erste Hilfe, Fitness, Schleichen
+- **Berufe** zum Start: Polizist, Zimmermann, Sanitäterin, Jäger, Sportlerin, Koch, Arbeitslos
+- **Bauen:** Verbände, Molotow-Cocktails, Speer, Nagelschläger, Bogen und Pfeile, Lagerfeuer, Erste-Hilfe-Kasten, Wanderrucksack
+- **Jagen, kochen, anbauen:** Hirsche und Hasen, Fleisch am Lagerfeuer braten, Kartoffeln pflanzen und ernten
+- **Taschen** zum Anlegen (Plastiktüte bis Wanderrucksack), am Körper sichtbar
+- **Ein Hund** als Begleiter, den man zähmen kann
+
+**Kampf und Zombies**
+- Nahkampfwaffen mit eigenen Animationen (Stich, Schwung, Hieb von oben), Pistole, Schrotflinte, Bogen, Molotow, Handgranaten, Wecker zum Ablenken
+- **Zombie-Typen:** normal, dick, dürr, Kriecher, Schreier, Riese, Polizist, Arbeiter, Arzt, Soldat
+- Kopf und Arme können abgeschlagen werden, Zombies brennen, fallen mit Türen in den Raum
+- **Fahrbare Autos** mit Benzin, Zapfsäulen in den Städten, Zombies überfahren
+
+**Häuser**
+- Fenster öffnen und hindurchklettern, abgeschlossene Türen aufbrechen, Möbel vor Türen schieben, verbarrikadieren
+
+**Technik**
+- **3D-Grafik im PS2-Stil** (three.js) mit Qualitätsstufen und mindestens 30 FPS; klassische 2D-Ansicht
+- Wetter: Sonne, Regen, Gewitter, Nebel, Schnee; Wasser mit Wellen
+- **Pixel-Intro** mit Zombie-Kopf zum Wegschlagen, weihnachtlich
+- **Sound und Musik** live im Browser erzeugt
+- **Handy-Steuerung**, automatisches Speichern, als App installierbar, Download als eine Datei
 
 ## Herunterladen und spielen (PC)
 
@@ -36,14 +49,14 @@ Es läuft komplett offline, ohne Installation. Der Spielstand wird im Browser ge
 
 | Aktion | PC | Handy |
 |---|---|---|
-| Laufen | WASD / Pfeiltasten | linke Bildschirmhälfte ziehen |
-| Rennen | Shift | 🏃 |
-| Angreifen | Linksklick / Leertaste | ⚔️ (zielt automatisch) |
-| Benutzen (Tür, Fenster, Schrank, Brunnen, Bett) | E | ✋ |
-| Verbarrikadieren | B | 🔨 |
-| Rucksack / Karte | I / M | 🎒 / 🗺️ |
-| Waffe wechseln / Nachladen | Q / R | Waffe antippen / ⟳ |
-| Pause | Esc | ⏸ |
+| Laufen · Rennen | WASD / Pfeiltasten · Shift | Joystick · Rennen |
+| Angreifen | Linksklick / Leertaste | roter Knopf (zielt automatisch) |
+| Benutzen | E | Hand |
+| Zweite Aktion (Bretter, Aufbrechen, Schieben, Einsteigen, Zuhause) | B | Knopf neben der Hand |
+| Rucksack · Bauen · Karte · Radio | I · C · M · N | Knöpfe oben rechts |
+| Schnellleiste | 1–5 | antippen |
+| Waffe wechseln · Nachladen / Hupe | Q · R | Waffe antippen · Laden |
+| Pause | Esc | Pause |
 
 ## Selbst starten
 
@@ -66,13 +79,18 @@ Danach ist das Spiel unter `https://<dein-name>.github.io/Projekt-Hope/` erreich
 
 | Datei | Inhalt |
 |---|---|
-| `src/world.ts` | Inselgenerator: Gelände, Straßen, Städte, Dörfer, Gebäude, Möbel |
-| `src/game.ts` | Spielregeln: Spieler, Zombies, Kampf, Plündern, Speichern |
-| `src/items.ts` | Gegenstände und was in welchem Schrank liegen kann |
-| `src/render.ts` | Grafik (Canvas): Boden, Häuser, Dächer, Figuren, Nacht |
-| `src/ui.ts` | Anzeigen, Rucksack, Karte, Menüs, Handy-Buttons |
+| `src/world.ts` | Inselgenerator: Gelände, Biome, Straßen, Städte, Dörfer, Gebäude, Möbel, Schlitten, Militärposten |
+| `src/game.ts` | Spielregeln: Spieler, Zombies, Kampf, Plündern, Autos, Tiere, Hund, Feuer, Speichern |
+| `src/story.ts` | Notfunk, Rettung, Abwürfe, Hubschrauber, Horden, Blutmond |
+| `src/trader.ts` | Mirek, der Händler |
+| `src/progress.ts` | Fähigkeiten, Statistiken, Erfolge |
+| `src/crafting.ts` | Bau-Rezepte |
+| `src/items.ts` | Gegenstände und was in welchem Behälter liegen kann |
+| `src/notes.ts` | Notizen der Inselbewohner |
+| `src/character.ts` | Aussehen und Beruf deines Charakters |
+| `src/render3d.ts`, `src/three-kit.ts` | 3D-Grafik |
+| `src/render.ts` | klassische 2D-Grafik |
+| `src/ui.ts`, `src/menu.ts`, `src/icons.ts` | Anzeigen, Rucksack, Karte, Radio, Handel, Menüs, Pixel-Icons |
+| `src/intro.ts` | das Pixel-Intro |
+| `src/audio.ts` | Sounds und Musik |
 | `src/input.ts` | Tastatur, Maus und Touch-Joystick |
-
-## Ideen für später
-
-Crafting, Fähigkeiten, die mit der Zeit besser werden, Gärten und Landwirtschaft, Autos, Generatoren und Strom, Radio und Story-Ereignisse, Soundeffekte, Mehrspieler.

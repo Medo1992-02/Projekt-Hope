@@ -4,13 +4,23 @@ import { Input } from './input';
 import { Renderer } from './render';
 import { Renderer3D, webglAvailable } from './render3d';
 import { UI } from './ui';
+import { icon } from './icons';
+import { ACHIEVEMENTS } from './progress';
 import { Menu } from './menu';
 import { playIntro } from './intro';
-import { unlockAudio, play, setVolume, updateAmbience } from './audio';
+import { unlockAudio, play, setVolume, updateAmbience, updateMusic } from './audio';
 import { hash2 } from './rng';
 import { O } from './world';
 import { trackFrame, currentLevel, LEVEL_NAMES } from './quality';
 import { settings, onSettingsChange, GameOptions, DEFAULT_OPTIONS } from './settings';
+
+// pixel icons in the static HTML
+document.querySelectorAll<HTMLElement>('[data-ic]').forEach((e) => { e.innerHTML = icon(e.dataset.ic!); });
+// a soft click for buttons in menus and windows
+document.addEventListener('pointerdown', (e) => {
+  const b = (e.target as HTMLElement).closest('button, .seg-btn, .menu-btn, .tab, .cat');
+  if (b && b.closest('#title, #panel, #death')) play('ui');
+}, true);
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const $ = (id: string) => document.getElementById(id)!;
@@ -30,6 +40,7 @@ function start(g: Game) {
   (window as unknown as { __game: Game }).__game = g; // handy for debugging in the console
   renderer?.stopWatching();
   renderer = makeRenderer(g);
+  (window as unknown as { __renderer: unknown }).__renderer = renderer;
   ui = new UI(g, input, renderer);
   g.onSound = (name, x, y) => {
     const p = g.player;
@@ -40,17 +51,42 @@ function start(g: Game) {
   ui.onQuit = showTitle;
   g.onDeath = () => {
     const days = Math.floor(g.time / 60 / 24), hours = Math.floor((g.time / 60) % 24);
+    $('end-title').textContent = 'DIE HOFFNUNG IST GESTORBEN';
+    $('death').classList.remove('won');
     $('death-text').innerHTML =
       `Du hast <b>${days} Tage und ${hours} Stunden</b> auf der Insel Nadeschda überlebt.<br>` +
-      `Todesursache: <b>${g.deathCause}</b> · Getötete Zombies: <b>${g.player.kills}</b><br>` +
-      `<small>Insel-Nummer ${g.world.seed}</small>`;
+      `Todesursache: <b>${g.deathCause}</b><br><small>Insel-Nummer ${g.world.seed}</small>`;
+    $('end-stats').innerHTML = endStats(g);
     lastOpts = g.opts;
-    setTimeout(() => { $('death').hidden = false; }, 1200);
+    setTimeout(() => { $("death").hidden = false; }, 4200);
+  };
+  g.onWin = () => {
+    const days = Math.floor(g.time / 60 / 24), hours = Math.floor((g.time / 60) % 24);
+    $('end-title').textContent = 'GERETTET!';
+    $('death').classList.add('won');
+    $('death-text').innerHTML = `${g.winText}<br>Du hast <b>${days} Tage und ${hours} Stunden</b> auf der Insel Nadeschda überlebt.<br><small>Insel-Nummer ${g.world.seed}</small>`;
+    $('end-stats').innerHTML = endStats(g);
+    lastOpts = g.opts;
+    play('achieve');
+    setTimeout(() => { $("death").hidden = false; }, 1500);
   };
   $('title').hidden = true;
   $('death').hidden = true;
   input.releaseAll();
   tryFullscreen();
+}
+
+/** the numbers of a run and the achievements earned in it */
+function endStats(g: Game) {
+  const s = g.stats;
+  const km = (s.distance / 1000).toFixed(1).replace('.', ',');
+  const cells: [string, string | number][] = [
+    ['Zombies erledigt', s.kills], ['Köpfe ab', s.decaps], ['Verbrannt', s.fireKills], ['Schüsse', s.shots],
+    ['Durchsucht', s.searched], ['Gebaut', s.crafted], ['Bretter genagelt', s.barricades], ['Gelaufen', `${km} km`],
+  ];
+  const ach = [...g.achieved].map((id) => ACHIEVEMENTS.find((a) => a.id === id)?.name).filter(Boolean);
+  return cells.map(([k, v]) => `<div class="st"><span>${k}</span><b>${v}</b></div>`).join('') +
+    (ach.length ? `<div class="ach">${ach.map((n) => `<span>${icon('pokal')}${n}</span>`).join('')}</div>` : '');
 }
 
 function showTitle() {
@@ -152,8 +188,11 @@ function loop(now: number) {
           const burning = (o === O.CAR && hash2(x, y, w.seed + 99) < 0.22) || (o === O.BARREL && hash2(x, y, w.seed + 55) < 0.3);
           if (burning) fire = Math.max(fire, 1 - Math.hypot(x - p.x, y - p.y) / 7);
         }
-      updateAmbience({ rain: game.rain, night: game.darkness(), fire, indoors: game.playerBuilding() >= 0, menu: false });
-    } else updateAmbience({ rain: 0, night: 0.6, fire: 0, indoors: false, menu: true });
+      for (const f of [...game.fires, ...game.campfires]) fire = Math.max(fire, 1 - Math.hypot(f.x - p.x, f.y - p.y) / 8);
+      updateAmbience({ rain: game.rain, night: game.darkness(), fire, indoors: game.playerBuilding() >= 0, menu: false, heart: game.player.hp > 0 && game.player.hp < 35 ? 1 - game.player.hp / 35 : 0 });
+      const hunted = game.zombies.some((z) => !z.dead && z.state === 'chase' && Math.hypot(z.x - game!.player.x, z.y - game!.player.y) < 14);
+      updateMusic(game.over ? 'none' : hunted || game.story.bloodMoon ? 'danger' : game.darkness() > 0.5 ? 'night' : 'day');
+    } else { updateAmbience({ rain: 0, night: 0.6, fire: 0, indoors: false, menu: true }); updateMusic(document.getElementById('intro') ? 'none' : 'menu'); }
   }
   if (fpsT > 500) {
     if (settings.fps) $('fps').textContent = `${Math.round((fpsN * 1000) / fpsT)} FPS · ${LEVEL_NAMES[currentLevel()]}`;

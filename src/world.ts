@@ -1,6 +1,6 @@
 // Island generator: terrain, roads, villages (Dorf) and towns (Stadt) with a German–Slavic mix.
 
-import { Rng, fbm } from './rng';
+import { Rng, fbm, hash2 } from './rng';
 import { ContainerType, Item } from './items';
 
 export const T = {
@@ -20,7 +20,7 @@ export const BIOME_NAMES = [
 export const O = {
   NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3, WINDOW: 4, WINDOW_BROKEN: 5, TREE: 6, CONTAINER: 7,
   BED: 8, BUSH: 9, FENCE: 10, CAR: 11, TABLE: 12, WELL: 13, CROSS: 14, WINDOW_OPEN: 15, ROCK: 16, REEDS: 17, FLOWERS: 18, LOG: 19,
-  DEBRIS: 20, BARREL: 21, BARRIER: 22, CORPSE: 23,
+  DEBRIS: 20, BARREL: 21, BARRIER: 22, CORPSE: 23, SLEIGH: 24, CRATE: 25, PUMP: 26, TENT: 27, MILCRATE: 28, SANDBAG: 29, HELIWRECK: 30, HOCHSITZ: 31,
 } as const;
 
 export type Style = 'fachwerk' | 'holz' | 'putz' | 'ziegel';
@@ -49,6 +49,7 @@ export interface Settlement {
 export interface Container {
   type: ContainerType;
   items: Item[] | null; // null until first opened
+  seen?: boolean;
 }
 
 export const DOOR_HP = 140;
@@ -97,8 +98,19 @@ export class World {
   /** blood that was already there when you arrived */
   startBlood: { x: number; y: number; r: number }[] = [];
   start = { x: 0, y: 0 };
+  /** where Santa's sleigh came down */
+  sleigh: { x: number; y: number } | null = null;
+  /** an overrun army post: where it is and where its dead soldiers stand */
+  outpost: { x: number; y: number; near: string } | null = null;
+  outpostSpawns: { x: number; y: number }[] = [];
+  /** places worth the walk, shown on the map once found or heard of */
+  pois: { x: number; y: number; kind: 'lazarett' | 'heli' | 'jagd'; name: string }[] = [];
+  /** the dead who were doctors, around the field hospital */
+  poiSpawns: { x: number; y: number; look: number }[] = [];
   /** tiles changed since generation (for saving) */
   modified = new Set<number>();
+  /** locked doors that were opened from inside or levered open */
+  unlocked = new Set<number>();
   onChange: (i: number) => void = () => {};
 
   private rng: Rng;
@@ -142,6 +154,29 @@ export class World {
     return !(o === O.NONE || o === O.DOOR_OPEN || o === O.WINDOW_BROKEN || o === O.WINDOW_OPEN || o === O.BUSH || o === O.REEDS || o === O.FLOWERS || o === O.DEBRIS || o === O.CORPSE);
   }
 
+  /** An open or smashed window: you have to climb through it. */
+  climbable(x: number, y: number) {
+    if (!this.inside(x, y)) return false;
+    const o = this.obj[this.idx(x, y)];
+    return o === O.WINDOW_OPEN || o === O.WINDOW_BROKEN;
+  }
+
+  /** Some front doors are locked: break them open or unlock them from inside. */
+  locked(i: number) {
+    return this.obj[i] === O.DOOR && !this.unlocked.has(i) && !this.planks.get(i) && hash2(i % this.W, Math.floor(i / this.W), this.seed + 313) < 0.4;
+  }
+
+  /** Furniture right behind a door or window: a crowd of zombies can shove it away. */
+  blocksEntry(i: number) {
+    const o = this.obj[i];
+    if (o !== O.CONTAINER && o !== O.BED && o !== O.TABLE) return false;
+    for (const d of [1, -1, this.W, -this.W]) {
+      const n = this.obj[i + d];
+      if (n === O.DOOR || n === O.DOOR_OPEN || n === O.WINDOW || n === O.WINDOW_OPEN || n === O.WINDOW_BROKEN) return true;
+    }
+    return false;
+  }
+
   /** Blocks sight. */
   opaque(x: number, y: number): boolean {
     if (!this.inside(x, y)) return true;
@@ -154,7 +189,7 @@ export class World {
   /** Zombies can break this to get through. */
   breakable(i: number): boolean {
     const o = this.obj[i];
-    return o === O.DOOR || o === O.WINDOW || (this.planks.get(i) ?? 0) > 0;
+    return o === O.DOOR || o === O.WINDOW || (this.planks.get(i) ?? 0) > 0 || this.blocksEntry(i);
   }
 
   set(i: number, o: number) {
@@ -209,6 +244,153 @@ export class World {
     this.scatterCars();
     this.scatterApocalypse();
     this.placeZombies();
+    this.placeSleigh();
+    this.placePumps();
+    this.placeOutpost();
+    this.placePois();
+  }
+
+  /** fuel pumps at the roadside in the towns */
+  private placePumps() {
+    const r = new Rng(this.seed + 818);
+    for (const s of this.settlements.filter((q) => q.kind === 'stadt')) {
+      let n = 0;
+      for (let k = 0; k < 3000 && n < 2; k++) {
+        const x = s.x + r.int(-22, 22), y = s.y + r.int(-22, 22);
+        if (!this.inside(x, y) || this.t(x, y) !== T.ROAD || this.o(x, y) !== O.NONE || this.nearDoor(x, y, 2)) continue;
+        const free = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => this.t(x + dx, y + dy) === T.ROAD && this.o(x + dx, y + dy) === O.NONE).length;
+        if (free < 3) continue;
+        this.obj[this.idx(x, y)] = O.PUMP;
+        n++;
+      }
+    }
+  }
+
+  /** an army post on open ground, overrun: tents, sandbags, crates of weapons */
+  private placeOutpost() {
+    const r = new Rng(this.seed + 4711);
+    const plants: number[] = [O.NONE, O.TREE, O.BUSH, O.FLOWERS, O.ROCK, O.REEDS, O.LOG, O.DEBRIS];
+    const ok = (cx: number, cy: number, far: number) => {
+      for (let dy = -5; dy <= 5; dy++)
+        for (let dx = -5; dx <= 5; dx++) {
+          if (!this.inside(cx + dx, cy + dy)) return false;
+          const i = this.idx(cx + dx, cy + dy), t = this.terrain[i];
+          if ((t !== T.GRASS && t !== T.FIELD && t !== T.DIRT && t !== T.FOREST) || !plants.includes(this.obj[i]) || this.bid[i] >= 0 || this.containers.has(i)) return false;
+        }
+      if (Math.hypot(cx - this.start.x, cy - this.start.y) < far) return false;
+      return !this.settlements.some((s) => Math.hypot(s.x - cx, s.y - cy) < far * 0.4);
+    };
+    for (let k = 0; k < 40000; k++) {
+      const cx = r.int(8, this.W - 9), cy = r.int(8, this.H - 9);
+      if (!ok(cx, cy, k < 20000 ? 45 : 25)) continue;
+      // clear the ground
+      for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) { const i = this.idx(cx + dx, cy + dy); this.obj[i] = O.NONE; if (this.terrain[i] === T.FOREST) this.terrain[i] = T.DIRT; }
+      const set = (x: number, y: number, o: number) => { this.obj[this.idx(x, y)] = o; };
+      // a ring of sandbags with a gap on two sides
+      for (let d = -4; d <= 4; d++) {
+        if (Math.abs(d) > 1) { set(cx + d, cy - 4, O.SANDBAG); set(cx + d, cy + 4, O.SANDBAG); }
+        if (Math.abs(d) < 4) { set(cx - 4, cy + d, O.SANDBAG); set(cx + 4, cy + d, O.SANDBAG); }
+      }
+      set(cx - 2, cy - 1, O.TENT); set(cx + 2, cy - 1, O.TENT);
+      for (const [x, y] of [[cx - 1, cy + 2], [cx + 1, cy + 2], [cx + 2, cy + 2]]) {
+        set(x, y, O.MILCRATE);
+        this.containers.set(this.idx(x, y), { type: 'militaer', items: null });
+      }
+      const near = this.settlements.slice().sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))[0];
+      this.outpost = { x: cx + 0.5, y: cy + 0.5, near: near?.name ?? '' };
+      for (let n = 0; n < 9; n++) {
+        const x = cx + r.int(-6, 6), y = cy + r.int(-6, 6);
+        if (!this.solid(x, y) && this.isLand(x, y)) this.outpostSpawns.push({ x: x + 0.5, y: y + 0.5 });
+      }
+      this.zombieSpawns = this.zombieSpawns.filter((z) => Math.hypot(z.x - cx, z.y - cy) > 6);
+      return;
+    }
+  }
+
+  /** a field hospital, a crashed army helicopter and hunting stands in the woods */
+  private placePois() {
+    const r = new Rng(this.seed + 6060);
+    const plants: number[] = [O.NONE, O.TREE, O.BUSH, O.FLOWERS, O.ROCK, O.REEDS, O.LOG, O.DEBRIS];
+    const free = (cx: number, cy: number, rad: number, forest = false) => {
+      for (let dy = -rad; dy <= rad; dy++)
+        for (let dx = -rad; dx <= rad; dx++) {
+          if (!this.inside(cx + dx, cy + dy)) return false;
+          const i = this.idx(cx + dx, cy + dy), t = this.terrain[i];
+          if ((t !== T.GRASS && t !== T.FIELD && t !== T.DIRT && t !== T.FOREST) || !plants.includes(this.obj[i]) || this.bid[i] >= 0 || this.containers.has(i)) return false;
+        }
+      if (forest && this.terrain[this.idx(cx, cy)] !== T.FOREST) return false;
+      if (Math.hypot(cx - this.start.x, cy - this.start.y) < 30) return false;
+      if (this.outpost && Math.hypot(cx - this.outpost.x, cy - this.outpost.y) < 20) return false;
+      if (this.pois.some((p) => Math.hypot(p.x - cx, p.y - cy) < 25)) return false;
+      return !this.settlements.some((s) => Math.hypot(s.x - cx, s.y - cy) < 14);
+    };
+    const clear = (cx: number, cy: number, rad: number) => {
+      for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) { const i = this.idx(cx + dx, cy + dy); this.obj[i] = O.NONE; if (this.terrain[i] === T.FOREST) this.terrain[i] = T.DIRT; }
+    };
+    const near = (cx: number, cy: number) => this.settlements.slice().sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))[0]?.name ?? '';
+    const set = (x: number, y: number, o: number, c?: ContainerType) => { const i = this.idx(x, y); this.obj[i] = o; if (c) this.containers.set(i, { type: c, items: null }); };
+    // field hospital: white tents, stretchers with the dead, medicine crates
+    for (let k = 0; k < 30000; k++) {
+      const cx = r.int(8, this.W - 9), cy = r.int(8, this.H - 9);
+      if (!free(cx, cy, 4)) continue;
+      clear(cx, cy, 4);
+      set(cx - 2, cy - 2, O.TENT); set(cx + 2, cy - 2, O.TENT); set(cx, cy + 2, O.TENT);
+      set(cx - 1, cy, O.MILCRATE, 'lazarett'); set(cx + 1, cy, O.MILCRATE, 'lazarett'); set(cx + 3, cy + 1, O.MILCRATE, 'lazarett');
+      for (const [x, y] of [[cx - 3, cy + 1], [cx - 2, cy + 3], [cx + 2, cy + 3], [cx + 3, cy - 0]]) set(x, y, O.CORPSE, 'leiche');
+      for (const [x, y] of [[cx - 4, cy - 4], [cx + 4, cy - 4], [cx - 4, cy + 4], [cx + 4, cy + 4]]) set(x, y, O.BARRIER);
+      this.pois.push({ x: cx + 0.5, y: cy + 0.5, kind: 'lazarett', name: `Feldlazarett bei ${near(cx, cy)}` });
+      for (let n = 0; n < 6; n++) this.poiSpawns.push({ x: cx + r.int(-5, 5) + 0.5, y: cy + r.int(-5, 5) + 0.5, look: r.int(0, 9999) * 100 + 92 });
+      break;
+    }
+    // an army helicopter that came down in a field
+    for (let k = 0; k < 30000; k++) {
+      const cx = r.int(8, this.W - 9), cy = r.int(8, this.H - 9);
+      if (!free(cx, cy, 3)) continue;
+      clear(cx, cy, 3);
+      set(cx, cy, O.HELIWRECK, 'heli');
+      for (const [x, y] of [[cx + 2, cy + 2], [cx - 2, cy + 2]]) set(x, y, O.CORPSE, 'leiche');
+      set(cx - 2, cy - 2, O.MILCRATE, 'militaer');
+      this.pois.push({ x: cx + 0.5, y: cy + 0.5, kind: 'heli', name: 'Hubschrauberwrack' });
+      for (let n = 0; n < 4; n++) this.poiSpawns.push({ x: cx + r.int(-5, 5) + 0.5, y: cy + r.int(-5, 5) + 0.5, look: r.int(0, 9999) * 100 + 97 });
+      break;
+    }
+    // hunting stands deep in the woods
+    let stands = 0;
+    for (let k = 0; k < 40000 && stands < 3; k++) {
+      const cx = r.int(8, this.W - 9), cy = r.int(8, this.H - 9);
+      if (!free(cx, cy, 1, true)) continue;
+      clear(cx, cy, 1);
+      set(cx, cy, O.HOCHSITZ, 'jagd');
+      this.pois.push({ x: cx + 0.5, y: cy + 0.5, kind: 'jagd', name: 'Hochsitz' });
+      stands++;
+    }
+    const ps = this.pois;
+    this.zombieSpawns = this.zombieSpawns.filter((z) => !ps.some((p) => Math.hypot(z.x - p.x, z.y - p.y) < 4));
+  }
+
+  /** a crashed sleigh full of presents, somewhere out on a meadow */
+  private placeSleigh() {
+    const r = new Rng(this.seed + 2412);
+    const ok = (x: number, y: number) => {
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++) {
+          if (!this.inside(x + dx, y + dy)) return false;
+          const i = this.idx(x + dx, y + dy);
+          if (this.obj[i] !== O.NONE || this.bid[i] >= 0 || this.terrain[i] !== T.GRASS) return false;
+        }
+      const d = Math.hypot(x - this.start.x, y - this.start.y);
+      return d > 28 && d < 95;
+    };
+    for (let k = 0; k < 20000; k++) {
+      const x = r.int(8, this.W - 9), y = r.int(8, this.H - 9);
+      if (!ok(x, y)) continue;
+      const i = this.idx(x, y);
+      this.obj[i] = O.SLEIGH;
+      this.containers.set(i, { type: 'schlitten', items: null });
+      this.sleigh = { x: x + 0.5, y: y + 0.5 };
+      this.zombieSpawns = this.zombieSpawns.filter((z) => Math.hypot(z.x - x, z.y - y) > 2);
+      return;
+    }
   }
 
   private genTerrain() {
