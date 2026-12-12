@@ -2,7 +2,7 @@
 
 import { settings } from './settings';
 
-export type Action = 'action' | 'barricade' | 'inventory' | 'map' | 'reload' | 'weapon' | 'escape' | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'slot5';
+export type Action = 'action' | 'barricade' | 'inventory' | 'map' | 'reload' | 'weapon' | 'escape' | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'slot5' | 'radio' | 'craft';
 
 export class Input {
   moveX = 0;
@@ -32,7 +32,7 @@ export class Input {
       this.keys.add(k);
       const map: Record<string, Action> = {
         e: 'action', f: 'action', b: 'barricade', i: 'inventory', tab: 'inventory', m: 'map',
-        r: 'reload', q: 'weapon', escape: 'escape', 1: 'slot1', 2: 'slot2', 3: 'slot3', 4: 'slot4', 5: 'slot5',
+        r: 'reload', q: 'weapon', escape: 'escape', n: 'radio', c: 'craft', 1: 'slot1', 2: 'slot2', 3: 'slot3', 4: 'slot4', 5: 'slot5',
       };
       if (map[k] && !e.repeat) this.edges.add(map[k]);
       if (k === 'tab' || k === ' ' || k.startsWith('arrow')) e.preventDefault();

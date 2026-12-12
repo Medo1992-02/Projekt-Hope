@@ -1,3 +1,6 @@
+import { Story } from './story';
+import { Recipe } from './crafting';
+import { SkillId, SKILLS, Stats, EMPTY_STATS, levelOf, ACHIEVEMENTS, saveAchievement, SKILL_IDS } from './progress';
 // Game state and rules: player, zombies, survival stats, combat, looting, saving.
 
 import { World, O, T, MAX_PLANKS } from './world';
@@ -33,6 +36,9 @@ export interface Zombie {
   hits?: number; // how often it was hit (shows as wounds)
   down?: number; // lying on the floor (fell in with a door), seconds left
   eat?: boolean; // kneeling over your body
+  burn?: number; // on fire, seconds left
+  burnT?: number;
+  burnt?: boolean; // charred
 }
 
 /** what sort of dead it is, fixed by its look so saves keep it */
@@ -58,7 +64,7 @@ const KIND_STATS: Record<ZombieKind, { hp: number; speed: number; dmg: number }>
 export type SwingKind = 'stich' | 'schwung' | 'hieb' | 'faust';
 export function swingKind(id: string | undefined): SwingKind {
   if (!id) return 'faust';
-  if (id === 'messer') return 'stich';
+  if (id === 'messer' || id === 'speer') return 'stich';
   if (['axt', 'hammer', 'pfanne', 'schaufel'].includes(id)) return 'hieb';
   return 'schwung';
 }
@@ -100,11 +106,13 @@ export interface Player {
   dripT?: number;
   /** where the body is hurt: 0 chest, 1 left arm, 2 right arm, 3 left leg, 4 right leg, 5 head */
   wounds?: { part: number; bandaged: boolean; bite: boolean }[];
+  /** experience per skill */
+  skills?: Partial<Record<SkillId, number>>;
 }
 
 export interface Target {
   i: number; x: number; y: number;
-  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture';
+  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree';
   label: string;
   barricade?: string; // label of the second action (barricade, break open, push)
   alt?: 'barricade' | 'force' | 'push';
@@ -114,7 +122,7 @@ export interface Busy {
   t: number; total: number; label: string; done: () => void;
 }
 
-export interface Decal { x: number; y: number; r: number; a: number; kind: 'blood' | 'shell' | 'drip' | 'pool'; seed: number }
+export interface Decal { x: number; y: number; r: number; a: number; kind: 'blood' | 'shell' | 'drip' | 'pool' | 'scorch'; seed: number }
 
 export type Weather = 'klar' | 'wolkig' | 'regen' | 'nebel';
 export const WEATHER_ICON: Record<Weather, string> = { klar: 'sonne', wolkig: 'wolke', regen: 'regen', nebel: 'nebel' };
@@ -156,6 +164,25 @@ export class Game {
   deathDir = 1;
   /** cheats from the hidden mod menu */
   mods: Mods = { god: false, ammo: false, needs: false, invisible: false, fast: false };
+  stats: Stats = { ...EMPTY_STATS };
+  /** things in the air, fires on the ground, alarm clocks ringing */
+  projectiles: { id: string; x: number; y: number; x0: number; y0: number; x1: number; y1: number; t: number; dur: number }[] = [];
+  fires: { x: number; y: number; r: number; t: number; dur: number }[] = [];
+  alarms: { x: number; y: number; t: number; dur: number; next: number }[] = [];
+  /** achievements earned in this run */
+  achieved = new Set<string>();
+  sleighFound = false;
+  rescued = false;
+  onLevelUp: (id: SkillId, level: number) => void = () => {};
+  onAchievement: (name: string) => void = () => {};
+  onRadio: () => void = () => {};
+  onBroadcast: () => void = () => {};
+  onWin: () => void = () => {};
+  won = false;
+  winText = '';
+  story!: Story;
+  private achT = 0;
+  private sneakT = 0;
   over = false;
   onMsg: (text: string, kind: MsgKind) => void = () => {};
   onDeath: () => void = () => {};
@@ -172,7 +199,7 @@ export class Game {
   fog = 0;
   clouds = 0;
 
-  private rng: Rng;
+  rng: Rng;
   private flow: Int16Array;
   private flowR = 36;
   private flowOx = 0;
@@ -200,11 +227,12 @@ export class Game {
       x: s.x, y: s.y, angle: 0,
       hp: 100, hunger: 15, thirst: 15, fatigue: 10,
       bleeding: false, infected: false, infectedAt: 0,
-      inv: [makeItem('brot'), makeItem('wasser')],
+      inv: [makeItem('brot'), makeItem('wasser'), makeItem('funkgeraet')],
       weapon: null,
       atkCd: 0, swing: 0, muzzle: 0, running: false, moving: false, kills: 0, reloadT: 0, hurtT: 0, noiseT: 0, anim: 0,
     };
     this.spawnHorde();
+    this.story = new Story(this);
     for (const b of this.world.startBlood) this.decals.push({ x: b.x, y: b.y, r: b.r, a: b.x * 7, kind: 'blood', seed: (b.x * 1000 + b.y) | 0 });
   }
 
@@ -226,6 +254,176 @@ export class Game {
       this.spawnZombie(x + 0.5, y + 0.5);
       extra--;
     }
+  }
+
+  // ------------------------------------------------------------------ skills and progress
+
+  /** a skill's level, 0..10 */
+  skill(id: SkillId) {
+    return levelOf(this.player.skills?.[id] ?? 0);
+  }
+  /** earn experience; a new level is announced */
+  xp(id: SkillId, amount: number) {
+    const p = this.player;
+    const sk = (p.skills ??= {});
+    const before = levelOf(sk[id] ?? 0);
+    sk[id] = (sk[id] ?? 0) + amount;
+    const after = levelOf(sk[id]!);
+    if (after > before) {
+      this.msg(`${SKILLS[id].name}: Stufe ${after}!`, 'good');
+      this.onSound('levelup', p.x, p.y);
+      this.onLevelUp(id, after);
+    }
+  }
+  get daysSurvived() { return Math.floor(this.time / 60 / 24); }
+  checkAchievements() {
+    const maxSkill = Math.max(...SKILL_IDS.map((id) => this.skill(id)));
+    const ctx = { s: this.stats, days: this.daysSurvived, maxSkill, rescued: this.rescued, sleigh: this.sleighFound };
+    for (const a of ACHIEVEMENTS) {
+      if (this.achieved.has(a.id) || !a.test(ctx)) continue;
+      this.achieved.add(a.id);
+      saveAchievement(a.id);
+      this.onSound('achieve', this.player.x, this.player.y);
+      this.onAchievement(a.name);
+    }
+  }
+
+  // ------------------------------------------------------------------ crafting
+
+  /** why a recipe cannot be made right now, or '' */
+  craftProblem(r: Recipe): string {
+    if (this.skill(r.skill) < r.level) return `Braucht ${SKILLS[r.skill].name} Stufe ${r.level}`;
+    for (const t of r.tools ?? []) if (!this.hasItem(t)) return `Braucht ${ITEMS[t].name} als Werkzeug`;
+    for (const [id, n] of r.needs) if (!this.hasItem(id, n)) return `Es fehlt: ${ITEMS[id].name}${n > 1 ? ` ×${n}` : ''}`;
+    if (this.busy) return 'Du bist beschäftigt';
+    return '';
+  }
+  craft(r: Recipe) {
+    const problem = this.craftProblem(r);
+    if (problem) { this.msg(problem, 'warn'); return; }
+    this.busy = {
+      t: 0, total: r.time * (1 - this.skill(r.skill) * 0.05), label: `Baue ${ITEMS[r.out].name} …`,
+      done: () => {
+        if (this.craftProblem({ ...r, needs: r.needs }) && this.craftProblem(r) !== 'Du bist beschäftigt') return;
+        for (const [id, n] of r.needs) this.consume(id, n);
+        const it = makeItem(r.out, r.qty);
+        addItem(this.player.inv, it);
+        this.stats.crafted++;
+        this.xp(r.skill, r.xp);
+        this.onSound('craft', this.player.x, this.player.y);
+        this.msg(`Gebaut: ${ITEMS[r.out].name}${r.qty > 1 ? ` ×${r.qty}` : ''}`, 'good');
+        this.onInvChange();
+      },
+    };
+    this.onSound('craft', this.player.x, this.player.y);
+  }
+
+  // ------------------------------------------------------------------ throwing, fire and alarms
+
+  throwItem(it: Item) {
+    const p = this.player;
+    const z = this.aimTarget(9);
+    let tx: number, ty: number;
+    if (z) { tx = z.x; ty = z.y; }
+    else {
+      let d = 6;
+      for (let t = 0.5; t < 6; t += 0.25) if (this.world.opaque(Math.floor(p.x + Math.cos(p.angle) * t), Math.floor(p.y + Math.sin(p.angle) * t))) { d = t - 0.3; break; }
+      tx = p.x + Math.cos(p.angle) * d; ty = p.y + Math.sin(p.angle) * d;
+    }
+    p.angle = Math.atan2(ty - p.y, tx - p.x);
+    const dist = Math.hypot(tx - p.x, ty - p.y);
+    this.projectiles.push({ id: it.id, x: p.x, y: p.y, x0: p.x, y0: p.y, x1: tx, y1: ty, t: 0, dur: Math.max(0.35, dist / 9) });
+    this.consumeOne(it);
+    this.stats.thrown++;
+    p.swingKind = 'faust'; p.swingMax = 0.3; p.swing = 0.3;
+    this.onSound('throw', p.x, p.y);
+  }
+
+  private updateThrown(dt: number) {
+    const p = this.player;
+    for (let k = this.projectiles.length - 1; k >= 0; k--) {
+      const q = this.projectiles[k];
+      q.t += dt;
+      const f = Math.min(1, q.t / q.dur);
+      q.x = q.x0 + (q.x1 - q.x0) * f; q.y = q.y0 + (q.y1 - q.y0) * f;
+      if (f < 1) continue;
+      this.projectiles.splice(k, 1);
+      if (q.id === 'molotow') {
+        this.fires.push({ x: q.x1, y: q.y1, r: 1.7, t: 0, dur: 10 });
+        this.onSound('glassbreak', q.x1, q.y1);
+        this.onSound('fire', q.x1, q.y1);
+        this.puff('glass', q.x1, q.y1, 8);
+        this.noise(q.x1, q.y1, 12);
+        for (let n = 0; n < 5; n++) this.addDecal({ x: q.x1 + this.rng.range(-1, 1), y: q.y1 + this.rng.range(-1, 1), r: this.rng.range(0.3, 0.6), a: this.rng.range(0, 6), kind: 'scorch', seed: this.rng.int(0, 1e6) });
+      } else if (q.id === 'wecker') {
+        this.alarms.push({ x: q.x1, y: q.y1, t: 0, dur: 15, next: 0.3 });
+        this.onSound('thud', q.x1, q.y1);
+      }
+    }
+    for (let k = this.fires.length - 1; k >= 0; k--) {
+      const fz = this.fires[k];
+      fz.t += dt;
+      if (fz.t > fz.dur) { this.fires.splice(k, 1); continue; }
+      const r = fz.r * Math.min(1, fz.t * 4) * (fz.t > fz.dur - 2 ? (fz.dur - fz.t) / 2 : 1);
+      for (const z of this.zombies) if (!z.dead && Math.hypot(z.x - fz.x, z.y - fz.y) < r) { z.burn = 6; z.burnt = true; }
+      if (Math.hypot(p.x - fz.x, p.y - fz.y) < r && !this.mods.god) {
+        this.hurt(16 * dt, 'Verbrannt');
+        if (Math.random() < dt * 2) this.msg('Du stehst im Feuer!', 'bad');
+      }
+      if (Math.random() < dt * 4) this.puff('smoke', fz.x + this.rng.range(-1, 1), fz.y + this.rng.range(-1, 1), 1);
+    }
+    for (let k = this.alarms.length - 1; k >= 0; k--) {
+      const a = this.alarms[k];
+      a.t += dt;
+      if (a.t > a.dur) { this.alarms.splice(k, 1); continue; }
+      a.next -= dt;
+      if (a.next <= 0) {
+        a.next = 1;
+        this.noise(a.x, a.y, 18);
+        this.onSound('ring', a.x, a.y);
+      }
+    }
+    // burning zombies keep burning
+    for (const z of this.zombies) {
+      if (z.dead || !z.burn || z.burn <= 0) continue;
+      z.burn -= dt;
+      z.burnT = (z.burnT ?? 0) - dt;
+      if (z.burnT <= 0) {
+        z.burnT = 0.5;
+        z.hp -= 11;
+        z.hitT = 0.1;
+        if (z.hp <= 0) this.hitZombie(z, 1, 0, 'feuer');
+      }
+      if (Math.random() < dt * 3) this.puff('smoke', z.x, z.y, 1);
+    }
+  }
+
+  /** you made it off the island */
+  win(text: string) {
+    if (this.over) return;
+    this.rescued = true;
+    this.won = true;
+    this.over = true;
+    this.winText = text;
+    this.checkAchievements();
+    clearSave();
+    this.onWin();
+  }
+
+  /** a group of the dead appears out of sight and comes for you */
+  spawnHordeAround(n: number, dmin: number, dmax: number) {
+    const p = this.player;
+    let made = 0;
+    for (let k = 0; k < n * 40 && made < n; k++) {
+      const a = this.rng.range(0, Math.PI * 2), d = this.rng.range(dmin, dmax);
+      const x = Math.floor(p.x + Math.cos(a) * d), y = Math.floor(p.y + Math.sin(a) * d);
+      if (!this.world.inside(x, y) || this.world.solid(x, y) || !this.world.isLand(x, y)) continue;
+      this.spawnZombie(x + 0.5, y + 0.5);
+      const z = this.zombies[this.zombies.length - 1];
+      z.state = 'investigate'; z.tx = p.x; z.ty = p.y;
+      made++;
+    }
+    return made;
   }
 
   // ------------------------------------------------------------------ mod menu helpers
@@ -438,7 +636,7 @@ export class Game {
   // ------------------------------------------------------------------ update
 
   update(dt: number, input: Input) {
-    if (this.over) { this.updateDeath(dt); return; }
+    if (this.over) { if (!this.won) this.updateDeath(dt); return; }
     const p = this.player;
     if (this.climb) {
       const c = this.climb;
@@ -449,6 +647,8 @@ export class Game {
       if (k >= 1) {
         this.climb = null;
         this.onSound('thud', p.x, p.y);
+        this.stats.climbed++;
+        this.xp('fitness', 3);
         if (c.broken && this.rng.chance(0.35) && !this.mods.god) {
           this.hurt(4, 'Glasscherben');
           p.bleeding = true;
@@ -468,7 +668,7 @@ export class Game {
     if (moving && this.busy) { this.busy = null; this.msg('Abgebrochen', 'warn'); }
     p.moving = moving;
     p.running = moving && input.run && p.fatigue < 95;
-    let speed = (p.running ? 4.1 : 2.5) * (this.mods.fast ? 1.8 : 1);
+    let speed = (p.running ? 4.1 * (1 + this.skill('fitness') * 0.02) : 2.5) * (this.mods.fast ? 1.8 : 1);
     if (this.weight() > this.capacity()) speed *= 0.65;
     if (p.fatigue > 85) speed *= 0.8;
     if (p.hp < 25) speed *= 0.85;
@@ -477,14 +677,28 @@ export class Game {
     if (tt === T.SWAMP) speed *= 0.7;
     if (tt === T.FIELD || tt === T.FOREST) speed *= 0.9;
     if (moving) {
+      const ox = p.x, oy = p.y;
       this.move(p, mx * speed * dt, my * speed * dt, 0.3);
+      const moved = Math.hypot(p.x - ox, p.y - oy);
+      this.stats.distance += moved;
+      if (p.running) this.xp('fitness', moved * 0.09);
+      else {
+        // sneaking past the dead
+        this.sneakT += dt;
+        if (this.sneakT > 1) {
+          this.sneakT = 0;
+          const near = this.zombies.some((z) => !z.dead && Math.hypot(z.x - p.x, z.y - p.y) < 9);
+          const chased = this.zombies.some((z) => !z.dead && z.state === 'chase' && Math.hypot(z.x - p.x, z.y - p.y) < 20);
+          if (near && !chased) this.xp('schleichen', 0.8);
+        }
+      }
       p.anim += dt * speed * 2.2;
       this.stepT -= dt;
       if (this.stepT <= 0) { this.stepT = p.running ? 0.28 : 0.42; this.onSound(this.stepSound(p.x, p.y), p.x, p.y); }
       p.noiseT -= dt;
       if (p.noiseT <= 0) {
         p.noiseT = 0.5;
-        this.noise(p.x, p.y, p.running ? 7 : 2.2);
+        this.noise(p.x, p.y, p.running ? 7 : 2.2 * (1 - this.skill('schleichen') * 0.07));
       }
     }
     // aiming
@@ -514,7 +728,7 @@ export class Game {
     if (input.consumeReload()) this.startReload();
 
     // --- stats
-    const runMul = p.running ? 1.8 : 1;
+    const runMul = p.running ? 1.8 * (1 - this.skill('fitness') * 0.05) : 1;
     if (!this.mods.needs) {
       p.hunger = Math.min(100, p.hunger + 3.2 * hours);
       p.thirst = Math.min(100, p.thirst + 4.6 * hours * runMul);
@@ -545,6 +759,10 @@ export class Game {
       this.save();
     }
     this.shake = Math.max(0, this.shake - dt * 3);
+    this.updateThrown(dt);
+    this.story.update(dt);
+    this.achT += dt;
+    if (this.achT > 2) { this.achT = 0; this.checkAchievements(); }
     this.updateGore(dt);
     this.updateWeather(dt);
   }
@@ -637,12 +855,12 @@ export class Game {
       if (Math.abs(da) > 0.95) continue;
       if (!this.los(p.x, p.y, z.x, z.y)) continue;
       const fatigueMul = p.fatigue > 85 ? 0.7 : 1;
-      this.hitZombie(z, dmg * this.rng.range(0.8, 1.25) * fatigueMul, w ? 0.35 : 0.6, p.weapon?.id ?? 'faust');
+      this.hitZombie(z, dmg * this.rng.range(0.8, 1.25) * fatigueMul * (1 + this.skill('kampf') * 0.06), w ? 0.35 : 0.6, p.weapon?.id ?? 'faust');
       hits++;
       if (hits >= (w ? 2 : 1)) break;
     }
     this.noise(p.x, p.y, w?.noise ?? 2);
-    if (hits && p.weapon && p.weapon.dur !== undefined) {
+    if (hits && p.weapon && p.weapon.dur !== undefined && !this.rng.chance(this.skill('kampf') * 0.05)) {
       p.weapon.dur -= 1;
       if (p.weapon.dur <= 0) {
         this.msg(`${ITEMS[p.weapon.id].name} ist zerbrochen!`, 'bad');
@@ -655,6 +873,8 @@ export class Game {
 
   private shoot(dmg: number, range: number, pellets: number) {
     const p = this.player;
+    this.stats.shots++;
+    this.xp('schiessen', 1);
     for (let k = 0; k < pellets; k++) {
       const a = p.angle + (pellets > 1 ? this.rng.range(-0.2, 0.2) : this.rng.range(-0.04, 0.04));
       const dx = Math.cos(a), dy = Math.sin(a);
@@ -672,7 +892,7 @@ export class Game {
         const perp = Math.abs(rx * dy - ry * dx);
         if (perp < 0.38) { best = z; bt = t; }
       }
-      if (best) this.hitZombie(best, dmg * this.rng.range(0.85, 1.2), 0.25, pellets > 1 && bt < 3 ? 'flinte-nah' : pellets > 1 ? 'flinte' : 'pistole');
+      if (best) this.hitZombie(best, dmg * this.rng.range(0.85, 1.2) * (1 + this.skill('schiessen') * 0.05), 0.25, pellets > 1 && bt < 3 ? 'flinte-nah' : pellets > 1 ? 'flinte' : 'pistole');
       this.tracers.push({ x0: p.x + dx * 0.5, y0: p.y + dy * 0.5, x1: p.x + dx * bt, y1: p.y + dy * bt, t: 0.06 });
     }
   }
@@ -682,6 +902,9 @@ export class Game {
     const p = this.player;
     z.hp -= dmg;
     z.hits = (z.hits ?? 0) + 1;
+    const gun = weapon === 'pistole' || weapon.startsWith('flinte');
+    this.stats.hits++;
+    if (!gun && weapon !== 'feuer') this.xp('kampf', 2);
     const a = Math.atan2(z.y - p.y, z.x - p.x);
     this.move(z, Math.cos(a) * knock, Math.sin(a) * knock, 0.28);
     z.stagger = 0.45;
@@ -701,6 +924,10 @@ export class Game {
       z.deadT = 0;
       z.fallDir = this.rng.chance(0.5) ? 1 : -1;
       p.kills++;
+      this.stats.kills++;
+      if (weapon === 'feuer') this.stats.fireKills++;
+      else if (gun) { this.stats.gunKills++; this.xp('schiessen', 6); }
+      else { this.stats.meleeKills++; this.xp('kampf', 6); }
       this.onSound('gurgle', z.x, z.y);
       setTimeout(() => this.onSound('thud', z.x, z.y), 450);
       if (gore === 'extrem') {
@@ -714,6 +941,7 @@ export class Game {
             life: 0, max: 3, kind: 'head', size: 7, color: '#8fa07f', rot: 0, vr: this.rng.range(-12, 12), look: z.look,
           });
           this.msg('Kopf ab!', 'good');
+          this.stats.decaps++;
           this.onSound('headpop', z.x, z.y);
         }
         if (weapon === 'flinte-nah' || (heavy && this.rng.chance(0.35))) {
@@ -782,8 +1010,9 @@ export class Game {
     }
   }
 
-  private puff(kind: 'splinter' | 'glass' | 'dust', x: number, y: number, n: number) {
-    const color = kind === 'splinter' ? '#a57d4d' : kind === 'glass' ? '#cfe8f2' : '#b8a888';
+  private puff(kind0: 'splinter' | 'glass' | 'dust' | 'smoke', x: number, y: number, n: number) {
+    const kind = kind0 === 'smoke' ? 'dust' : kind0;
+    const color = kind0 === 'smoke' ? '#2e2a28' : kind === 'splinter' ? '#a57d4d' : kind === 'glass' ? '#cfe8f2' : '#b8a888';
     for (let k = 0; k < n; k++) {
       const a = this.rng.range(0, Math.PI * 2), sp = this.rng.range(0.3, 1.6);
       this.particles.push({
@@ -872,7 +1101,7 @@ export class Game {
     if (w.kind !== 'gun') return false;
     if ((p.weapon.loaded ?? 0) >= w.magazine!) return false;
     if (!this.hasItem(w.ammo!)) return false;
-    p.reloadT = w.magazine! > 2 ? 1.6 : 1.2;
+    p.reloadT = (w.magazine! > 2 ? 1.6 : 1.2) * (1 - this.skill('schiessen') * 0.06);
     this.onSound('reload', p.x, p.y);
     this.msg('Lade nach …');
     return true;
@@ -935,7 +1164,7 @@ export class Game {
     const dark = this.darkness();
     const indoorsB = this.playerBuilding();
     let sight = (13 - dark * 6 + (this.hasLight() && dark > 0.5 ? 2 : 0)) * (1 - this.fog * 0.45) * (1 - this.rain * 0.15);
-    if (!p.running) sight *= 0.85;
+    if (!p.running) sight *= 0.85 * (1 - this.skill('schleichen') * 0.04);
     const active: Zombie[] = [];
     for (const z of this.zombies) {
       if (z.dead) { z.deadT += dt; continue; }
@@ -1111,6 +1340,7 @@ export class Game {
       p.bleeding = true;
       this.wound(true);
       this.onSound('bite', p.x, p.y);
+      this.stats.bitten++;
       if (!p.infected) { p.infected = true; p.infectedAt = this.time; }
       this.msg('Du wurdest gebissen!', 'bad');
     } else if (r < 0.3) {
@@ -1144,7 +1374,7 @@ export class Game {
         let t: Target | null = null;
         const o = w.obj[i];
         const c = w.containers.get(i);
-        if (c && (o === O.CONTAINER || o === O.CAR || o === O.CORPSE || o === O.SLEIGH)) {
+        if (c && (o === O.CONTAINER || o === O.CAR || o === O.CORPSE || o === O.SLEIGH || o === O.CRATE)) {
           t = { i, x: tx, y: ty, kind: 'container', label: `${CONTAINER_NAMES[c.type]} durchsuchen` };
         } else if (this.piles.has(i)) {
           t = { i, x: tx, y: ty, kind: 'container', label: 'Boden durchsuchen' };
@@ -1166,6 +1396,8 @@ export class Game {
           t = { i, x: tx, y: ty, kind: 'bed', label: 'Schlafen' };
         } else if (o === O.TABLE) {
           t = { i, x: tx, y: ty, kind: 'furniture', label: 'Tisch' };
+        } else if (o === O.TREE && this.hasItem('axt')) {
+          t = { i, x: tx, y: ty, kind: 'tree', label: 'Baum fällen (Bretter)' };
         }
         if (!t) continue;
         if (!t.alt && (t.kind === 'door' || t.kind === 'window') && (w.planks.get(i) ?? 0) < MAX_PLANKS) {
@@ -1183,8 +1415,11 @@ export class Game {
     const w = this.world;
     const p = this.player;
     switch (t.kind) {
-      case 'container':
+      case 'container': {
+        const c = w.containers.get(t.i);
+        if (c && c.type === 'abwurf' && !c.seen) { c.seen = true; this.stats.drops++; }
         return this.openContainer(t.i);
+      }
       case 'door': {
         if (w.planks.get(t.i)) { this.msg('Die Tür ist zugenagelt.', 'warn'); return null; }
         if (w.locked(t.i)) {
@@ -1236,6 +1471,23 @@ export class Game {
       case 'furniture':
         this.msg('Ein schwerer Tisch. Du kannst ihn schieben – zum Beispiel vor eine Tür.');
         return null;
+      case 'tree':
+        this.busy = {
+          t: 0, total: 4.5 * (1 - this.skill('zimmern') * 0.06), label: 'Fälle den Baum …',
+          done: () => {
+            if (w.obj[t.i] !== O.TREE) return;
+            w.set(t.i, O.NONE);
+            addItem(p.inv, makeItem('bretter', 2));
+            this.xp('zimmern', 6);
+            this.onSound('thud', t.x + 0.5, t.y + 0.5);
+            this.puff('splinter', t.x + 0.5, t.y + 0.5, 10);
+            this.msg('Baum gefällt: 2 Bretter.', 'good');
+            this.onInvChange();
+          },
+        };
+        for (let k = 0; k < 6; k++) setTimeout(() => { if (this.busy) this.onSound('hammer', t.x + 0.5, t.y + 0.5); }, 200 + k * 650);
+        this.noise(t.x + 0.5, t.y + 0.5, 9);
+        return null;
     }
   }
 
@@ -1267,11 +1519,13 @@ export class Game {
   forceDoor(t: Target) {
     const w = this.world;
     const tool = this.hasItem('brechstange') ? 'brechstange' : this.hasItem('axt') ? 'axt' : this.hasItem('hammer') ? 'hammer' : null;
-    const total = tool === 'brechstange' ? 2.2 : tool === 'axt' ? 3 : tool === 'hammer' ? 4 : 5.5;
+    const total = (tool === 'brechstange' ? 2.2 : tool === 'axt' ? 3 : tool === 'hammer' ? 4 : 5.5) * (1 - this.skill('zimmern') * 0.07);
     this.busy = {
       t: 0, total, label: tool === 'brechstange' ? 'Hebele die Tür auf …' : tool ? 'Schlage die Tür ein …' : 'Trete die Tür ein …',
       done: () => {
         if (w.obj[t.i] !== O.DOOR) return;
+        this.stats.doorsForced++;
+        this.xp('zimmern', 8);
         if (tool === 'brechstange') {
           w.unlocked.add(t.i);
           w.set(t.i, O.DOOR_OPEN);
@@ -1329,6 +1583,8 @@ export class Game {
         if (!FURNITURE.includes(w.obj[t.i]) || !this.canPlace(nx, ny, bid)) return;
         this.moveFurniture(t.i, w.idx(nx, ny));
         this.noise(t.x + 0.5, t.y + 0.5, 5);
+        this.stats.pushed++;
+        this.xp('zimmern', 2);
         if (w.blocksEntry(w.idx(nx, ny))) this.msg('Das blockiert den Eingang. Ein einzelner Zombie kommt hier nicht durch.', 'good');
       },
     };
@@ -1392,6 +1648,8 @@ export class Game {
   openContainer(i: number): Item[] {
     const c = this.world.containers.get(i)!;
     if (!c.items) {
+      this.stats.searched++;
+      if (c.type === 'schlitten') this.sleighFound = true;
       const x = i % this.world.W, y = Math.floor(i / this.world.W);
       let s = Math.floor(hash2(x, y, this.world.seed) * 1e9);
       const rnd = () => {
@@ -1433,7 +1691,7 @@ export class Game {
       if (blocked) { this.msg('Etwas steht im Weg.', 'warn'); return; }
     }
     this.busy = {
-      t: 0, total: 2.2, label: 'Verbarrikadiere …',
+      t: 0, total: 2.2 * (1 - this.skill('zimmern') * 0.07), label: 'Verbarrikadiere …',
       done: () => {
         if (!this.hasItem('hammer') || !this.hasItem('bretter') || !this.hasItem('naegel', 2)) return;
         if (w.obj[t.i] === O.DOOR_OPEN && !w.doorBroken(t.i)) w.set(t.i, O.DOOR);
@@ -1441,6 +1699,8 @@ export class Game {
         this.consume('bretter', 1);
         this.consume('naegel', 2);
         w.planks.set(t.i, (w.planks.get(t.i) ?? 0) + 1);
+        this.stats.barricades++;
+        this.xp('zimmern', 12);
         this.onSound('hammer', t.x + 0.5, t.y + 0.5);
         w.modified.add(t.i);
         w.onChange(t.i);
@@ -1486,6 +1746,7 @@ export class Game {
     if (p.infected && (this.time - p.infectedAt) / 60 > 8) this.hurt(hours * 4.5, 'Infektion');
     this.msg(`Du hast ${hours.toFixed(1).replace('.', ',')} Stunden geschlafen.`, 'good');
     this.onSound('sleep', p.x, p.y);
+    this.stats.slept++;
     if (p.wounds) p.wounds = p.wounds.filter((wd) => wd.bite || Math.random() > hours / 8);
     this.save();
   }
@@ -1500,6 +1761,7 @@ export class Game {
         if (d.thirst) p.thirst = Math.max(0, Math.min(100, p.thirst - d.thirst));
         this.msg(`${d.name} ${d.kind === 'food' ? 'gegessen' : 'getrunken'}.`, 'good');
         this.onSound(d.kind === 'food' ? 'eat' : 'drink', p.x, p.y);
+        if (d.kind === 'food') this.stats.ate++; else this.stats.drank++;
         this.consumeOne(it);
         break;
       case 'med':
@@ -1517,9 +1779,10 @@ export class Game {
         }
         if (d.stopsBleeding && p.bleeding) { p.bleeding = false; this.msg('Die Blutung ist gestoppt.', 'good'); }
         else if (d.stopsBleeding && !d.heal) { this.msg('Du blutest gerade nicht.'); return; }
-        if (d.stopsBleeding) for (const wd of p.wounds ?? []) wd.bandaged = true;
+        if (d.stopsBleeding) { for (const wd of p.wounds ?? []) wd.bandaged = true; this.stats.bandaged++; }
+        this.xp('medizin', d.stopsBleeding ? 8 : 4);
         this.onSound(d.stopsBleeding ? 'bandage' : 'pills', p.x, p.y);
-        if (d.heal) p.hp = Math.min(100, p.hp + d.heal);
+        if (d.heal) p.hp = Math.min(100, p.hp + d.heal * (1 + this.skill('medizin') * 0.1));
         this.consumeOne(it);
         break;
       case 'melee':
@@ -1531,10 +1794,14 @@ export class Game {
       case 'bag':
         this.wearBag(it);
         return;
+      case 'throw':
+        this.throwItem(it);
+        break;
       case 'ammo':
         if (!this.startReload()) this.msg('Rüste zuerst eine passende Waffe aus.');
         break;
       case 'tool':
+        if (it.id === 'funkgeraet') { this.onRadio(); return; }
         if (it.id === 'geschenk') {
           const r = this.rng;
           const got = r.pick(['lebkuchen', 'schokolade', 'gluehwein', 'erstehilfe', 'mun9', 'machete', 'verband', 'taschenlampe', 'naehzeug', 'axt']);
@@ -1571,6 +1838,7 @@ export class Game {
     if (k < 0) return;
     list.splice(k, 1);
     addItem(this.player.inv, it);
+    this.stats.looted++;
     this.onSound('pickup', this.player.x, this.player.y);
     // auto equip the first weapon found
     const d = ITEMS[it.id];
@@ -1629,6 +1897,10 @@ export class Game {
       containers,
       piles: [...this.piles],
       unlocked: [...w.unlocked],
+      stats: this.stats,
+      achieved: [...this.achieved],
+      flags: { sleigh: this.sleighFound },
+      story: this.story.save(),
     };
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch { /* storage blocked or full */ }
   }
@@ -1677,6 +1949,13 @@ export class Game {
     for (const [i, type, items] of data.containers) w.containers.set(i, { type, items });
     for (const i of data.piles) g.piles.add(i);
     for (const i of data.unlocked ?? []) w.unlocked.add(i);
+    if (data.stats) g.stats = { ...EMPTY_STATS, ...data.stats };
+    for (const a of data.achieved ?? []) g.achieved.add(a);
+    g.sleighFound = !!data.flags?.sleigh;
+    if (data.story) g.story.load(data.story);
+    else if (!g.hasItem('funkgeraet')) g.player.inv.push(makeItem('funkgeraet')); // older saves: hand out the radio
+    // crates dropped from the sky
+    for (const d of g.story.drops) { const i = w.idx(Math.floor(d.x), Math.floor(d.y)); if (!w.containers.has(i)) w.containers.set(i, { type: 'abwurf', items: [] }); }
     return g;
   }
 }

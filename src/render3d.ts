@@ -104,6 +104,11 @@ export class Renderer3D {
   private graffiti = new Map<string, { tex: THREE.CanvasTexture; aspect: number }>();
   private shadows!: THREE.InstancedMesh;
   private doors!: THREE.InstancedMesh;
+  private things!: THREE.InstancedMesh;
+  private ship!: THREE.Group;
+  private dinghy!: THREE.Group;
+  private heli!: THREE.Group;
+  private rotor!: THREE.Mesh;
   private decals!: THREE.InstancedMesh;
   private decalNext = 0;
   private pools!: THREE.InstancedMesh;
@@ -273,7 +278,12 @@ export class Renderer3D {
     this.doors.count = 0;
     this.doors.castShadow = true;
     this.doors.setColorAt(0, new THREE.Color('#6b4423'));
-    this.scene.add(this.shadows, this.decals, this.pools, this.bits, this.smoke, this.doors);
+    this.things = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x111111 }), 30);
+    this.things.frustumCulled = false;
+    this.things.count = 0;
+    this.things.setColorAt(0, new THREE.Color(1, 1, 1));
+    this.scene.add(this.shadows, this.decals, this.pools, this.bits, this.smoke, this.doors, this.things);
+    this.buildRescueModels();
     for (const d of game.decals) this.addDecal(d);
     game.onDecal = (d) => this.addDecal(d);
 
@@ -429,6 +439,7 @@ export class Renderer3D {
     this.updatePeople();
     this.updateGore();
     this.updateFires();
+    this.updateRescue();
     this.updateRain(dt);
     this.updateAsh(dt);
     this.updateHighlight();
@@ -437,6 +448,97 @@ export class Renderer3D {
   }
 
   // ------------------------------------------------------------------ world chunks
+
+  /** the navy ship, its rubber boat and the helicopter */
+  private buildRescueModels() {
+    const mk = (fill: (b: Batch) => void) => { const b = new Batch(); fill(b); const m = b.mesh(this.mat.prop)!; m.castShadow = true; return m; };
+    this.ship = new THREE.Group();
+    this.ship.add(mk((b) => {
+      b.box(-5, -0.4, -1.3, 4, 1.1, 1.3, '#5a646c');
+      b.add(new THREE.CylinderGeometry(0.01, 1.3, 2.2, 4, 1).rotateZ(-Math.PI / 2).rotateX(Math.PI / 4).scale(1, 0.75, 1).translate(5.1, 0.35, 0), col('#5a646c'));
+      b.box(-5, 1.1, -1.32, 4, 1.18, 1.32, '#3a4248');
+      b.box(-2.5, 1.1, -0.9, 0.8, 2.3, 0.9, '#6e7880');
+      b.box(-1.8, 2.3, -0.7, 0.3, 3.1, 0.7, '#7a848c');
+      b.box(-1.0, 2.5, -0.72, 0.2, 2.8, 0.72, '#1a2a3a');
+      b.box(-1.3, 3.1, -0.05, -1.2, 5.2, 0.05, '#2a2a2a');
+      b.box(-1.9, 4.6, -0.6, -0.6, 4.65, 0.6, '#2a2a2a');
+      b.box(2.6, 1.18, -0.25, 3.4, 1.6, 0.25, '#4a545c');
+      b.box(3.0, 1.38, -0.05, 4.0, 1.46, 0.05, '#3a3a3a');
+      b.box(-5.02, 0.2, -0.5, -4.98, 0.8, 0.5, '#e8e4d8');
+    }));
+    this.ship.visible = false;
+    this.dinghy = new THREE.Group();
+    this.dinghy.add(mk((b) => {
+      b.add(new THREE.CapsuleGeometry(0.22, 1.6, 4, 8).rotateZ(Math.PI / 2).translate(0, 0.22, 0.55), col('#2a2a2e'));
+      b.add(new THREE.CapsuleGeometry(0.22, 1.6, 4, 8).rotateZ(Math.PI / 2).translate(0, 0.22, -0.55), col('#2a2a2e'));
+      b.box(-0.9, 0.05, -0.6, 0.9, 0.15, 0.6, '#3a3a40');
+      b.box(-1.1, 0.15, -0.3, -0.9, 0.7, 0.3, '#1a1a1a');
+      b.box(0.9, 0.12, -0.55, 1.1, 0.35, 0.55, '#2a2a2e');
+    }));
+    this.dinghy.visible = false;
+    this.heli = new THREE.Group();
+    this.heli.add(mk((b) => {
+      b.box(-1.1, 0.5, -0.5, 1.0, 1.45, 0.5, '#3e4a32');
+      b.box(0.6, 0.65, -0.46, 1.25, 1.35, 0.46, '#6a8aa8');
+      b.box(-3.2, 1.0, -0.13, -1.1, 1.25, 0.13, '#3e4a32');
+      b.box(-3.3, 1.0, -0.04, -2.9, 1.9, 0.04, '#3e4a32');
+      b.box(-1.0, 0.0, -0.62, 1.1, 0.06, -0.54, '#1a1a1a');
+      b.box(-1.0, 0.0, 0.54, 1.1, 0.06, 0.62, '#1a1a1a');
+      for (const x of [-0.6, 0.6]) for (const z of [-0.58, 0.58]) b.box(x - 0.03, 0.06, z - 0.03, x + 0.03, 0.55, z + 0.03, '#1a1a1a');
+      b.box(-0.1, 1.45, -0.1, 0.1, 1.65, 0.1, '#1a1a1a');
+      b.box(-0.6, 0.9, -0.51, 0.2, 1.1, -0.5, '#e8e4d8');
+    }));
+    this.rotor = mk((b) => { b.box(-2.6, 0, -0.1, 2.6, 0.04, 0.1, '#111111'); b.box(-0.1, 0, -2.6, 0.1, 0.04, 2.6, '#111111'); });
+    this.rotor.position.y = 1.66;
+    this.heli.add(this.rotor);
+    this.heli.visible = false;
+    this.scene.add(this.ship, this.dinghy, this.heli);
+  }
+
+  private updateRescue() {
+    const g = this.game, st = g.story, t = this.time;
+    const r = st.rescue;
+    const around = g.day === st.rescueDay && g.hour >= 5 && g.hour < 10.3 && !g.won;
+    this.ship.visible = around;
+    if (around) {
+      const a = Math.atan2(r.sea.y, r.sea.x);
+      this.ship.position.set(r.x + r.sea.x * 14, Math.sin(t * 0.7) * 0.05, r.y + r.sea.y * 14);
+      this.ship.rotation.set(Math.sin(t * 0.5) * 0.015, -a + Math.PI / 2, 0);
+    }
+    this.dinghy.visible = st.shipActive && g.hour >= 6;
+    if (this.dinghy.visible) {
+      this.dinghy.position.set(r.x + r.sea.x * 0.9, 0, r.y + r.sea.y * 0.9);
+      this.dinghy.rotation.y = -Math.atan2(r.sea.y, r.sea.x);
+    }
+    const f = st.flyover;
+    if (f) {
+      const k = f.t / f.dur;
+      this.heli.visible = true;
+      this.heli.position.set(f.x0 + (f.x1 - f.x0) * k, 9, f.y0 + (f.y1 - f.y0) * k);
+      this.heli.rotation.set(0, -Math.atan2(f.y1 - f.y0, f.x1 - f.x0), -0.15);
+    } else if (st.heliActive) {
+      const land = Math.min(1, Math.max(0, (g.hour - 11.5) / 0.5));
+      this.heli.visible = true;
+      this.heli.position.set(st.heli.x, (1 - land) * 14, st.heli.y);
+      this.heli.rotation.set(0, 0.6, 0);
+    } else this.heli.visible = false;
+    if (this.heli.visible) this.rotor.rotation.y = t * 30;
+  }
+
+  /** something outdoors changed (a tree felled, a crate dropped): build that piece of land again */
+  private rebuildChunkAt(x: number, y: number) {
+    const cx = Math.floor(x / CH), cy = Math.floor(y / CH), key = cy * 1000 + cx;
+    const ch = this.chunks.get(key);
+    if (!ch) return;
+    this.scene.remove(ch.group);
+    ch.group.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); });
+    for (const id of ch.buildings) {
+      const b = this.bm.get(id);
+      if (b) { b.label?.material.dispose(); this.bm.delete(id); }
+    }
+    this.chunks.delete(key);
+    this.buildChunk(cx, cy);
+  }
 
   private loadChunks() {
     const w = this.game.world;
@@ -717,6 +819,18 @@ export class Renderer3D {
         // rust and broken glass
         b.add(new THREE.BoxGeometry(0.4, 0.02, 0.3).translate(0.3, flipped ? 0.83 : 0.655, 0.2).rotateY(rot).translate(cx, 0, cz), col('#6a3a1a'));
         if (burning) fires.push({ x: cx, y: cz, flame: true });
+        break;
+      }
+      case O.CRATE: {
+        // a supply crate under a spent parachute, red smoke curling up
+        blob(1.2);
+        b.box(cx - 0.4, 0, cz - 0.4, cx + 0.4, 0.62, cz + 0.4, col('#5a6a3a', 0.05, x));
+        b.box(cx - 0.42, 0.12, cz - 0.42, cx + 0.42, 0.18, cz + 0.42, '#2a2a2a');
+        b.box(cx - 0.42, 0.46, cz - 0.42, cx + 0.42, 0.52, cz + 0.42, '#2a2a2a');
+        b.box(cx - 0.12, 0.3, cz + 0.41, cx + 0.12, 0.4, cz + 0.43, '#e8e4d8');
+        b.add(new THREE.CylinderGeometry(1.3, 1.5, 0.04, 10).translate(cx + 1.1, 0.02, cz + 0.6), col('#e86a20'));
+        b.add(new THREE.CylinderGeometry(0.7, 0.9, 0.05, 10).translate(cx + 1.0, 0.03, cz + 0.5), col('#f4f0e8'));
+        fires.push({ x: cx, y: cz, flame: false });
         break;
       }
       case O.SLEIGH: {
@@ -1080,7 +1194,7 @@ export class Renderer3D {
   private tileChanged(i: number) {
     const w = this.game.world;
     const id = w.bid[i];
-    if (id < 0) return;
+    if (id < 0) { this.rebuildChunkAt(i % w.W, Math.floor(i / w.W)); return; }
     const bm = this.bm.get(id);
     if (bm) { this.buildOpenings(w.buildings[id], bm); this.rebuildFurniture(w.buildings[id], bm); }
   }
@@ -1189,15 +1303,37 @@ export class Renderer3D {
     const all: { x: number; y: number; d: number; flame: boolean }[] = [];
     for (const ch of this.chunks.values()) for (const f of ch.fires) all.push({ ...f, d: Math.hypot(f.x - p.x, f.y - p.y) });
     all.sort((a, b) => a.d - b.d);
+    // fires you started and zombies burning: always drawn first
+    const live: { x: number; y: number; h: number; s: number }[] = [];
+    for (const fz of this.game.fires) {
+      const k = Math.min(1, fz.t * 4) * (fz.t > fz.dur - 2 ? Math.max(0, (fz.dur - fz.t) / 2) : 1);
+      for (let n = 0; n < 7; n++) {
+        const a = n * 0.9 + fz.x, rr = n === 0 ? 0 : fz.r * 0.65 * ((n * 37) % 10) / 10 + 0.3;
+        live.push({ x: fz.x + Math.cos(a) * rr, y: fz.y + Math.sin(a) * rr, h: 0.35, s: k * (0.8 + (n % 3) * 0.2) });
+      }
+      all.unshift({ x: fz.x, y: fz.y, d: 0, flame: true });
+    }
+    for (const z of this.visible) if (!z.dead && z.burn && z.burn > 0) live.push({ x: z.x, y: z.y, h: 0.9, s: 0.9 });
+    const st = this.game.story;
+    if (st.shipActive) all.unshift({ x: st.rescue.x, y: st.rescue.y, d: 0, flame: false });
+    if (st.heliActive) all.unshift({ x: st.heli.x + 3, y: st.heli.y, d: 0, flame: false });
     // sprites for the nearest fires
-    while (this.flames.length < Math.min(24, all.length * 3)) {
+    while (this.flames.length < Math.min(64, all.length * 3 + live.length)) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.flame, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
       this.flames.push(s);
       this.scene.add(s);
     }
     let n = 0;
     const t = this.time;
-    for (const f of all.filter((q) => q.flame).slice(0, 8)) {
+    for (const f of live) {
+      if (n >= this.flames.length) break;
+      const s = this.flames[n++];
+      const fl = Math.sin(t * 13 + f.x * 3 + f.y) * 0.5 + 0.5;
+      s.visible = f.s > 0.05;
+      s.position.set(f.x, f.h + fl * 0.12 * f.s, f.y);
+      s.scale.set((0.7 + fl * 0.25) * f.s, (1.1 + fl * 0.6) * f.s, 1);
+    }
+    for (const f of all.filter((q) => q.flame && q.d > 0).slice(0, 8)) {
       for (let k = 0; k < 3 && n < this.flames.length; k++, n++) {
         const s = this.flames[n];
         const fl = Math.sin(t * 11 + k * 2 + f.x) * 0.5 + 0.5;
@@ -1543,6 +1679,7 @@ export class Renderer3D {
     };
     for (const z of this.visible) {
       const lk = this.looks(z.look);
+      if (z.burnt) { lk.shirt = '#1e1a18'; lk.pants = '#1a1816'; lk.skin = '#3a2e28'; lk.hair = 'bald'; }
       if (z.dead) {
         const fall = Math.min(1, z.deadT / 0.45);
         this.person('z', z.x, z.y, z.angle, { ...lk, phase: 0, moving: false, zombie: true, headless: z.headless, fall: fall * fall, fallDir: z.fallDir, wounds: this.zombieWounds(z.look, z.hits ?? 0) });
@@ -1566,6 +1703,26 @@ export class Renderer3D {
       }
     this.pools.count = pools;
     this.pools.instanceMatrix.needsUpdate = true;
+    // bottles and clocks flying, clocks ringing on the ground
+    let tn = 0;
+    for (const q of game.projectiles) {
+      if (tn >= 30) break;
+      const f = Math.min(1, q.t / q.dur);
+      const h = 1.3 + Math.sin(f * Math.PI) * 2.2 - f * 1.2;
+      this.m4.makeRotationY(this.time * 12).multiply(this.mT.makeRotationZ(this.time * 9)).scale(new THREE.Vector3(0.12, 0.26, 0.12)).setPosition(q.x, h, q.y);
+      this.things.setMatrixAt(tn, this.m4);
+      this.things.setColorAt(tn++, this.c3.set(q.id === 'molotow' ? '#6a8a4a' : '#c0392b'));
+    }
+    for (const a of game.alarms) {
+      if (tn >= 30) break;
+      const shake = Math.sin(this.time * 60) * 0.04;
+      this.m4.makeRotationY(shake * 3).scale(new THREE.Vector3(0.2, 0.18, 0.1)).setPosition(a.x + shake, 0.1, a.y);
+      this.things.setMatrixAt(tn, this.m4);
+      this.things.setColorAt(tn++, this.c3.set(Math.floor(this.time * 4) % 2 ? '#ff3a2a' : '#c0392b'));
+    }
+    this.things.count = tn;
+    this.things.instanceMatrix.needsUpdate = true;
+    if (this.things.instanceColor) this.things.instanceColor.needsUpdate = true;
     // doors knocked flat into the room
     const fd = game.fallenDoors;
     this.doors.count = Math.min(fd.length, 40);
@@ -1621,12 +1778,16 @@ export class Renderer3D {
       const d = ITEMS[id];
       const b = new Batch();
       const len = d.kind === 'gun' ? (id === 'flinte' ? 0.9 : 0.35) : Math.min(1.2, (d.reach ?? 1) * 0.85);
-      const wood = ['axt', 'schaufel', 'schlaeger', 'hammer'].includes(id);
+      const wood = ['axt', 'schaufel', 'schlaeger', 'hammer', 'nagelschlaeger', 'speer'].includes(id);
       b.box(-0.08, -0.03, -0.03, len, 0.03, 0.03, d.kind === 'gun' ? '#222222' : wood ? '#8a6038' : '#a8aeb4');
       if (id === 'axt') b.box(len - 0.12, -0.02, -0.18, len, 0.02, 0.05, '#c0c6cb');
       if (id === 'schaufel') b.box(len - 0.05, -0.12, -0.1, len + 0.25, 0.02, 0.1, '#8a9096');
       if (id === 'hammer') b.box(len - 0.06, -0.06, -0.1, len + 0.04, 0.06, 0.1, '#555555');
-      if (id === 'schlaeger') b.box(len * 0.55, -0.055, -0.055, len, 0.055, 0.055, '#9a6a40');
+      if (id === 'schlaeger' || id === 'nagelschlaeger') b.box(len * 0.55, -0.055, -0.055, len, 0.055, 0.055, '#9a6a40');
+      if (id === 'nagelschlaeger') for (let k = 0; k < 6; k++) { const x0 = len * (0.62 + k * 0.06); const up = k % 2 ? 1 : -1; b.box(x0, up > 0 ? 0.05 : -0.1, -0.01, x0 + 0.015, up > 0 ? 0.1 : -0.05, 0.01, '#c8ccd0'); }
+      if (id === 'speer') b.box(len, -0.03, -0.012, len + 0.22, 0.03, 0.012, '#d0d4d8');
+      if (id === 'machete') b.box(0.1, -0.06, -0.01, len, 0.04, 0.01, '#c8ccd0');
+      if (id === 'pfanne') b.add(new THREE.CylinderGeometry(0.17, 0.15, 0.05, 12).rotateX(Math.PI / 2).translate(len + 0.12, 0, 0), col('#2a2a2e'));
       if (d.kind === 'gun') b.box(0.02, -0.15, -0.03, 0.1, 0, 0.03, '#222222');
       const mesh = b.mesh(this.mat.prop);
       this.weapon.geometry.dispose();
@@ -1645,13 +1806,13 @@ export class Renderer3D {
   // ------------------------------------------------------------------ blood
 
   private addDecal(d: { x: number; y: number; r: number; a: number; kind: string; seed: number }) {
-    if (d.kind !== 'shell' && settings.gore === 'aus') return;
+    if (d.kind !== 'shell' && d.kind !== 'scorch' && settings.gore === 'aus') return;
     const i = this.decalNext;
     this.decalNext = (this.decalNext + 1) % this.decals.instanceMatrix.count;
     const s = d.kind === 'shell' ? 0.08 : d.kind === 'drip' ? Math.max(0.12, d.r * 2.5) : d.r * 3.2;
     this.m4.makeRotationY(d.a + d.seed).scale(new THREE.Vector3(s, 1, s)).setPosition(d.x, 0.015 + (i % 7) * 0.0006, d.y);
     this.decals.setMatrixAt(i, this.m4);
-    this.decals.setColorAt(i, this.c3.set(d.kind === 'shell' ? '#c9a227' : d.seed % 2 ? '#5a0505' : '#760a0a'));
+    this.decals.setColorAt(i, this.c3.set(d.kind === 'shell' ? '#c9a227' : d.kind === 'scorch' ? '#14110e' : d.seed % 2 ? '#5a0505' : '#760a0a'));
     this.decals.count = Math.max(this.decals.count, i + 1);
     this.decals.instanceMatrix.needsUpdate = true;
     if (this.decals.instanceColor) this.decals.instanceColor.needsUpdate = true;

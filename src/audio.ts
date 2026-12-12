@@ -7,7 +7,7 @@ type Sound =
   | 'step' | 'swing' | 'hit' | 'gore' | 'shot' | 'shotgun' | 'reload' | 'door' | 'glass' | 'hammer' | 'bang'
   | 'groan' | 'growl' | 'hurt' | 'eat' | 'drink' | 'pickup' | 'click' | 'death' | 'smash'
   | 'step_gras' | 'step_holz' | 'step_wasser' | 'whoosh' | 'headpop' | 'thud' | 'boom' | 'scream' | 'gurgle'
-  | 'intro' | 'climb' | 'push' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
+  | 'intro' | 'climb' | 'push' | 'levelup' | 'achieve' | 'radio' | 'heli' | 'horn' | 'fire' | 'throw' | 'ring' | 'glassbreak' | 'craft' | 'plane' | 'ui' | 'open' | 'close' | 'equip' | 'bandage' | 'empty' | 'break' | 'sleep' | 'pills' | 'zombiehit' | 'bite';
 
 const VOLUME = { aus: 0, leise: 0.35, normal: 0.7, laut: 1 };
 
@@ -199,6 +199,43 @@ export function play(name: Sound, dist = 0, pan = 0) {
       env(g, 0.5, 0.08, 0.65); s.connect(f).connect(g).connect(out);
       tone('sawtooth', 70, 60, 0.7, 0.06, out); break;
     }
+    case 'levelup': [523, 659, 784, 1046].forEach((f, k) => setTimeout(() => { if (ctx) tone('triangle', f, f, 0.14, 0.14, out); }, k * 70)); break;
+    case 'achieve': [392, 523, 659, 784, 1046, 1318].forEach((f, k) => setTimeout(() => { if (ctx) { tone('triangle', f, f, 0.25, 0.12, out); tone('sine', f * 2, f * 2, 0.2, 0.04, out); } }, k * 60)); break;
+    case 'radio': {
+      // a burst of static, then a carrier tone
+      burst(0.5, 0.25, 'bandpass', 2200, out, 0.8, 0.01);
+      setTimeout(() => { if (ctx) { burst(0.25, 0.15, 'highpass', 3000, out); tone('sine', 1000, 1000, 0.12, 0.06, out); } }, 450);
+      break;
+    }
+    case 'heli': {
+      // rotor thumps passing overhead
+      const n = 60;
+      for (let k = 0; k < n; k++) setTimeout(() => {
+        if (!ctx) return;
+        const v = Math.sin((k / n) * Math.PI);
+        burst(0.06, 0.12 + v * 0.45, 'lowpass', 300 + v * 200, out, 1, 0.005);
+      }, k * 110);
+      break;
+    }
+    case 'plane': { const s = noise(6); const f = filtered('lowpass', 500, 0.7); const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.35, ctx.currentTime + 2.5); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 6); s.connect(f).connect(g).connect(out); break; }
+    case 'horn': {
+      // a ship's horn: deep and long, twice
+      for (const at of [0, 2.6]) {
+        const t = ctx.currentTime + at;
+        for (const f of [73, 110, 146]) {
+          const o = ctx.createOscillator(); const g = ctx.createGain(); const fl = filtered('lowpass', 600, 1);
+          o.type = 'sawtooth'; o.frequency.value = f;
+          g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.25); g.gain.setValueAtTime(0.18, t + 1.8); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.3);
+          o.connect(fl).connect(g).connect(out); o.start(t); o.stop(t + 2.4);
+        }
+      }
+      break;
+    }
+    case 'fire': burst(0.9, 0.55, 'lowpass', 900, out, 0.7, 0.02); burst(0.3, 0.4, 'bandpass', 2000, out, 1, 0.005); tone('sine', 90, 40, 0.5, 0.5, out); break;
+    case 'throw': { const s = noise(0.25); const f = filtered('bandpass', 900, 2); const g = ctx.createGain(); f.frequency.setValueAtTime(600, ctx.currentTime); f.frequency.exponentialRampToValueAtTime(1800, ctx.currentTime + 0.2); env(g, 0.35, 0.05, 0.2); s.connect(f).connect(g).connect(out); break; }
+    case 'glassbreak': for (let k = 0; k < 7; k++) tone('triangle', 2000 + Math.random() * 4000, 1200, 0.15 + Math.random() * 0.3, 0.1, out); burst(0.25, 0.5, 'highpass', 2500, out); break;
+    case 'ring': for (let k = 0; k < 8; k++) setTimeout(() => { if (ctx) tone('square', k % 2 ? 2400 : 2000, k % 2 ? 2400 : 2000, 0.06, 0.07, out); }, k * 70); break;
+    case 'craft': burst(0.08, 0.3, 'bandpass', 1500, out, 3); setTimeout(() => { if (ctx) { burst(0.08, 0.3, 'bandpass', 1100, out, 3); tone('triangle', 880, 1320, 0.12, 0.08, out); } }, 160); break;
     case 'thud': tone('sine', 85, 35, 0.4, 0.8, out); burst(0.25, 0.4, 'lowpass', 400, out); break;
     case 'boom': {
       tone('sine', 70, 28, 2.2, 1.0, out); tone('triangle', 140, 50, 1.2, 0.35, out);

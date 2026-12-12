@@ -5,6 +5,7 @@ import { Renderer } from './render';
 import { Renderer3D, webglAvailable } from './render3d';
 import { UI } from './ui';
 import { icon } from './icons';
+import { ACHIEVEMENTS } from './progress';
 import { Menu } from './menu';
 import { playIntro } from './intro';
 import { unlockAudio, play, setVolume, updateAmbience } from './audio';
@@ -49,17 +50,42 @@ function start(g: Game) {
   ui.onQuit = showTitle;
   g.onDeath = () => {
     const days = Math.floor(g.time / 60 / 24), hours = Math.floor((g.time / 60) % 24);
+    $('end-title').textContent = 'DIE HOFFNUNG IST GESTORBEN';
+    $('death').classList.remove('won');
     $('death-text').innerHTML =
       `Du hast <b>${days} Tage und ${hours} Stunden</b> auf der Insel Nadeschda überlebt.<br>` +
-      `Todesursache: <b>${g.deathCause}</b> · Getötete Zombies: <b>${g.player.kills}</b><br>` +
-      `<small>Insel-Nummer ${g.world.seed}</small>`;
+      `Todesursache: <b>${g.deathCause}</b><br><small>Insel-Nummer ${g.world.seed}</small>`;
+    $('end-stats').innerHTML = endStats(g);
     lastOpts = g.opts;
     setTimeout(() => { $("death").hidden = false; }, 4200);
+  };
+  g.onWin = () => {
+    const days = Math.floor(g.time / 60 / 24), hours = Math.floor((g.time / 60) % 24);
+    $('end-title').textContent = 'GERETTET!';
+    $('death').classList.add('won');
+    $('death-text').innerHTML = `${g.winText}<br>Du hast <b>${days} Tage und ${hours} Stunden</b> auf der Insel Nadeschda überlebt.<br><small>Insel-Nummer ${g.world.seed}</small>`;
+    $('end-stats').innerHTML = endStats(g);
+    lastOpts = g.opts;
+    play('achieve');
+    setTimeout(() => { $("death").hidden = false; }, 1500);
   };
   $('title').hidden = true;
   $('death').hidden = true;
   input.releaseAll();
   tryFullscreen();
+}
+
+/** the numbers of a run and the achievements earned in it */
+function endStats(g: Game) {
+  const s = g.stats;
+  const km = (s.distance / 1000).toFixed(1).replace('.', ',');
+  const cells: [string, string | number][] = [
+    ['Zombies erledigt', s.kills], ['Köpfe ab', s.decaps], ['Verbrannt', s.fireKills], ['Schüsse', s.shots],
+    ['Durchsucht', s.searched], ['Gebaut', s.crafted], ['Bretter genagelt', s.barricades], ['Gelaufen', `${km} km`],
+  ];
+  const ach = [...g.achieved].map((id) => ACHIEVEMENTS.find((a) => a.id === id)?.name).filter(Boolean);
+  return cells.map(([k, v]) => `<div class="st"><span>${k}</span><b>${v}</b></div>`).join('') +
+    (ach.length ? `<div class="ach">${ach.map((n) => `<span>${icon('pokal')}${n}</span>`).join('')}</div>` : '');
 }
 
 function showTitle() {

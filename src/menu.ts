@@ -4,12 +4,14 @@ import {
   settings, setSetting, resetSettings, modsUnlocked, setModsUnlocked, Settings, GameOptions, DEFAULT_OPTIONS, DIFFICULTY, Difficulty, StartTime,
 } from './settings';
 import { LEVEL_NAMES, currentLevel } from './quality';
+import { ACHIEVEMENTS, unlockedAchievements } from './progress';
+import { icon } from './icons';
 import {
   character, setCharacter, drawPreview, SKINS, HAIR_COLORS, SHIRTS, PANTS, HAIR_NAMES, BEARD_NAMES, HairStyle, Beard,
 } from './character';
 
 /** shown in the menus, so you can tell which build you are playing */
-export const VERSION = '1.8 · Weihnachten & Animationen';
+export const VERSION = '2.0 · Rettung, Bauen & Fähigkeiten';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -97,26 +99,31 @@ export function buildHelp(): HTMLElement {
   const box = el('div', 'help-page');
   box.innerHTML = `
     <h3>Ziel</h3>
-    <p>Überlebe so lange wie möglich auf der Insel Nadeschda. Durchsuche Häuser nach Essen, Wasser, Waffen und Werkzeug, verbarrikadiere dich und meide die Horden.</p>
+    <p>Überlebe auf der Insel Nadeschda, bis die Rettung kommt. Hör dir mit deinem <b>Kurbelradio</b> den Notfunk an: Er verrät dir, wann und wo ein Schiff anlegt. Verpasst du es, gibt es noch eine letzte Chance. Durchsuche Häuser, baue Waffen, verbarrikadiere dich und meide die Horden.</p>
     <h3>Steuerung</h3>
     <table>
-      <tr><td>Laufen</td><td>WASD / Pfeiltasten · Handy: Bildschirm ziehen</td></tr>
-      <tr><td>Rennen</td><td>Shift · Handy: 🏃 (macht Lärm!)</td></tr>
-      <tr><td>Angreifen</td><td>Linksklick / Leertaste · Handy: ⚔️ (zielt automatisch)</td></tr>
-      <tr><td>Benutzen</td><td>E · Handy: ✋ (Türen, Fenster, Schränke, Brunnen, Betten)</td></tr>
-      <tr><td>Verbarrikadieren</td><td>B · Handy: 🔨 (Hammer + Bretter + 2 Nägel)</td></tr>
-      <tr><td>Rucksack · Karte</td><td>I · M · Handy: 🎒 · 🗺️</td></tr>
-      <tr><td>Waffe wechseln · Nachladen</td><td>Q · R · Handy: Waffe antippen · ⟳</td></tr>
-      <tr><td>Pause</td><td>Esc · Handy: ⏸</td></tr>
+      <tr><td>Laufen · Rennen</td><td>WASD / Pfeiltasten · Shift · Handy: Joystick · Rennen (macht Lärm!)</td></tr>
+      <tr><td>Angreifen</td><td>Linksklick / Leertaste · Handy: roter Knopf (zielt automatisch)</td></tr>
+      <tr><td>Benutzen</td><td>E · Handy: Hand (Türen, Fenster, Klettern, Schränke, Betten, Bäume)</td></tr>
+      <tr><td>Zweite Aktion</td><td>B · Handy: Knopf daneben (Verbarrikadieren, Aufbrechen, Möbel schieben)</td></tr>
+      <tr><td>Rucksack · Bauen · Karte</td><td>I · C · M · Handy: Rucksack-Knopf (Reiter „Bauen“) · Karte</td></tr>
+      <tr><td>Radio</td><td>N oder Ziel-Anzeige antippen · Handy: Radio-Knopf</td></tr>
+      <tr><td>Schnellleiste</td><td>1–5 · Handy: antippen (Waffen, Verband, Essen, Wurfwaffen)</td></tr>
+      <tr><td>Waffe wechseln · Nachladen</td><td>Q · R</td></tr>
+      <tr><td>Pause</td><td>Esc · Handy: Pause-Knopf</td></tr>
     </table>
     <h3>Tipps</h3>
     <ul>
-      <li>Zombies hören Lärm: Rennen, Schüsse und Hämmern locken sie an.</li>
-      <li>Ein Biss ist tödlich. Kratzer bluten – benutze sofort einen Verband.</li>
-      <li>Fenster kannst du leise öffnen und hindurchklettern.</li>
-      <li>Brunnen in den Dörfern geben unbegrenzt Wasser.</li>
-      <li>In Läden findest du Essen, in der Apotheke Verbände, bei der Polizei Waffen, in Werkstätten Werkzeug und Bretter.</li>
-      <li>Schlafe in einem Bett, wenn keine Zombies in der Nähe sind.</li>
+      <li>Zombies hören Lärm: Rennen, Schüsse und Hämmern locken sie an. Ein geworfener <b>Wecker</b> lockt sie weg.</li>
+      <li>Ein <b>Molotow-Cocktail</b> (Wodka + Stoffreste) setzt eine ganze Gruppe in Brand – geh nicht selbst ins Feuer.</li>
+      <li>Ein Biss ist tödlich. Kratzer bluten – benutze sofort einen Verband. Aus Stoffresten baust du neue.</li>
+      <li>Durch offene Fenster musst du klettern. An kaputten Fenstern kannst du dich schneiden.</li>
+      <li>Schieb einen Schrank vor die Tür: Ein einzelner Zombie kommt dann nicht mehr durch.</li>
+      <li>Abgeschlossene Türen brichst du mit der Brechstange leise auf, mit Axt oder Tritten laut.</li>
+      <li>Mit einer Axt fällst du Bäume und bekommst Bretter.</li>
+      <li>Fähigkeiten werden durch Benutzen besser: Kämpfe, baue, verbinde dich, renne und schleiche.</li>
+      <li>Alle drei Nächte zieht eine Horde umher. Sei vor 23 Uhr in Sicherheit.</li>
+      <li>Roter Rauch bedeutet eine Versorgungskiste.</li>
     </ul>`;
   return box;
 }
@@ -211,12 +218,27 @@ export class Menu {
     btn('Neues Spiel', 'Schwierigkeit, Startzeit und Insel wählen', () => this.newGame(), !this.h.hasSave());
     btn('Charakter', character.name ? `${character.name} anpassen` : 'Aussehen deines Überlebenden', () => this.characterPage());
     btn('Einstellungen', 'Bild, Nächte, Handy-Steuerung', () => this.page('Einstellungen', buildSettings()));
+    const got = unlockedAchievements();
+    btn('Erfolge', `${got.size} von ${ACHIEVEMENTS.length} freigeschaltet`, () => this.achievementsPage());
     btn('Anleitung', 'Steuerung und Tipps zum Überleben', () => this.page('Anleitung', buildHelp()));
     box.append(story, list);
     const foot = el('p', 'help', 'Tipp fürs iPhone: in Safari öffnen, Teilen → „Zum Home-Bildschirm“ für Vollbild.');
     foot.append(document.createElement('br'), `Version ${VERSION}`);
     box.append(foot);
     this.page(null, box, false);
+  }
+
+  private achievementsPage() {
+    const got = unlockedAchievements();
+    const box = el('div', 'ach-list');
+    for (const a of ACHIEVEMENTS) {
+      const row = el('div', 'ach-row' + (got.has(a.id) ? ' on' : ''));
+      row.innerHTML = `${icon(got.has(a.id) ? 'pokal' : 'schaedel')}<span><b></b><small></small></span>`;
+      row.querySelector('b')!.textContent = a.name;
+      row.querySelector('small')!.textContent = a.desc;
+      box.append(row);
+    }
+    this.page(`Erfolge (${got.size}/${ACHIEVEMENTS.length})`, box);
   }
 
   private characterPage() {

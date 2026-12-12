@@ -20,7 +20,7 @@ export const BIOME_NAMES = [
 export const O = {
   NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3, WINDOW: 4, WINDOW_BROKEN: 5, TREE: 6, CONTAINER: 7,
   BED: 8, BUSH: 9, FENCE: 10, CAR: 11, TABLE: 12, WELL: 13, CROSS: 14, WINDOW_OPEN: 15, ROCK: 16, REEDS: 17, FLOWERS: 18, LOG: 19,
-  DEBRIS: 20, BARREL: 21, BARRIER: 22, CORPSE: 23, SLEIGH: 24,
+  DEBRIS: 20, BARREL: 21, BARRIER: 22, CORPSE: 23, SLEIGH: 24, CRATE: 25,
 } as const;
 
 export type Style = 'fachwerk' | 'holz' | 'putz' | 'ziegel';
@@ -49,6 +49,7 @@ export interface Settlement {
 export interface Container {
   type: ContainerType;
   items: Item[] | null; // null until first opened
+  seen?: boolean;
 }
 
 export const DOOR_HP = 140;

@@ -2,6 +2,8 @@
 
 import { Game, MsgKind, Target, WEATHER_ICON } from './game';
 import { icon } from './icons';
+import { RECIPES } from './crafting';
+import { SKILLS, SKILL_IDS, levelOf, levelProgress } from './progress';
 import { play } from './audio';
 import { ITEMS, Item, CONTAINER_NAMES, makeItem, addItem } from './items';
 import type { Input } from './input';
@@ -34,6 +36,7 @@ export class UI {
   private lastInvKey = '';
   private mapTeleport = false;
   private invCat: 'alle' | 'essen' | 'medizin' | 'waffen' | 'sonst' = 'alle';
+  private invTab: 'rucksack' | 'bauen' | 'faehigkeiten' = 'rucksack';
   private selected: Item | null = null;
   private hotKey = '';
   private hot: (Item | null)[] = [];
@@ -41,6 +44,8 @@ export class UI {
 
   constructor(private game: Game, private input: Input, private renderer: View) {
     game.onMsg = (t, k) => this.toast(t, k);
+    game.onAchievement = (name) => this.achievement(name);
+    game.onRadio = () => this.openRadio();
     game.onInvChange = () => this.refreshPanels();
     this.bindButtons();
     $('#hud').hidden = false;
@@ -75,6 +80,8 @@ export class UI {
     tap('#b-action', () => this.input.press('action'));
     tap('#b-barricade', () => this.input.press('barricade'));
     tap('#b-inv', () => this.input.press('inventory'));
+    tap('#b-radio', () => this.input.press('radio'));
+    $('#objective').onclick = () => this.openRadio();
     tap('#b-map', () => this.input.press('map'));
     tap('#b-reload', () => this.input.press('reload'));
     tap('#b-pause', () => this.input.press('escape'));
@@ -85,6 +92,52 @@ export class UI {
     tap('#weapon', () => this.input.press('weapon'));
     $('.mini-wrap').onclick = () => this.input.press('map');
     $('#panel-close').onclick = () => this.closePanel();
+  }
+
+  /** a big golden banner for an achievement */
+  achievement(name: string) {
+    const b = el('div', 'ach-banner');
+    b.innerHTML = `${icon('pokal')}<span><small>Erfolg freigeschaltet</small><b></b></span>`;
+    b.querySelector('b')!.textContent = name;
+    document.body.append(b);
+    setTimeout(() => b.classList.add('out'), 3600);
+    setTimeout(() => b.remove(), 4500);
+  }
+
+  private radioOpen = false;
+
+  /** the radio: every broadcast you heard, newest first, and what to do next */
+  openRadio() {
+    const g = this.game, st = g.story;
+    this.panel = 'pause';
+    this.input.releaseAll();
+    const body = el('div', 'radio');
+    const obj = st.objective();
+    if (obj) {
+      const o = el('div', 'radio-goal');
+      o.innerHTML = `${icon('ziel')}<span><small>Dein Ziel</small><b></b></span>`;
+      o.querySelector('b')!.textContent = obj.text;
+      body.append(o);
+    }
+    if (!g.hasItem('funkgeraet')) body.append(el('p', 'tip', 'Du hast kein Radio. Ohne Radio verpasst du die Funkmeldungen – Kurbelradios findest du manchmal bei Leichen.'));
+    const list = el('div', 'radio-list');
+    const heard = st.broadcasts.slice(0, st.heard);
+    if (!heard.length) list.append(el('p', 'tip', 'Nur Rauschen … Der Notfunk sendet heute Morgen um halb neun.'));
+    heard.slice().reverse().forEach((b, k) => {
+      const idx = heard.length - 1 - k;
+      const m = el('div', 'radio-msg' + (idx >= st.read ? ' new' : ''));
+      const hh = Math.floor(b.hour), mm = Math.round((b.hour - hh) * 60);
+      m.innerHTML = `<small>Tag ${b.day}, ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} Uhr</small><b></b><p></p>`;
+      m.querySelector('b')!.textContent = b.title;
+      m.querySelector('p')!.textContent = b.text;
+      list.append(m);
+    });
+    body.append(list);
+    if (st.heard > st.read) { g.stats.radio += st.heard - st.read; st.read = st.heard; }
+    $('#panel').className = 'panel wide';
+    this.showPanel('Notfunk – Kurbelradio', body);
+    this.radioOpen = true;
+    g.onSound('radio', g.player.x, g.player.y);
   }
 
   toast(text: string, kind: MsgKind = 'info') {
@@ -121,6 +174,8 @@ export class UI {
     if (this.panel === 'pause') { inp.clearEdges(); return; }
     if (inp.consume('inventory')) this.panel === 'inv' ? this.closePanel() : this.openInv();
     if (inp.consume('map')) this.panel === 'map' ? this.closePanel() : this.openMap();
+    if (inp.consume('radio')) this.radioOpen ? this.closePanel() : this.openRadio();
+    if (inp.consume('craft')) { if (this.panel === 'inv' && this.invTab === 'bauen') this.closePanel(); else { this.invTab = 'bauen'; this.openInv(); } }
     if (inp.consume('weapon')) this.cycleWeapon();
     for (let k = 0; k < 5; k++) if (inp.consume(`slot${k + 1}` as 'slot1')) this.useHot(k);
     this.target = g.findTarget();
@@ -165,6 +220,30 @@ export class UI {
     $('#clock-day').textContent = `Tag ${g.day}`;
     $('#place').textContent = this.placeName();
     { const kb = $('#kills'); if (kb.dataset.k !== String(p.kills)) { kb.dataset.k = String(p.kills); kb.innerHTML = `${icon('schaedel')}${p.kills}`; } }
+
+    // what to do next
+    const obj = g.story.objective();
+    const ob = $('#objective');
+    ob.hidden = !obj;
+    if (obj) {
+      let dir = '';
+      if (!isNaN(obj.x)) {
+        const dx = obj.x - p.x, dy = obj.y - p.y;
+        const d = Math.hypot(dx, dy);
+        // screen directions: up on the screen is world (-1, -1)
+        const sa = Math.atan2(dx + dy, dx - dy);
+        const names = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
+        dir = ` · ${d < 1000 ? Math.round(d) : '>999'} m ${names[((Math.round(sa / (Math.PI / 4)) % 8) + 8) % 8]}`;
+      }
+      const txt = obj.text + dir;
+      const ot = ob.querySelector('.obj-txt') as HTMLElement;
+      if (ot.textContent !== txt) ot.textContent = txt;
+      const urgent = g.story.shipActive || g.story.heliActive;
+      ob.classList.toggle('urgent', urgent);
+      if (!ob.querySelector('.obj-ic img')) (ob.querySelector('.obj-ic') as HTMLElement).innerHTML = icon('ziel');
+    }
+    $('#radio-badge').hidden = g.story.heard <= g.story.read;
+    $('#b-radio').classList.toggle('ping', g.story.heard > g.story.read);
 
     const moods = g.moodles();
     const mkey = moods.map((m) => m.text).join('|');
@@ -258,6 +337,7 @@ export class UI {
     if (p.weapon) add(p.weapon);
     for (const it of inv) if (['melee', 'gun'].includes(ITEMS[it.id].kind) && it !== p.weapon && out.filter((x) => ['melee', 'gun'].includes(ITEMS[x.id].kind)).length < 2) add(it);
     add(inv.find((i) => i.id === 'verband') ?? inv.find((i) => ITEMS[i.id].kind === 'med'));
+    add(inv.find((i) => ITEMS[i.id].kind === 'throw'));
     const best = (kind: string, key: 'hunger' | 'thirst') => inv.filter((i) => ITEMS[i.id].kind === kind).sort((a, b) => (ITEMS[b.id][key] ?? 0) - (ITEMS[a.id][key] ?? 0))[0];
     add(best('food', 'hunger'));
     add(best('drink', 'thirst'));
@@ -342,6 +422,17 @@ export class UI {
     g.rotate(Math.PI / 4);
     g.scale(s, s);
     g.drawImage(this.renderer.minimap, -p.x, -p.y);
+    // where to go, clamped to the edge
+    const lim = span / 2 - 3;
+    for (const m of this.game.story.markers()) {
+      let dx = m.x - p.x, dy = m.y - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d > lim) { dx *= lim / d; dy *= lim / d; }
+      g.fillStyle = m.color;
+      g.strokeStyle = '#fff';
+      g.lineWidth = 0.4;
+      g.beginPath(); g.arc(dx, dy, 1.6, 0, Math.PI * 2); g.fill(); g.stroke();
+    }
     g.rotate(p.angle);
     g.scale(1 / s, 1 / s);
     g.fillStyle = '#ffdd55';
@@ -377,6 +468,16 @@ export class UI {
       g.fillStyle = st.kind === 'stadt' ? '#ffe9a8' : '#fff';
       g.fillText(label, x, y + 4 * dpr);
     }
+    for (const m of this.game.story.markers()) {
+      const x = m.x * s, y = m.y * s;
+      g.fillStyle = m.color; g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr;
+      g.beginPath(); g.arc(x, y, 7 * dpr, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = 'rgba(0,0,0,0.6)';
+      const tw = g.measureText(m.label).width;
+      g.fillRect(x - tw / 2 - 4 * dpr, y - 26 * dpr, tw + 8 * dpr, 16 * dpr);
+      g.fillStyle = '#fff';
+      g.fillText(m.label, x, y - 14 * dpr);
+    }
     if (w.sleigh) {
       const x = w.sleigh.x * s, y = w.sleigh.y * s;
       g.fillStyle = '#c0392b'; g.strokeStyle = '#f0d040'; g.lineWidth = 2 * dpr;
@@ -406,12 +507,69 @@ export class UI {
   }
 
   closePanel() {
+    this.radioOpen = false;
     if (this.loot) this.game.cleanPile(this.loot.i);
     this.panel = 'none';
     this.loot = null;
     if (!$('#panel').hidden) play('close');
     $('#panel').hidden = true;
     $('#panel').className = 'panel';
+  }
+
+  /** the tabs at the top of the backpack window */
+  private invTabs() {
+    const tabs = el('div', 'tabs inv-tabs');
+    for (const [k, label] of [['rucksack', 'Rucksack'], ['bauen', 'Bauen'], ['faehigkeiten', 'Fähigkeiten']] as const) {
+      const b = el('button', 'tab' + (this.invTab === k ? ' on' : ''), label);
+      b.onclick = () => { this.invTab = k; this.lastInvKey = ''; this.refreshPanels(); };
+      tabs.append(b);
+    }
+    return tabs;
+  }
+
+  private craftView() {
+    const g = this.game;
+    const box = el('div', 'recipes');
+    for (const r of RECIPES) {
+      const d = ITEMS[r.out];
+      const problem = g.craftProblem(r);
+      const locked = g.skill(r.skill) < r.level;
+      const row = el('div', 'recipe' + (problem ? ' no' : '') + (locked ? ' locked' : ''));
+      const needs = r.needs.map(([id, n]) => `<span class="${g.hasItem(id, n) ? 'have' : 'miss'}">${icon(id)}${n > 1 ? `×${n}` : ''}</span>`).join('');
+      const tools = (r.tools ?? []).map((id) => `<span class="${g.hasItem(id) ? 'have' : 'miss'} tool">${icon(id)}</span>`).join('');
+      row.innerHTML = `<span class="big-ic">${icon(r.out, 'ico big')}</span>
+        <span class="txt"><b>${d.name}${r.qty > 1 ? ` ×${r.qty}` : ''}</b><small>${locked ? `Ab ${SKILLS[r.skill].name} Stufe ${r.level}` : d.desc ?? this.info(makeItem(r.out))}</small>
+        <span class="needs">${needs}${tools ? `<i class="plus">Werkzeug:</i>${tools}` : ''}</span></span>`;
+      const b = el('button', 'btn small' + (problem ? '' : ' primary'), problem ? (locked ? 'Gesperrt' : 'Fehlt') : 'Bauen') as HTMLButtonElement;
+      b.disabled = !!problem;
+      b.onclick = () => { g.craft(r); this.closePanel(); };
+      row.append(b);
+      box.append(row);
+    }
+    box.append(el('p', 'tip', 'Stoffreste findest du in Kommoden, Schränken und bei Leichen. Mit einer Axt kannst du Bäume fällen und bekommst Bretter.'));
+    return box;
+  }
+
+  private skillsView() {
+    const g = this.game;
+    const box = el('div', 'skills');
+    for (const id of SKILL_IDS) {
+      const sk = SKILLS[id];
+      const xp = g.player.skills?.[id] ?? 0;
+      const lvl = levelOf(xp);
+      const row = el('div', 'skill');
+      const pips = Array.from({ length: 10 }, (_, k) => `<i class="${k < lvl ? 'on' : ''}"></i>`).join('');
+      row.innerHTML = `<span class="big-ic">${icon(sk.icon, 'ico big')}</span>
+        <span class="txt"><b>${sk.name} <em>Stufe ${lvl}</em></b><small>${sk.desc} · ${sk.perLevel}</small>
+        <span class="pips">${pips}</span><span class="xpbar"><i style="width:${Math.round(levelProgress(xp) * 100)}%"></i></span></span>`;
+      box.append(row);
+    }
+    const s = g.stats;
+    const st = el('div', 'island-info stats-mini');
+    st.innerHTML = `<div><span>Zombies erledigt</span><b>${s.kills}</b></div><div><span>Gebaut</span><b>${s.crafted}</b></div>
+      <div><span>Durchsucht</span><b>${s.searched}</b></div><div><span>Gelaufen</span><b>${(s.distance / 1000).toFixed(1).replace('.', ',')} km</b></div>`;
+    box.append(st);
+    return box;
   }
 
   private openInv() {
@@ -571,7 +729,8 @@ export class UI {
       case 'melee': case 'gun': return p.weapon === it ? 'Wegstecken' : 'Ausrüsten';
       case 'ammo': return 'Nachladen';
       case 'bag': return p.bag === it ? 'Abnehmen' : 'Anlegen';
-      case 'tool': return it.id === 'geschenk' ? 'Auspacken' : '';
+      case 'tool': return it.id === 'geschenk' ? 'Auspacken' : it.id === 'funkgeraet' ? 'Zuhören' : '';
+      case 'throw': return 'Werfen';
       default: return '';
     }
   }
@@ -625,7 +784,7 @@ export class UI {
   /** a fingerprint of everything the backpack and loot windows show: they are rebuilt only when it changes */
   private invKey() {
     const p = this.game.player;
-    return JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + '|' + (p.weapon ? p.inv.indexOf(p.weapon) : -1) + '|' + (p.bag ? p.inv.indexOf(p.bag) : -1);
+    return JSON.stringify(p.inv) + (this.loot ? JSON.stringify(this.loot.items) : '') + '|' + (p.weapon ? p.inv.indexOf(p.weapon) : -1) + '|' + (p.bag ? p.inv.indexOf(p.bag) : -1) + '|' + this.invTab + (this.invTab === 'faehigkeiten' ? JSON.stringify(p.skills ?? {}).length : '');
   }
 
   refreshPanels() {
@@ -633,8 +792,14 @@ export class UI {
     const p = g.player;
     this.lastInvKey = this.invKey();
     if (this.selected && !p.inv.includes(this.selected)) this.selected = null;
-    if (this.panel === 'inv') {
+    if (this.panel === 'inv' && this.invTab !== 'rucksack') {
       const body = el('div', 'inv');
+      body.append(this.invTabs());
+      body.append(this.invTab === 'bauen' ? this.craftView() : this.skillsView());
+      this.showPanel(this.invTab === 'bauen' ? 'Bauen' : 'Fähigkeiten', body);
+    } else if (this.panel === 'inv') {
+      const body = el('div', 'inv');
+      body.append(this.invTabs());
       // what you wear: weapon in hand and the bag on your back
       const gear = el('div', 'gear');
       const slot = (label: string, it: Item | null | undefined, empty: string, sub: string) => {
@@ -683,7 +848,7 @@ export class UI {
         const u = this.useLabel(it);
         if (u) {
           const b = el('button', 'btn small primary', u);
-          b.onclick = () => g.useItem(it);
+          b.onclick = () => { const k = ITEMS[it.id].kind; g.useItem(it); if (k === 'throw' || it.id === 'funkgeraet') this.closePanel(); };
           acts.append(b);
         }
         const drop = el('button', 'btn small', 'Ablegen');

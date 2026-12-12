@@ -381,6 +381,34 @@ export class Renderer {
     }
     game.tracers = game.tracers.filter((t) => t.t > 0);
 
+    // fires, thrown bottles and ringing clocks
+    const tt = performance.now() / 1000;
+    for (const fz of game.fires) {
+      const k = Math.min(1, fz.t * 4) * (fz.t > fz.dur - 2 ? Math.max(0, (fz.dur - fz.t) / 2) : 1);
+      for (let n = 0; n < 9; n++) {
+        const a = n * 0.7 + fz.x, rr = n === 0 ? 0 : fz.r * 0.7 * ((n * 37) % 10) / 10;
+        const fx = fz.x + Math.cos(a) * rr, fy = fz.y + Math.sin(a) * rr;
+        const fl = Math.sin(tt * 12 + n) * 0.5 + 0.5;
+        ctx.fillStyle = `rgba(255,${120 + fl * 80},30,${0.75 * k})`;
+        ctx.beginPath(); ctx.ellipse(isoX(fx, fy), isoY(fx, fy) - 6 - fl * 4, 5 * k, (10 + fl * 6) * k, 0, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    for (const zb of game.zombies) {
+      if (zb.dead || !zb.burn || zb.burn <= 0) continue;
+      const fl = Math.sin(tt * 14 + zb.x) * 0.5 + 0.5;
+      ctx.fillStyle = `rgba(255,${130 + fl * 70},30,0.8)`;
+      ctx.beginPath(); ctx.ellipse(isoX(zb.x, zb.y), isoY(zb.x, zb.y) - 30, 7, 14 + fl * 5, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const q of game.projectiles) {
+      const f = Math.min(1, q.t / q.dur);
+      ctx.fillStyle = q.id === 'molotow' ? '#6a8a4a' : '#c0392b';
+      ctx.fillRect(isoX(q.x, q.y) - 3, isoY(q.x, q.y) - 26 - Math.sin(f * Math.PI) * 40, 6, 8);
+    }
+    for (const a of game.alarms) {
+      ctx.fillStyle = Math.floor(tt * 4) % 2 ? '#ff3a2a' : '#8a1a12';
+      ctx.fillRect(isoX(a.x, a.y) - 4, isoY(a.x, a.y) - 6, 8, 6);
+    }
+
     this.drawWeather(x0, x1, y0, y1, ox, oy, z);
     // warm light at dawn and dusk
     const hr = game.hour;
@@ -636,6 +664,7 @@ export class Renderer {
           case O.ROCK: blob(cx, cy, 0.7, 0.45, 0); break;
           case O.CAR: box(x + 0.1, y + 0.15, x + 0.9, y + 0.85, 1); break;
           case O.SLEIGH: box(x - 0.3, y + 0.1, x + 1.2, y + 0.9, 1.2); break;
+          case O.CRATE: box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 1); break;
           case O.WELL: box(x + 0.15, y + 0.15, x + 0.85, y + 0.85, 1.5); break;
           case O.CROSS: blob(cx, cy, 1.7, 0.12, 0); break;
           case O.FLOWERS: if (w.biome[w.idx(x, y)] === B.STEPPE) blob(cx, cy, 1, 0.35, 0); break;
@@ -1364,6 +1393,11 @@ export class Renderer {
         break;
       }
       case O.CAR: this.drawCar(w, x, y); break;
+      case O.CRATE: {
+        this.box(x + 0.1, y + 0.1, x + 0.9, y + 0.9, 0, 14, faces('#5a6a3a'));
+        this.box(x + 0.08, y + 0.08, x + 0.92, y + 0.92, 9, 11, faces('#2a2a2a'));
+        break;
+      }
       case O.SLEIGH: {
         if (!this.q.castShadows) this.shadowAt(x + 0.5, y + 0.5, 50, 24, 0.3);
         this.box(x - 0.3, y + 0.1, x + 1.2, y + 0.9, 0, 14, faces('#b01818'));
