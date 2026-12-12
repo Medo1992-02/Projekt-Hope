@@ -40,6 +40,7 @@ function start(g: Game) {
   (window as unknown as { __game: Game }).__game = g; // handy for debugging in the console
   renderer?.stopWatching();
   renderer = makeRenderer(g);
+  (window as unknown as { __renderer: unknown }).__renderer = renderer;
   ui = new UI(g, input, renderer);
   g.onSound = (name, x, y) => {
     const p = g.player;

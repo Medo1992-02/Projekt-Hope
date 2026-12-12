@@ -11,7 +11,7 @@ import {
 } from './character';
 
 /** shown in the menus, so you can tell which build you are playing */
-export const VERSION = '2.6 · Berufe';
+export const VERSION = '2.7 · Fischerboot';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -133,6 +133,7 @@ export function buildHelp(): HTMLElement {
       <li>Krähen fliegen kreischend auf, wenn du ihnen zu nah kommst – das lockt Zombies an.</li>
       <li>Ein Bett kannst du mit B als Zuhause markieren. Klebeband flickt kaputte Waffen.</li>
       <li>Wähle im Charakter-Editor einen Beruf: Er bringt Fähigkeiten und Ausrüstung mit.</li>
+      <li>Am Strand liegt ein kaputtes Fischerboot. Mit 2 Motorteilen, 2 Benzinkanistern und einem Hammer kannst du es reparieren – und selbst fliehen.</li>
     </ul>`;
   return box;
 }

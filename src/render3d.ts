@@ -112,6 +112,7 @@ export class Renderer3D {
   private heli!: THREE.Group;
   private rotor!: THREE.Mesh;
   private cars = new Map<object, THREE.Group>();
+  private fishBoat: THREE.Mesh | null = null;
   private snowPts!: THREE.Points;
   private waterTex!: THREE.Texture;
   private waterTex2!: THREE.Texture;
@@ -527,6 +528,7 @@ export class Renderer3D {
       b.box(-0.6, 0.9, -0.51, 0.2, 1.1, -0.5, '#e8e4d8');
     }));
     this.rotor = mk((b) => { b.box(-2.6, 0, -0.1, 2.6, 0.04, 0.1, '#111111'); b.box(-0.1, 0, -2.6, 0.1, 0.04, 2.6, '#111111'); });
+    this.rotor.matrixAutoUpdate = true;
     this.rotor.position.y = 1.66;
     this.heli.add(this.rotor);
     this.heli.visible = false;
@@ -586,6 +588,7 @@ export class Renderer3D {
       const tb = new Batch();
       tb.box(-0.02, 0, -0.025, 0.02, 0.26, 0.025, '#8a6a42');
       this.dogTail = tb.mesh(this.mat.prop)!;
+      this.dogTail.matrixAutoUpdate = true;
       this.dogTail.position.set(-0.3, 0.52, 0);
       this.dogMesh.add(this.dogTail);
       this.scene.add(this.dogMesh);
@@ -632,6 +635,23 @@ export class Renderer3D {
 
   private updateRescue() {
     const g = this.game, st = g.story, t = this.time;
+    // Jurek's old fishing boat, pulled up on the sand
+    if (!this.fishBoat) {
+      const b = new Batch();
+      b.add(new THREE.CylinderGeometry(0.55, 0.3, 2.6, 8, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(Math.PI).scale(1, 0.9, 1).translate(0, 0.45, 0), col('#2a5a8a'));
+      b.box(-1.3, 0.42, -0.56, 1.3, 0.5, 0.56, '#e8e4d8');
+      b.box(-0.3, 0.45, -0.5, 0.1, 0.55, 0.5, '#7a5a3a');
+      b.box(-1.45, 0.3, -0.12, -1.25, 0.75, 0.12, '#3a3a3e');
+      b.box(0.4, 0.45, -0.04, 0.48, 1.9, 0.04, '#7a5a3a');
+      b.add(new THREE.BoxGeometry(0.02, 1.2, 0.9).translate(0.7, 1.25, 0).rotateY(0.2), col('#c8c0a8'));
+      this.fishBoat = b.mesh(this.mat.prop)!;
+      this.fishBoat.matrixAutoUpdate = true;
+      this.fishBoat.castShadow = true;
+      this.scene.add(this.fishBoat);
+    }
+    const r0 = st.rescue;
+    this.fishBoat.position.set(g.boat.x, 0, g.boat.y);
+    this.fishBoat.rotation.set(0, -Math.atan2(r0.sea.y, r0.sea.x) + 0.3, 0.12);
     const r = st.rescue;
     const around = g.day === st.rescueDay && g.hour >= 5 && g.hour < 10.3 && !g.won;
     this.ship.visible = around;

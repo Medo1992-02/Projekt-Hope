@@ -78,6 +78,7 @@ export const ITEMS: Record<string, ItemDef> = {
   bratkartoffeln: { id: 'bratkartoffeln', name: 'Bratkartoffeln', icon: '🍟', kind: 'food', weight: 0.3, hunger: 32 },
   lagerfeuer: { id: 'lagerfeuer', name: 'Lagerfeuer-Set', icon: '🔥', kind: 'tool', weight: 1.5, desc: 'Benutzen: ein Lagerfeuer anzünden – zum Braten und Wärmen' },
   klebeband: { id: 'klebeband', name: 'Klebeband', icon: '🩹', kind: 'tool', weight: 0.2, desc: 'Repariert die ausgerüstete Nahkampfwaffe' },
+  motorteile: { id: 'motorteile', name: 'Motorteile', icon: '⚙️', kind: 'material', weight: 2, stack: true, desc: 'Für den Bootsmotor am Strand' },
   notiz: { id: 'notiz', name: 'Notiz', icon: '📝', kind: 'tool', weight: 0.01, desc: 'Ein handgeschriebener Zettel' },
   benzin: { id: 'benzin', name: 'Benzinkanister', icon: '⛽', kind: 'tool', weight: 2.5, desc: 'Füllt ein Auto halb auf' },
   funkgeraet: { id: 'funkgeraet', name: 'Kurbelradio', icon: '📻', kind: 'tool', weight: 0.6, desc: 'Empfängt den Notfunk' },
@@ -151,15 +152,15 @@ const LOOT: Record<ContainerType, { rolls: [number, number]; table: Loot[] }> = 
   regal_essen: { rolls: [0, 2], table: [['konserve', 3], ['brot', 1], ['chips', 2], ['wasser', 3], ['saft', 1], ['kwas', 1], ['schokolade', 1], ['gurken', 1], ['energieriegel', 2], ['plastiktuete', 3], ['saatgut', 1.2, 2, 4]] },
   regal_medizin: { rolls: [1, 3], table: [['verband', 4, 1, 3], ['schmerzmittel', 3, 1, 2], ['antibiotika', 1.5], ['naehzeug', 2], ['erstehilfe', 1], ['wasser', 0.5]] },
   waffenschrank: { rolls: [1, 3], table: [['pistole', 2], ['mun9', 4, 6, 18], ['flinte', 1], ['schrot', 2, 3, 8], ['taschenlampe', 2], ['verband', 1]] },
-  werkbank: { rolls: [1, 3], table: [['hammer', 3], ['naegel', 4, 4, 12], ['bretter', 4, 1, 3], ['brechstange', 1], ['axt', 1], ['machete', 0.6], ['schaufel', 1], ['taschenlampe', 1], ['wecker', 0.6], ['benzin', 2], ['klebeband', 2]] },
+  werkbank: { rolls: [1, 3], table: [['hammer', 3], ['naegel', 4, 4, 12], ['bretter', 4, 1, 3], ['brechstange', 1], ['axt', 1], ['machete', 0.6], ['schaufel', 1], ['taschenlampe', 1], ['wecker', 0.6], ['benzin', 2], ['klebeband', 2], ['motorteile', 0.9]] },
   kiste: { rolls: [0, 2], table: [['bretter', 3, 1, 2], ['naegel', 2, 2, 8], ['apfel', 1.5, 1, 2], ['benzin', 0.8], ['saatgut', 2, 2, 4], ['schaufel', 1], ['axt', 1], ['machete', 0.5], ['rucksack', 1], ['wanderrucksack', 0.3], ['kwas', 0.6]] },
   theke: { rolls: [0, 2], table: [['kwas', 2], ['saft', 1], ['wasser', 1], ['chips', 2], ['wurst', 1], ['plastiktuete', 2], ['mun9', 0.5, 2, 6], ['schlaeger', 0.6], ['wodka', 3], ['notiz', 1]] },
   altar: { rolls: [0, 2], table: [['schokolade', 1], ['verband', 1], ['wasser', 1], ['rucksack', 0.3]] },
   leiche: { rolls: [0, 2], table: [['verband', 3], ['wasser', 1], ['energieriegel', 1], ['mun9', 1, 2, 8], ['messer', 1], ['taschenlampe', 1], ['schmerzmittel', 1], ['antibiotika', 0.4], ['sporttasche', 0.5], ['rucksack', 0.6], ['wanderrucksack', 0.2], ['notiz', 2.5], ['machete', 0.3], ['pistole', 0.25], ['stoff', 2, 1, 2], ['funkgeraet', 0.2]] },
   schlitten: { rolls: [6, 9], table: [['geschenk', 5], ['lebkuchen', 3, 1, 3], ['gluehwein', 2], ['axt', 1], ['machete', 1], ['flinte', 0.8], ['schrot', 1.5, 4, 10], ['pistole', 1], ['mun9', 1.5, 8, 20], ['erstehilfe', 1], ['naehzeug', 1], ['antibiotika', 1], ['wanderrucksack', 0.8], ['taschenlampe', 1], ['schokolade', 2, 1, 3]] },
-  militaer: { rolls: [3, 5], table: [['pistole', 1.5], ['flinte', 1], ['mun9', 3, 10, 24], ['schrot', 2.5, 6, 14], ['granate', 2, 1, 2], ['erstehilfe', 1.5], ['verband', 1.5, 2, 4], ['energieriegel', 1.5, 2, 3], ['wasser', 1], ['wanderrucksack', 0.5], ['taschenlampe', 1]] },
+  militaer: { rolls: [3, 5], table: [['pistole', 1.5], ['flinte', 1], ['mun9', 3, 10, 24], ['schrot', 2.5, 6, 14], ['granate', 2, 1, 2], ['motorteile', 1], ['erstehilfe', 1.5], ['verband', 1.5, 2, 4], ['energieriegel', 1.5, 2, 3], ['wasser', 1], ['wanderrucksack', 0.5], ['taschenlampe', 1]] },
   abwurf: { rolls: [5, 7], table: [['konserve', 3, 1, 2], ['wasser', 3, 1, 2], ['erstehilfe', 2], ['verband', 2, 2, 4], ['antibiotika', 1.5], ['mun9', 2, 10, 24], ['schrot', 1.5, 6, 12], ['pistole', 0.8], ['flinte', 0.5], ['molotow', 1.2, 1, 2], ['energieriegel', 2, 2, 4], ['wanderrucksack', 0.5]] },
-  auto: { rolls: [0, 2], table: [['wasser', 1.5], ['chips', 1], ['energieriegel', 1], ['verband', 2], ['taschenlampe', 1], ['sporttasche', 1.2], ['plastiktuete', 1], ['wanderrucksack', 0.3], ['brechstange', 0.6], ['mun9', 0.3, 2, 6], ['stoff', 1.5, 1, 2], ['benzin', 1]] },
+  auto: { rolls: [0, 2], table: [['wasser', 1.5], ['chips', 1], ['energieriegel', 1], ['verband', 2], ['taschenlampe', 1], ['sporttasche', 1.2], ['plastiktuete', 1], ['wanderrucksack', 0.3], ['brechstange', 0.6], ['mun9', 0.3, 2, 6], ['stoff', 1.5, 1, 2], ['benzin', 1], ['motorteile', 0.35]] },
 };
 
 export function rollLoot(type: ContainerType, rnd: () => number, bonus = 0): Item[] {

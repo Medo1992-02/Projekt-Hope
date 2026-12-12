@@ -125,6 +125,8 @@ const P: Record<string, Painter> = {
   klebeband: (p) => { p.disc(11, 12, 8, '#9aa0a8'); p.disc(11, 12, 4, '#1a1a1e'); p.disc(11, 12, 3, '#c8c4bc'); p.rect(17, 14, 6, 5, '#9aa0a8'); p.line(9, 6, 13, 6, '#c8ccd2'); },
   haus: (p) => { p.poly([[3, 12], [12, 4], [21, 12]], '#c0392b'); p.rect(5, 12, 14, 9, '#e8dcc0'); p.rect(10, 15, 4, 6, '#7a4a22'); p.rect(15, 14, 3, 3, '#a8d0e8'); },
   kraehe: (p) => { p.disc(12, 13, 5, '#1a1a22', 0.7); p.disc(17, 10, 3, '#1a1a22'); p.poly([[19, 10], [23, 11], [19, 12]], '#c8a040'); p.poly([[8, 12], [2, 8], [7, 15]], '#2a2a32'); },
+  motorteile: (p) => { p.disc(10, 12, 7, '#8a9098'); p.disc(10, 12, 3, '#3a3e44'); for (let k = 0; k < 8; k++) { const a = (k * Math.PI) / 4; p.rect(10 + Math.cos(a) * 7 - 1, 12 + Math.sin(a) * 7 - 1, 2, 2, '#8a9098'); } p.rect(15, 15, 7, 3, '#c0392b'); p.rect(19, 13, 2, 7, '#5a5e64'); },
+  boot: (p) => { p.poly([[2, 13], [22, 13], [18, 19], [5, 19]], '#2a5a8a'); p.rect(5, 12, 14, 2, '#e8e4d8'); p.rect(11, 6, 2, 7, '#7a5a3a'); p.poly([[13, 6], [19, 11], [13, 11]], '#e8e4d8'); },
   notiz: (p) => { p.poly([[5, 3], [17, 3], [20, 6], [20, 21], [5, 21]], '#ece4cc'); p.poly([[17, 3], [20, 6], [17, 6]], '#c8bea0'); for (let y = 8; y < 19; y += 3) p.line(7, y, 17, y, '#5a5a6a'); p.line(7, 19, 12, 19, '#5a5a6a'); },
   schnee: (p) => { for (let k = 0; k < 3; k++) { const a = (k * Math.PI) / 3; p.line(12 - Math.cos(a) * 8, 12 - Math.sin(a) * 8, 12 + Math.cos(a) * 8, 12 + Math.sin(a) * 8, '#e8f0ff', 2); } p.disc(12, 12, 2, '#ffffff'); },
   benzin: (p) => { p.rect(5, 6, 14, 16, '#c0392b'); p.rect(7, 3, 6, 4, '#c0392b'); p.rect(15, 3, 3, 4, '#2a2a2a'); p.line(7, 10, 17, 19, '#8a2018', 2); p.line(17, 10, 7, 19, '#8a2018', 2); p.line(6, 7, 6, 20, '#e85a4a'); },

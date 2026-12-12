@@ -128,6 +128,7 @@ export class Story {
     if (known('rescue') && !known('heli')) out.push({ x: this.rescue.x, y: this.rescue.y, label: 'Rettung', color: '#3a9aff' });
     if (known('heli') && !known('last')) out.push({ x: this.heli.x, y: this.heli.y, label: 'Hubschrauber', color: '#3a9aff' });
     for (const d of this.drops) out.push({ x: d.x, y: d.y, label: 'Abwurf', color: '#ff5a3a' });
+    if (this.g.boat.seen) out.push({ x: this.g.boat.x, y: this.g.boat.y, label: 'Fischerboot', color: '#5aa0e0' });
     if (this.g.home) out.push({ x: this.g.home.x, y: this.g.home.y, label: 'Zuhause', color: '#e0a43a' });
     const op = this.g.world.outpost;
     if (op && known('outpost')) out.push({ x: op.x, y: op.y, label: 'Militärposten', color: '#c8a040' });

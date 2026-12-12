@@ -1,3 +1,4 @@
+import { noteIndex } from './notes';
 import { character, JOBS } from './character';
 import { Trader } from './trader';
 import { Story } from './story';
@@ -146,7 +147,7 @@ export interface Player {
 
 export interface Target {
   i: number; x: number; y: number;
-  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop' | 'trader' | 'pump';
+  kind: 'container' | 'door' | 'window' | 'well' | 'bed' | 'furniture' | 'tree' | 'vehicle' | 'animal' | 'dog' | 'crop' | 'trader' | 'pump' | 'boat';
   label: string;
   barricade?: string; // label of the second action (barricade, break open, push)
   alt?: 'barricade' | 'force' | 'push' | 'drive' | 'close' | 'home';
@@ -225,6 +226,8 @@ export class Game {
   /** pumps already drained */
   pumpsUsed = new Set<number>();
   crows: Crows[] = [];
+  /** Jurek's broken fishing boat on the beach, and whether you have seen it */
+  boat = { x: 0, y: 0, seen: false };
   /** where you chose to live */
   home: { x: number; y: number } | null = null;
   /** lightning: brightness of the current flash, and when the next one comes */
@@ -304,6 +307,20 @@ export class Game {
     this.applyJob();
     this.trader = new Trader(this);
     this.story = new Story(this);
+    // the boat lies on the beach a little way from the rescue point
+    {
+      const r = this.story.rescue, w = this.world;
+      let bd = Infinity;
+      this.boat = { x: r.x, y: r.y, seen: false };
+      for (let y = Math.floor(r.y) - 14; y <= r.y + 14; y++)
+        for (let x = Math.floor(r.x) - 14; x <= r.x + 14; x++) {
+          if (!w.inside(x, y) || w.solid(x, y) || !w.isLand(x, y) || w.bid[w.idx(x, y)] >= 0) continue;
+          const nearSea = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => !w.isLand(x + dx, y + dy));
+          if (!nearSea) continue;
+          const d = Math.abs(Math.hypot(x + 0.5 - r.x, y + 0.5 - r.y) - 7);
+          if (d < bd) { bd = d; this.boat = { x: x + 0.5, y: y + 0.5, seen: false }; }
+        }
+    }
     for (const b of this.world.startBlood) this.decals.push({ x: b.x, y: b.y, r: b.r, a: b.x * 7, kind: 'blood', seed: (b.x * 1000 + b.y) | 0 });
   }
 
@@ -1329,6 +1346,10 @@ export class Game {
     this.updateAnimals(dt);
     this.updateDog(dt);
     this.updateCrows(dt);
+    if (!this.boat.seen && Math.hypot(this.boat.x - this.player.x, this.boat.y - this.player.y) < 10) {
+      this.boat.seen = true;
+      this.msg('Ein Fischerboot am Strand! Mit Motorteilen und Benzin könntest du es reparieren.', 'good');
+    }
     this.updateSky(dt);
     this.trader.update(dt);
     this.exploreT -= dt;
@@ -2024,6 +2045,11 @@ export class Game {
         const s = Math.hypot(cx - fx, cy - fy);
         if (s < bs) { bs = s; best = t; }
       }
+    // the fishing boat
+    if (Math.hypot(this.boat.x - p.x, this.boat.y - p.y) < 2) {
+      const bx = Math.floor(this.boat.x), by = Math.floor(this.boat.y);
+      best = { i: w.idx(bx, by), x: bx, y: by, kind: 'boat', label: 'Fischerboot reparieren' };
+    }
     // the trader
     if (this.trader.near(1.8)) {
       const tx = Math.floor(this.trader.x), ty = Math.floor(this.trader.y);
@@ -2139,6 +2165,25 @@ export class Game {
         const pumpJob = this.busy;
         for (let k = 0; k < 4; k++) setTimeout(() => { if (this.busy && this.busy === pumpJob) this.onSound('click', t.x + 0.5, t.y + 0.5); }, k * 700);
         this.noise(t.x + 0.5, t.y + 0.5, 5);
+        return null;
+      }
+      case 'boat': {
+        const need: [string, number][] = [['motorteile', 2], ['benzin', 2]];
+        const missing = need.filter(([id, n]) => !this.hasItem(id, n)).map(([id, n]) => `${n - this.count(id)}× ${ITEMS[id].name}`);
+        if (!this.hasItem('hammer') && !this.hasItem('brechstange')) missing.push('Werkzeug (Hammer oder Brechstange)');
+        if (missing.length) { this.msg(`Jureks Fischerboot. Es fehlt noch: ${missing.join(', ')}.`, 'warn'); return null; }
+        this.busy = {
+          t: 0, total: 9 * (1 - this.skill('zimmern') * 0.05), label: 'Repariere den Bootsmotor …',
+          done: () => {
+            this.consume('motorteile', 2); this.consume('benzin', 2);
+            this.onSound('engine', this.boat.x, this.boat.y);
+            this.stats.boat = 1;
+            this.win('Der Motor springt an. Mit Jureks Fischerboot fährst du in den Morgennebel – weg von Nadeschda.');
+          },
+        };
+        const boatJob = this.busy;
+        for (let k = 0; k < 10; k++) setTimeout(() => { if (this.busy && this.busy === boatJob) this.onSound(k % 3 ? 'hammer' : 'click', this.boat.x, this.boat.y); }, 300 + k * 800);
+        this.noise(this.boat.x, this.boat.y, 14);
         return null;
       }
       case 'trader':
@@ -2558,7 +2603,7 @@ export class Game {
           this.msg('Das Feuer brennt. Hier kannst du Fleisch braten.', 'good');
           break;
         }
-        if (it.id === 'notiz') { this.onNote(it.note ?? 0); this.notesRead.add((it.note ?? 0) % 16); this.stats.notes = this.notesRead.size; return; }
+        if (it.id === 'notiz') { this.onNote(it.note ?? 0); this.notesRead.add(noteIndex(it.note ?? 0)); this.stats.notes = this.notesRead.size; return; }
         if (it.id === 'benzin') {
           const v = this.driving ?? this.nearVehicle(2.2);
           if (!v) { this.msg('Stell dich neben ein Auto, das du schon gefahren hast, oder steig ein.', 'warn'); return; }
@@ -2675,6 +2720,7 @@ export class Game {
       trader: this.trader.save(),
       pumps: [...this.pumpsUsed],
       home: this.home,
+      boatSeen: this.boat.seen,
       explored: packBits(this.explored),
       driving: this.driving ? this.vehicles.indexOf(this.driving) : -1,
     };
@@ -2739,6 +2785,7 @@ export class Game {
     if (data.trader) g.trader.load(data.trader);
     for (const i of data.pumps ?? []) g.pumpsUsed.add(i);
     if (data.home) g.home = data.home;
+    g.boat.seen = !!data.boatSeen;
     if (data.explored) unpackBits(data.explored, g.explored);
     if (data.driving >= 0) g.driving = g.vehicles[data.driving] ?? null;
     if (data.story) g.story.load(data.story);

@@ -349,6 +349,14 @@ export class Renderer {
         }
       });
     }
+    const fb = game.boat;
+    if (Math.abs(fb.x - p.x) < 30 && Math.abs(fb.y - p.y) < 30) addAt(fb.x, fb.y, () => {
+      const sx = isoX(fb.x, fb.y), sy = isoY(fb.x, fb.y);
+      ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(sx, sy, 34, 14, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2a5a8a'; ctx.beginPath(); ctx.ellipse(sx, sy - 8, 32, 12, -0.3, 0, Math.PI); ctx.fill();
+      ctx.fillStyle = '#e8e4d8'; ctx.fillRect(sx - 30, sy - 12, 60, 4);
+      ctx.fillStyle = '#7a5a3a'; ctx.fillRect(sx + 4, sy - 50, 3, 40);
+    });
     const tr = game.trader;
     if (tr && Math.abs(tr.x - p.x) < 30 && Math.abs(tr.y - p.y) < 30) addAt(tr.x, tr.y, () => this.drawPerson(isoX(tr.x, tr.y), isoY(tr.x, tr.y), tr.a, {
       body: '#5a4a3a', pants: '#3a3a40', skin: '#d8b090', hair: '#3a4a2a', anim: 0, moving: false, zombie: false, weapon: 'flinte',

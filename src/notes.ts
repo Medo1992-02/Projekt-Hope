@@ -16,9 +16,16 @@ export const NOTES: { title: string; text: string; sign: string }[] = [
   { title: 'Abschiedsbrief', text: 'Ich wurde gebissen. Es brennt unter der Haut und ich habe solchen Durst. Ich gehe hinaus aufs Feld, weit weg von euch. Bitte sucht mich nicht. Und wenn ihr mich seht – zögert nicht.', sign: '– Karl' },
   { title: 'Weihnachtswunsch', text: 'Lieber Weihnachtsmann, ich wünsche mir dieses Jahr nur, dass alle wieder normal sind. Und ein Fahrrad. Aber vor allem das mit normal.', sign: '– Lena' },
   { title: 'Funkfrequenz', text: 'Notfunk auf der Kurzwelle, jeden Morgen um halb neun. Kurbel drehen, bis die rote Lampe leuchtet. Batterien halten nicht lange.', sign: '' },
+  { title: 'Werkstattbuch', text: 'Fischerboot von Jurek: Motor zerlegt, zwei Teile fehlen noch (Vergaser, Zündung). Tank leer. Liegt am Strand bei der Stadt. Wenn ich die Teile finde, bin ich weg von hier.', sign: '– Mirek' },
+  { title: 'Für Jurek', text: 'Dein Boot liegt noch da, wo du es gelassen hast. Mit zwei Kanistern kommt man bis zum Festland, sagst du immer. Ich hoffe, du hast recht.', sign: '– deine Agnieszka' },
   { title: 'Verlorene Wette', text: 'Hab Darek zehn Złoty gegeben, weil er gesagt hat, die Fähre kommt nicht mehr. Er hatte recht. Er schuldet mir trotzdem noch ein Bier. Wenn er jemals zurückkommt.', sign: '' },
 ];
 
 export function noteFor(n: number) {
   return NOTES[((n % NOTES.length) + NOTES.length) % NOTES.length];
+}
+
+/** which note a number stands for, as an index */
+export function noteIndex(n: number) {
+  return ((n % NOTES.length) + NOTES.length) % NOTES.length;
 }
